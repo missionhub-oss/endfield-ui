@@ -1,0 +1,174 @@
+/*
+ * 组件内部共用的 SCSS 片段。
+ *
+ * 只放“画法”，不放颜色语义：颜色永远从 --ef-* 令牌取。
+ * 组件里这样用：
+ *   @use "../../styles/mixins" as *;
+ *   .ef-button { @include focus-ring; }
+ */
+
+/// 键盘聚焦时的 2px 外环，与元素间隔 2px。
+@mixin focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--ef-focus);
+    outline-offset: 2px;
+  }
+}
+
+/// 画在元素内侧的焦点环，给会被滚动容器裁掉的控件用。
+@mixin focus-ring-inset {
+  &:focus-visible {
+    outline: 2px solid var(--ef-focus);
+    outline-offset: -2px;
+  }
+}
+
+/// 外框自己不能聚焦、里面的输入控件能：控件聚焦时把环画在外框上。
+@mixin focus-ring-within {
+  &:has(:focus-visible) {
+    outline: 2px solid var(--ef-focus);
+    outline-offset: 2px;
+  }
+}
+
+/// 右上角沿 45° 切掉一块。
+@mixin cut-tr($size: var(--ef-cut-md)) {
+  clip-path: polygon(
+    0 0,
+    calc(100% - #{$size}) 0,
+    100% #{$size},
+    100% 100%,
+    0 100%
+  );
+}
+
+/// 右下角沿 45° 切掉一块。
+@mixin cut-br($size: var(--ef-cut-md)) {
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - #{$size}),
+    calc(100% - #{$size}) 100%,
+    0 100%
+  );
+}
+
+/// 右上、右下同时切角：两条斜边让整块像一块被削过的铭牌。
+@mixin cut-diagonal($size: var(--ef-cut-md)) {
+  clip-path: polygon(
+    #{$size} 0,
+    100% 0,
+    100% calc(100% - #{$size}),
+    calc(100% - #{$size}) 100%,
+    0 100%,
+    0 #{$size}
+  );
+}
+
+/// 左右两条边都向同一边斜切。
+@mixin wedge($size: var(--ef-cut-md)) {
+  clip-path: polygon(
+    #{$size} 0,
+    100% 0,
+    calc(100% - #{$size}) 100%,
+    0 100%
+  );
+}
+
+/// 只斜切左边。
+@mixin wedge-l($size: var(--ef-cut-md)) {
+  clip-path: polygon(#{$size} 0, 100% 0, 100% 100%, 0 100%);
+}
+
+/// 只斜切右边。
+@mixin wedge-r($size: var(--ef-cut-md)) {
+  clip-path: polygon(0 0, 100% 0, calc(100% - #{$size}) 100%, 0 100%);
+}
+
+/// 斜纹：6px 一格的细线，默认取墨色 5%。
+@mixin hatch($color: color-mix(in srgb, var(--ef-ink) 5%, transparent), $width: 1.9px) {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #{$color} 0 #{$width},
+    transparent 0 calc(var(--ef-hatch-size) * 0.7071)
+  );
+}
+
+/// 印刷网点：16px 一格的圆点。
+@mixin dot-grid($color: color-mix(in srgb, var(--ef-ink) 10%, transparent), $size: 1px, $gap: 16px) {
+  background-image: radial-gradient(
+    circle,
+    #{$color} #{$size},
+    transparent calc(#{$size} + 0.5px)
+  );
+  background-size: #{$gap} #{$gap};
+}
+
+/// 工程网格：72px 一格的细线。
+@mixin blueprint-grid($color: color-mix(in srgb, var(--ef-ink) 6%, transparent), $gap: 72px) {
+  background-image:
+    linear-gradient(#{$color} 1px, transparent 1px),
+    linear-gradient(90deg, #{$color} 1px, transparent 1px);
+  background-size: #{$gap} #{$gap};
+}
+
+/*
+ * 四角括号：用 ::after 的八段背景画八个 L 形短线。
+ * 宿主要自己 position: relative；括号画在宿主外侧 4px。
+ */
+@mixin corner-brackets {
+  &::after {
+    --_c: var(--bracket-color, var(--ef-ink));
+    --_w: var(--bracket-width, 2px);
+    --_l: var(--bracket-arm, 12px);
+    content: "";
+    position: absolute;
+    inset: calc(var(--bracket-offset, 4px) * -1);
+    pointer-events: none;
+    background:
+      linear-gradient(var(--_c) 0 0) 0 0 / var(--_l) var(--_w),
+      linear-gradient(var(--_c) 0 0) 0 0 / var(--_w) var(--_l),
+      linear-gradient(var(--_c) 0 0) 100% 0 / var(--_l) var(--_w),
+      linear-gradient(var(--_c) 0 0) 100% 0 / var(--_w) var(--_l),
+      linear-gradient(var(--_c) 0 0) 0 100% / var(--_l) var(--_w),
+      linear-gradient(var(--_c) 0 0) 0 100% / var(--_w) var(--_l),
+      linear-gradient(var(--_c) 0 0) 100% 100% / var(--_l) var(--_w),
+      linear-gradient(var(--_c) 0 0) 100% 100% / var(--_w) var(--_l);
+    background-repeat: no-repeat;
+  }
+}
+
+/// 只给读屏看的文字。
+@mixin sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/// 英文结构标签：小号、全大写、拉开字距。
+@mixin label {
+  font-family: var(--ef-font-tech);
+  font-size: var(--ef-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/// 数字用等宽字形，跳动时不左右晃。
+@mixin tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/// 高对比模式下，用底色画的记号要改成实色线。
+@mixin forced-color-line {
+  @media (forced-colors: active) {
+    border: 1px solid ButtonText;
+  }
+}

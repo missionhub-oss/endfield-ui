@@ -1,0 +1,139 @@
+<script setup lang="ts">
+/*
+ * ItemTooltipCard 演示：完整详情、六档稀有度、生产材料、无获取信息、
+ * 240px 窄容器、富文本插槽与自定义详情入口。
+ */
+import ItemTooltipCard, { type ItemTooltipItem } from "./ItemTooltipCard.vue";
+import { bottle, bottleContent, crystalShell, goldTicket, prism } from "./demo-art";
+
+const item: ItemTooltipItem = {
+  name: "协议棱柱组",
+  rarity: 4,
+  iconUrl: prism,
+  category: "干员培养素材",
+  usage: "用于干员技能等级提升的素材。",
+  description:
+    "以协议技术特制的晶体棱柱组，使用了高级结晶法，配合其他设备可以提高人体对强化物质的吸收比率。",
+  href: "#item-details",
+  obtainWays: [
+    { id: "dungeon", name: "协议空间·技能提升", href: "#skill-training" },
+    { id: "shop", name: "采购中心-集成配额交易", href: "#shop" },
+    { id: "explore", name: "冒险探索获取" },
+  ],
+};
+
+const material: ItemTooltipItem = {
+  name: "晶体外壳",
+  rarity: 2,
+  iconUrl: crystalShell,
+  category: "材料",
+  usage: "源石加工时剥离的外壳部分，可用于其他材料合成。",
+  description: "源石晶体外壳的厚度通常可以作为判断一条矿脉存续时间的重要依据。",
+  href: "#crystal-shell",
+  obtainWays: [{ id: "furnace", name: "精炼炉" }],
+  noObtainWayHint: "工业发展后使用设备生产",
+};
+
+const composite: ItemTooltipItem = {
+  name: "赤铜瓶",
+  rarity: 3,
+  iconUrl: bottle,
+  iconContentUrl: bottleContent,
+  category: "材料",
+  usage: "由赤铜块加工后得来的金属瓶，可用于其他材料合成。常用于液体盛装。",
+  description: "市面上不算常见的铜瓶。较之蓝铁，赤铜价格通常更高。",
+  href: "#copper-bottle",
+  obtainWays: [{ id: "filling", name: "灌装机" }],
+  noObtainWayHint: "工业发展后使用设备生产",
+};
+
+const currency: ItemTooltipItem = {
+  name: "折金票",
+  rarity: 4,
+  iconUrl: goldTicket,
+  category: "货币",
+  usage: "广泛流通的货币，用途广泛。",
+  description: "广泛流通的货币，防伪技术极为高超。能买到东西的钞票才是好钞票。",
+  obtainWays: [{ id: "daily", name: "日常任务报酬" }],
+};
+</script>
+
+<template>
+  <div class="demo">
+    <section>
+      <h3>完整详情</h3>
+      <div class="card"><ItemTooltipCard :item="item" /></div>
+    </section>
+
+    <section>
+      <h3>六档稀有度标题</h3>
+      <div class="row">
+        <div v-for="level in [1, 2, 3, 4, 5, 6]" :key="level" class="card card--small">
+          <ItemTooltipCard
+            :item="{ ...item, rarity: level, obtainWays: [], noObtainWayHint: '' }"
+          />
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3>生产材料 / 瓶内内容 / 货币</h3>
+      <div class="row">
+        <div class="card card--small"><ItemTooltipCard :item="material" /></div>
+        <div class="card card--small"><ItemTooltipCard :item="composite" /></div>
+        <div class="card card--small"><ItemTooltipCard :item="currency" /></div>
+      </div>
+    </section>
+
+    <section>
+      <h3>没有获取信息 / 240px 窄容器</h3>
+      <div class="row">
+        <div class="card card--small">
+          <ItemTooltipCard
+            :item="{ ...item, obtainWays: [], noObtainWayHint: '' }"
+          />
+        </div>
+        <div class="card card--narrow"><ItemTooltipCard :item="item" /></div>
+      </div>
+    </section>
+
+    <section>
+      <h3>富文本与自定义入口</h3>
+      <div class="card card--small">
+        <ItemTooltipCard :item="item" obtain-label="来源">
+          <template #text="{ text }">
+            <em>{{ text }}</em>
+          </template>
+          <template #header-link-icon>
+            <span class="custom-link">↗</span>
+          </template>
+        </ItemTooltipCard>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.demo { display: grid; gap: 2rem; }
+section { display: grid; gap: 0.75rem; }
+h3 {
+  color: var(--ef-ink-secondary);
+  font-family: var(--ef-font-tech);
+  font-size: var(--ef-text-xs);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.5rem; }
+.card { width: 100%; max-width: 20rem; }
+.card--small { max-width: 20rem; }
+.card--narrow { max-width: 15rem; }
+.custom-link {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 2px solid currentColor;
+  border-radius: 2px;
+  font-size: 1rem;
+}
+</style>

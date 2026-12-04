@@ -1,0 +1,394 @@
+<script lang="ts">
+/** 32 / 40 / 56px 高，和输入框同三档。 */
+export type StepperSize = "sm" | "md" | "lg";
+
+export type StepperProps = {
+  /** 受控的当前值。 */
+  modelValue?: number;
+  /** 非受控时的初始值，缺省取 min，没有 min 则为 0。 */
+  defaultValue?: number;
+  min?: number;
+  max?: number;
+  /** 每一步的增量，默认 1；可以是小数。 */
+  step?: number;
+  size?: StepperSize;
+  /** 错误态：数字下方出现一条红线。放在 Field 里时跟随它的 error。 */
+  invalid?: boolean;
+  /** 两端按钮的可访问名称。 */
+  decrementLabel?: string;
+  incrementLabel?: string;
+  id?: string;
+  disabled?: boolean;
+  required?: boolean;
+  readonly?: boolean;
+  name?: string;
+};
+</script>
+
+<script setup lang="ts">
+/*
+ * 步进器：− 钮 + 数字 + + 钮，三段紧贴。数字可以直接输入，
+ * 也可以用 ↑ ↓（一步）、PageUp / PageDown（十步）、Home / End（上下限）。
+ *
+ * 用法：
+ *   <Stepper v-model="count" :min="1" :max="99" aria-label="数量" />
+ *   <Field label="浓度" help="每一步 0.1，范围 0 – 2。">
+ *     <Stepper v-model="dose" :step="0.1" :min="0" :max="2" />
+ *   </Field>
+ *   <Stepper v-model="qty" size="lg" readonly />
+ *
+ * class / style 给外框，其余属性与 v-model 给中间的 <input>。
+ */
+import { computed, onBeforeUnmount, ref, useAttrs } from "vue";
+import { Minus } from "../../icons/Minus";
+import { Plus } from "../../icons/Plus";
+import { useControllableState } from "../../composables/useControllableState";
+import { useFieldControl } from "../../composables/useField";
+
+defineOptions({ inheritAttrs: false });
+
+const props = withDefaults(defineProps<StepperProps>(), {
+  step: 1,
+  size: "md",
+  decrementLabel: "减少",
+  incrementLabel: "增加",
+  readonly: false,
+  disabled: undefined,
+  required: undefined,
+  invalid: undefined,
+});
+
+const emit = defineEmits<{
+  "update:modelValue": [value: number];
+  valueChange: [value: number];
+}>();
+
+const attrs = useAttrs();
+const control = useFieldControl({
+  id: props.id,
+  disabled: props.disabled,
+  required: props.required,
+  invalid: props.invalid,
+  describedBy: attrs["aria-describedby"] as string | undefined,
+});
+
+const inputAttrs = computed(() => {
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+});
+
+/** 按住多久开始连续加减，以及之后每一步的间隔 */
+const HOLD_DELAY = 400;
+const HOLD_INTERVAL = 80;
+
+function decimalsOf(value: number) {
+  const text = String(value);
+  const dot = text.indexOf(".");
+  return dot === -1 ? 0 : text.length - dot - 1;
+}
+
+/* 小数步长会带出 0.1 + 0.2 这样的浮点尾数，统一按步长的小数位数取整 */
+const precision = Math.max(
+  decimalsOf(props.step),
+  decimalsOf(props.min ?? 0),
+  decimalsOf(props.max ?? 0),
+);
+
+function normalize(next: number) {
+  const clamped = Math.min(
+    Math.max(next, props.min ?? -Infinity),
+    props.max ?? Infinity,
+  );
+  return Number(clamped.toFixed(precision));
+}
+
+const [value, setValue] = useControllableState<number>({
+  value: () => props.modelValue,
+  defaultValue: props.defaultValue ?? normalize(0),
+  onChange: (next) => {
+    emit("update:modelValue", next);
+    emit("valueChange", next);
+  },
+});
+
+/* 输入到一半的文字：不为 null 时输入框显示它，失焦或回车时才变成数值 */
+const draft = ref<string | null>(null);
+const displayValue = computed(() => draft.value ?? String(value.value));
+
+const atMin = computed(() => props.min !== undefined && value.value <= props.min);
+const atMax = computed(() => props.max !== undefined && value.value >= props.max);
+const locked = computed(() => control.disabled.value || props.readonly);
+
+/** 加减一段；值真的变了才返回 true，按住连续加减靠它在到头时停表 */
+function stepBy(delta: number) {
+  const raw = draft.value;
+  const typed = raw === null || raw.trim() === "" ? NaN : Number(raw);
+  const base = Number.isFinite(typed) ? typed : value.value;
+  const next = normalize(base + delta);
+  draft.value = null;
+  if (next === value.value) return false;
+  setValue(next);
+  return true;
+}
+
+function commitDraft() {
+  const raw = draft.value;
+  if (raw === null) return;
+  draft.value = null;
+  const typed = raw.trim() === "" ? NaN : Number(raw);
+  // 清空或只敲了一个负号：还原成原来的值
+  if (!Number.isFinite(typed)) return;
+  const next = normalize(typed);
+  if (next !== value.value) setValue(next);
+}
+
+/* 按住按钮连续加减：400ms 后开始，每 80ms 一步；到头或松手就停 */
+let delayTimer: number | undefined;
+let repeatTimer: number | undefined;
+
+function release() {
+  window.clearTimeout(delayTimer);
+  window.clearInterval(repeatTimer);
+  delayTimer = undefined;
+  repeatTimer = undefined;
+}
+
+function press(event: PointerEvent, delta: number) {
+  // 只认主键；触屏和笔没有 button 的区分
+  if (event.button > 0) return;
+  release();
+  if (!stepBy(delta)) return;
+  delayTimer = window.setTimeout(() => {
+    repeatTimer = window.setInterval(() => {
+      if (!stepBy(delta)) release();
+    }, HOLD_INTERVAL);
+  }, HOLD_DELAY);
+}
+
+/* 指针按下时已经走过一步；click 只留给键盘和读屏（它们触发的 click 没有次数） */
+function click(event: MouseEvent, delta: number) {
+  if (event.detail === 0) stepBy(delta);
+}
+
+function onChange(event: Event) {
+  const raw = (event.target as HTMLInputElement).value;
+  // 只收数字、负号和小数点，其余按键不进输入框
+  if (/^-?\d*\.?\d*$/.test(raw)) {
+    draft.value = raw;
+  } else {
+    (event.target as HTMLInputElement).value = displayValue.value;
+  }
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if (event.defaultPrevented || locked.value) return;
+
+  switch (event.key) {
+    case "ArrowUp":
+      stepBy(props.step);
+      break;
+    case "ArrowDown":
+      stepBy(-props.step);
+      break;
+    case "PageUp":
+      stepBy(props.step * 10);
+      break;
+    case "PageDown":
+      stepBy(-props.step * 10);
+      break;
+    case "Home":
+      if (props.min === undefined) return;
+      draft.value = null;
+      if (value.value !== props.min) setValue(props.min);
+      break;
+    case "End":
+      if (props.max === undefined) return;
+      draft.value = null;
+      if (value.value !== props.max) setValue(props.max);
+      break;
+    case "Enter":
+      // 不拦回车：所在的表单照常提交，只是先把输入到一半的数落定
+      commitDraft();
+      return;
+    default:
+      return;
+  }
+  event.preventDefault();
+}
+
+function onBlur() {
+  commitDraft();
+}
+
+onBeforeUnmount(release);
+</script>
+
+<template>
+  <div
+    :class="[
+      'ef-stepper',
+      `ef-stepper--${size}`,
+      {
+        'is-invalid': control.invalid.value,
+        'is-disabled': control.disabled.value,
+        'is-readonly': readonly,
+      },
+      $attrs.class,
+    ]"
+    :style="$attrs.style"
+    :data-size="size"
+    :data-invalid="control.invalid.value ? '' : undefined"
+  >
+    <button
+      type="button"
+      class="ef-stepper__button"
+      :tabindex="-1"
+      :aria-label="decrementLabel"
+      :disabled="locked || atMin"
+      @pointerdown="press($event, -step)"
+      @pointerup="release"
+      @pointerleave="release"
+      @pointercancel="release"
+      @click="click($event, -step)"
+    >
+      <Minus :size="size === 'sm' ? 14 : size === 'lg' ? 20 : 16" />
+    </button>
+
+    <input
+      v-bind="inputAttrs"
+      :id="control.id.value"
+      type="text"
+      role="spinbutton"
+      class="ef-stepper__field"
+      :class="{ 'is-invalid': control.invalid.value && !control.disabled.value }"
+      :inputmode="precision > 0 ? 'decimal' : 'numeric'"
+      autocomplete="off"
+      :name="name"
+      :value="displayValue"
+      :disabled="control.disabled.value"
+      :required="control.required.value"
+      :readonly="readonly"
+      :aria-valuenow="value"
+      :aria-valuemin="min"
+      :aria-valuemax="max"
+      :aria-invalid="control.invalid.value || undefined"
+      :aria-describedby="control.describedBy.value"
+      @input="onChange"
+      @keydown="onKeyDown"
+      @blur="onBlur"
+    />
+
+    <button
+      type="button"
+      class="ef-stepper__button"
+      :tabindex="-1"
+      :aria-label="incrementLabel"
+      :disabled="locked || atMax"
+      @pointerdown="press($event, step)"
+      @pointerup="release"
+      @pointerleave="release"
+      @pointercancel="release"
+      @click="click($event, step)"
+    >
+      <Plus :size="size === 'sm' ? 14 : size === 'lg' ? 20 : 16" />
+    </button>
+  </div>
+</template>
+
+<style scoped lang="scss">
+@use "../../styles/mixins" as *;
+
+/* 三段紧贴；焦点环画在整个外框上 */
+.ef-stepper {
+  display: inline-flex;
+  align-items: stretch;
+  @include focus-ring-within;
+}
+/* 高度、按钮宽、数字格宽一起换 */
+.ef-stepper--sm {
+  --ef-stepper-button: 2rem;
+  --ef-stepper-field: 3rem;
+  height: 2rem;
+  font-size: var(--ef-text-sm);
+}
+.ef-stepper--md {
+  --ef-stepper-button: 2.5rem;
+  --ef-stepper-field: 3.5rem;
+  height: 2.5rem;
+  font-size: var(--ef-text-base);
+}
+.ef-stepper--lg {
+  --ef-stepper-button: 3.5rem;
+  --ef-stepper-field: 5rem;
+  height: 3.5rem;
+  font-size: var(--ef-text-lg);
+}
+
+/* 两端的加减钮：平时是深色控件块，到头或禁用换成灰色块 */
+.ef-stepper__button {
+  display: flex;
+  width: var(--ef-stepper-button);
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: var(--ef-control);
+  color: var(--ef-on-control);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--ef-duration-fast) var(--ef-ease-standard),
+    color var(--ef-duration-fast) var(--ef-ease-standard);
+}
+.ef-stepper__button:hover:not(:disabled) {
+  background: var(--ef-control-hover);
+}
+.ef-stepper__button:active:not(:disabled) {
+  background: var(--ef-control-pressed);
+}
+.ef-stepper__button:disabled {
+  cursor: not-allowed;
+  background: var(--ef-disabled);
+  color: var(--ef-on-disabled);
+}
+
+/* 数字格：上下各留 2px 透明边，给错误态的红线占位 */
+.ef-stepper__field {
+  width: var(--ef-stepper-field);
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  border-block: 2px solid transparent;
+  background: var(--ef-surface-sunken);
+  padding: 0;
+  font-family: var(--ef-font-tech);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--ef-ink);
+  outline: 0;
+}
+.ef-stepper__field.is-invalid {
+  border-bottom-color: var(--ef-danger);
+}
+.ef-stepper__field:disabled {
+  cursor: not-allowed;
+  color: var(--ef-ink-disabled);
+}
+
+@media (forced-colors: active) {
+  /* 高对比模式下底都没了：补线，三格连起来 */
+  .ef-stepper__button {
+    border: 1px solid ButtonText;
+  }
+  .ef-stepper__button:disabled {
+    border-color: GrayText;
+  }
+  .ef-stepper__field {
+    border-block: 1px solid ButtonText;
+  }
+  .ef-stepper__field:disabled {
+    border-color: GrayText;
+    color: GrayText;
+  }
+}
+</style>

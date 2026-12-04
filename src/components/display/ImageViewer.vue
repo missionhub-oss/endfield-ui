@@ -1,0 +1,640 @@
+<script lang="ts">
+import type { Component, InjectionKey, Ref, Slot } from "vue";
+
+export type ImageViewerRatio = "16/9" | "4/3" | "1/1" | "3/4";
+
+/** 缩略图向大图层登记的一张：标题、说明、内容和自己的按钮。 */
+export type ImageViewerItemHandle = {
+  title?: string | number;
+  description?: string | number;
+  titleSlot?: Slot;
+  descriptionSlot?: Slot;
+  render: Component;
+  thumbEl: HTMLButtonElement | null;
+};
+
+export type ImageViewerContext = {
+  items: Ref<ImageViewerItemHandle[]>;
+  viewLabel: Readonly<Ref<string>>;
+  ratio: Readonly<Ref<ImageViewerRatio>>;
+  open: (position: number) => void;
+  register: (item: ImageViewerItemHandle) => () => void;
+};
+
+export const imageViewerKey: InjectionKey<ImageViewerContext> =
+  Symbol("ef-image-viewer");
+</script>
+
+<script setup lang="ts">
+/*
+ * 图片查看：一组缩略图，点一张放大到整屏看，前后翻。
+ *
+ * 用法：
+ *   <ImageViewer aria-label="现场照片">
+ *     <ImageViewerItem title="三号管廊入口" description="北段复测当天拍的。"
+ *       :src="photo" />
+ *     <ImageViewerItem title="信标 B-12" :src="beacon" />
+ *   </ImageViewer>
+ *
+ *   <ImageViewer v-model:open="open" v-model:index="index" aria-label="现场照片" loop>
+ *     …
+ *   </ImageViewer>
+ *
+ * 大图层在亮暗两个主题下都是深色；方向键、Home、End 翻页，Esc 关闭。
+ * 关闭后焦点回到当前这一张的缩略图，不是当初点的那一张。
+ */
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  provide,
+  ref,
+  watch,
+} from "vue";
+import {
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+} from "reka-ui";
+import { ChevronLeft } from "../../icons/ChevronLeft";
+import { ChevronRight } from "../../icons/ChevronRight";
+import { Close } from "../../icons/Close";
+import { useControllableState } from "../../composables/useControllableState";
+
+const props = withDefaults(
+  defineProps<{
+    /** 这组图是什么，比如“现场照片”。缩略图列表和大图层都用它命名。 */
+    "aria-label": string;
+    /** 大图层开没开；支持 v-model:open。 */
+    open?: boolean;
+    /** 大图层现在是第几张，从 0 起；支持 v-model:index。 */
+    index?: number;
+    defaultIndex?: number;
+    /** 到头之后绕回另一头；默认到头时翻页钮禁用。 */
+    loop?: boolean;
+    /** 缩略图的宽高比，默认 4/3。大图不裁切，按原比例整张显示。 */
+    ratio?: ImageViewerRatio;
+    /** 缩略图按钮名称的开头，默认“查看大图”。 */
+    viewLabel?: string;
+    previousLabel?: string;
+    nextLabel?: string;
+    closeLabel?: string;
+  }>(),
+  {
+    open: undefined,
+    defaultIndex: 0,
+    loop: false,
+    ratio: "4/3",
+    viewLabel: "查看大图",
+    previousLabel: "上一张",
+    nextLabel: "下一张",
+    closeLabel: "关闭",
+  },
+);
+
+defineOptions({ inheritAttrs: false });
+
+const emit = defineEmits<{
+  (event: "update:open", value: boolean): void;
+  (event: "update:index", value: number): void;
+}>();
+
+const [open, setOpen] = useControllableState<boolean>({
+  value: () => props.open,
+  defaultValue: false,
+  onChange: (next) => emit("update:open", next),
+});
+
+const [rawIndex, setIndex] = useControllableState<number>({
+  value: () => props.index,
+  defaultValue: props.defaultIndex,
+  onChange: (next) => emit("update:index", next),
+});
+
+const label = computed(
+  () => (props as unknown as { ariaLabel?: string }).ariaLabel ?? "",
+);
+
+/* 缩略图在 setup 时登记自己；大图层据此知道一共有几张、每张的标题和内容 */
+const items = ref<ImageViewerItemHandle[]>([]);
+
+function register(item: ImageViewerItemHandle) {
+  items.value.push(item);
+  return () => {
+    const position = items.value.indexOf(item);
+    if (position >= 0) items.value.splice(position, 1);
+  };
+}
+
+const count = computed(() => items.value.length);
+const last = computed(() => Math.max(0, count.value - 1));
+const index = computed(() => Math.min(Math.max(rawIndex.value, 0), last.value));
+const current = computed(() => items.value[index.value]);
+const many = computed(() => count.value > 1);
+const hasTitle = computed(
+  () =>
+    current.value?.titleSlot !== undefined ||
+    (current.value?.title !== undefined && current.value.title !== ""),
+);
+const hasDescription = computed(
+  () =>
+    current.value?.descriptionSlot !== undefined ||
+    (current.value?.description !== undefined &&
+      current.value.description !== ""),
+);
+const captioned = computed(() => hasTitle.value || hasDescription.value);
+
+provide(imageViewerKey, {
+  items,
+  viewLabel: computed(() => props.viewLabel),
+  ratio: computed(() => props.ratio),
+  open: openAt,
+  register,
+});
+
+function openAt(position: number) {
+  setIndex(position);
+  setOpen(true);
+}
+
+function onDialogOpenChange(next: boolean) {
+  setOpen(next);
+}
+
+/* 大图层本身拿到焦点：方向键马上能用，Tab 再走到关闭钮和翻页钮 */
+const popupRef = ref<unknown>(null);
+
+function popupElement(): HTMLElement | null {
+  const candidate = popupRef.value;
+  if (candidate instanceof HTMLElement) return candidate;
+  if (candidate !== null && typeof candidate === "object" && "$el" in candidate) {
+    const element = (candidate as { $el?: unknown }).$el;
+    if (element instanceof HTMLElement) return element;
+  }
+  return document.querySelector<HTMLElement>("[data-image-viewer]");
+}
+
+function onOpenAutoFocus(event: Event) {
+  // 默认会先聚焦关闭钮；这一层自己先接住键盘
+  event.preventDefault();
+  nextTick(() => popupElement()?.focus({ preventScroll: true }));
+}
+
+function onCloseAutoFocus(event: Event) {
+  // 焦点回到当前这一张，而不是当初点开的那一张
+  event.preventDefault();
+  const target = items.value[index.value]?.thumbEl;
+  nextTick(() => target?.focus({ preventScroll: true }));
+}
+
+function go(next: number) {
+  if (count.value === 0) return;
+  const target = props.loop
+    ? ((next % count.value) + count.value) % count.value
+    : Math.min(Math.max(next, 0), last.value);
+  setIndex(target);
+
+  // 到头了，刚按的翻页钮马上要禁用：把焦点交还给这一层，键盘还能接着用
+  if (
+    !props.loop &&
+    (target === 0 || target === last.value) &&
+    document.activeElement instanceof HTMLButtonElement &&
+    document.activeElement.hasAttribute("data-image-viewer-nav")
+  ) {
+    nextTick(() => popupElement()?.focus({ preventScroll: true }));
+  }
+}
+
+/* 轨道：下标变了滚过去；用户自己滑，停稳后由位置定下标 */
+const trackRef = ref<HTMLElement | null>(null);
+const placed = ref(false);
+let settleTimer: ReturnType<typeof setTimeout> | undefined;
+let resizeObserver: ResizeObserver | undefined;
+
+function scrollToIndex(behavior: ScrollBehavior) {
+  const track = trackRef.value;
+  if (!track || track.clientWidth === 0) return;
+  if (Math.round(track.scrollLeft / track.clientWidth) === index.value) return;
+  track.scrollTo?.({ left: index.value * track.clientWidth, behavior });
+}
+
+watch(
+  [open, index],
+  async ([isOpen]) => {
+    if (!isOpen) {
+      placed.value = false;
+      resizeObserver?.disconnect();
+      resizeObserver = undefined;
+      return;
+    }
+    await nextTick();
+    // 刚挂上的那一次直接到位：从第一张一路滑到第三张不是谁想看的
+    scrollToIndex(placed.value ? "smooth" : "auto");
+    placed.value = true;
+
+    const track = trackRef.value;
+    if (!track || typeof ResizeObserver === "undefined") return;
+    if (!resizeObserver) {
+      resizeObserver = new ResizeObserver(() => {
+        // 宽度变了：滚动位置是像素，会错开，重新对到当前这一张
+        const element = trackRef.value;
+        if (!element || element.clientWidth === 0) return;
+        element.scrollTo?.({
+          left: index.value * element.clientWidth,
+          behavior: "auto",
+        });
+      });
+      resizeObserver.observe(track);
+    }
+  },
+  { flush: "post" },
+);
+
+function onTrackScroll() {
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => {
+    const track = trackRef.value;
+    if (!track || track.clientWidth === 0) return;
+    const stopped = Math.round(track.scrollLeft / track.clientWidth);
+    const clamped = Math.min(Math.max(stopped, 0), last.value);
+    if (clamped !== index.value) setIndex(clamped);
+  }, 120);
+}
+
+onBeforeUnmount(() => {
+  clearTimeout(settleTimer);
+  resizeObserver?.disconnect();
+});
+
+const loaded = ref<boolean[]>([]);
+function markLoaded(position: number) {
+  loaded.value[position] = true;
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if (event.defaultPrevented) return;
+  const target = event.target;
+  // 视频自己的控件要用方向键，不抢
+  if (
+    target instanceof Element &&
+    target.closest("video, audio, input, textarea")
+  ) {
+    return;
+  }
+  const destinations: Record<string, number | undefined> = {
+    ArrowLeft: index.value - 1,
+    ArrowRight: index.value + 1,
+    Home: 0,
+    End: last.value,
+  };
+  const next = destinations[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  go(next);
+}
+</script>
+
+<template>
+  <ul
+    v-bind="$attrs"
+    class="ef-image-viewer"
+    :aria-label="label"
+    :data-ratio="ratio"
+  >
+    <slot />
+  </ul>
+
+  <DialogRoot :open="open" @update:open="onDialogOpenChange">
+    <DialogPortal>
+      <DialogContent
+        ref="popupRef"
+        class="ef-image-viewer__stage"
+        aria-modal="true"
+        data-theme="dark"
+        data-image-viewer=""
+        tabindex="-1"
+        @open-auto-focus="onOpenAutoFocus"
+        @close-auto-focus="onCloseAutoFocus"
+        @keydown="onKeyDown"
+      >
+        <DialogTitle class="ef-image-viewer__sr">
+          {{ label }}
+        </DialogTitle>
+        <DialogDescription class="ef-image-viewer__sr">
+          第 {{ index + 1 }} 张，共 {{ count }} 张
+        </DialogDescription>
+
+        <div class="ef-image-viewer__header">
+          <span
+            v-if="many"
+            class="ef-image-viewer__count"
+            data-count=""
+            aria-hidden="true"
+          >
+            {{ `${index + 1} / ${count}` }}
+          </span>
+          <DialogClose
+            class="ef-image-viewer__close"
+            :aria-label="closeLabel"
+            type="button"
+          >
+            <Close :size="24" />
+          </DialogClose>
+        </div>
+
+        <div class="ef-image-viewer__body">
+          <!-- 取景角等整层淡入完了再落位：一起动的话被淡入盖住，看不见 -->
+          <span class="ef-image-viewer__frame" aria-hidden="true" />
+
+          <div
+            ref="trackRef"
+            class="ef-image-viewer__track"
+            data-image-viewer-track=""
+            @scroll="onTrackScroll"
+          >
+            <div
+              v-for="(item, position) in items"
+              :key="position"
+              class="ef-image-viewer__slide"
+              role="group"
+              aria-roledescription="幻灯片"
+              :aria-label="`第 ${position + 1} 张，共 ${count} 张`"
+              :inert="position !== index ? true : undefined"
+              :data-current="position === index ? '' : undefined"
+              :data-loaded="loaded[position] ? '' : undefined"
+              @load.capture="markLoaded(position)"
+              @error.capture="markLoaded(position)"
+              @click.self="setOpen(false)"
+            >
+              <!-- 只渲染当前这张和左右各一张：二十张图不会一打开就全去取 -->
+              <component
+                :is="item.render"
+                v-if="Math.abs(position - index) <= 1"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div v-if="many || captioned" class="ef-image-viewer__footer">
+          <div v-if="many" class="ef-image-viewer__nav">
+            <button
+              type="button"
+              class="ef-image-viewer__nav-button"
+              :aria-label="previousLabel"
+              data-image-viewer-nav=""
+              :disabled="!loop && index <= 0"
+              @click="go(index - 1)"
+            >
+              <ChevronLeft />
+            </button>
+            <button
+              type="button"
+              class="ef-image-viewer__nav-button"
+              :aria-label="nextLabel"
+              data-image-viewer-nav=""
+              :disabled="!loop && index >= last"
+              @click="go(index + 1)"
+            >
+              <ChevronRight />
+            </button>
+          </div>
+
+          <div class="ef-image-viewer__caption" aria-live="polite">
+            <span v-if="many" class="ef-image-viewer__sr">
+              第 {{ index + 1 }} 张，共 {{ count }} 张
+            </span>
+            <p v-if="hasTitle" class="ef-image-viewer__title">
+              <component
+                :is="current?.titleSlot"
+                v-if="current?.titleSlot"
+              />
+              <template v-else>{{ current?.title }}</template>
+            </p>
+            <p v-if="hasDescription" class="ef-image-viewer__description">
+              <component
+                :is="current?.descriptionSlot"
+                v-if="current?.descriptionSlot"
+              />
+              <template v-else>{{ current?.description }}</template>
+            </p>
+          </div>
+        </div>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
+</template>
+
+<style scoped lang="scss">
+@use "../../styles/mixins" as *;
+
+.ef-image-viewer {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ef-ink);
+}
+
+/* 大图层：两个主题下都是深色 */
+.ef-image-viewer__stage {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ef-z-overlay);
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  background: var(--ef-surface);
+  color: var(--ef-ink);
+  outline: none;
+  animation: ef-fade-in var(--ef-duration-fast) var(--ef-ease-standard);
+}
+
+.ef-image-viewer__header {
+  position: relative;
+  display: flex;
+  height: 3.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  padding-inline: 1rem;
+  border-bottom: 1px solid var(--ef-line);
+  background: var(--ef-surface-raised);
+  @include hatch;
+}
+
+.ef-image-viewer__count {
+  font-family: var(--ef-font-tech);
+  font-size: var(--ef-text-sm);
+  color: var(--ef-ink-secondary);
+  @include tabular;
+}
+
+.ef-image-viewer__close {
+  position: absolute;
+  top: 50%;
+  right: 0.25rem;
+  display: inline-flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ef-ink);
+  translate: 0 -50%;
+  @include focus-ring-inset;
+
+  &:active { color: var(--ef-neutral-300); }
+
+  :deep(svg) {
+    transition: transform var(--ef-duration-base) var(--ef-ease-standard);
+  }
+
+  &:hover :deep(svg) { transform: rotate(90deg); }
+}
+
+.ef-image-viewer__body {
+  position: relative;
+  min-height: 0;
+  flex: 1 1 0;
+}
+
+/* 取景角：24px 臂长、1.5px 线，等整层淡入完再落位 */
+.ef-image-viewer__frame {
+  --bracket-color: currentColor;
+  --bracket-offset: 0px;
+  --bracket-width: 1.5px;
+  --bracket-arm: 24px;
+  position: absolute;
+  inset: 0.75rem;
+  color: var(--ef-ink);
+  pointer-events: none;
+  @include corner-brackets;
+
+  &::after {
+    animation: ef-bracket-in var(--ef-duration-base) var(--ef-ease-standard)
+      var(--ef-duration-fast);
+  }
+}
+
+.ef-image-viewer__track {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  scroll-snap-type: x mandatory;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.ef-image-viewer__track::-webkit-scrollbar { display: none; }
+
+.ef-image-viewer__slide {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+
+  @media (min-width: 40rem) {
+    padding: 2.5rem;
+  }
+
+  /* 图按原比例整张放进去：不裁切，也不放大过它自己的尺寸 */
+  > :deep(*) {
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  :deep(img) {
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity var(--ef-duration-fast) var(--ef-ease-standard);
+  }
+
+  &[data-loaded] :deep(img) { opacity: 1; }
+
+  :deep(video) { object-fit: contain; }
+}
+
+.ef-image-viewer__footer {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 1.5rem;
+  row-gap: 0.75rem;
+  padding: 1rem;
+  border-top: 1px solid var(--ef-line);
+}
+
+.ef-image-viewer__nav {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.5rem;
+}
+
+/* 翻页钮：白圆钮，压在深色大图层上；40px 满点击区 */
+.ef-image-viewer__nav-button {
+  display: inline-flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--ef-neutral-50);
+  color: var(--ef-neutral-900);
+  box-shadow: var(--ef-shadow-sm);
+  cursor: pointer;
+  @include focus-ring;
+
+  :deep(svg) {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  &:hover:not(:disabled) { background: var(--ef-neutral-200); }
+  &:active:not(:disabled) { background: var(--ef-neutral-300); }
+
+  &:disabled {
+    cursor: not-allowed;
+    background: var(--ef-neutral-50);
+    color: var(--ef-neutral-400);
+  }
+}
+
+.ef-image-viewer__caption {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.ef-image-viewer__title {
+  font-size: var(--ef-text-base);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.ef-image-viewer__description {
+  max-height: 6rem;
+  overflow-y: auto;
+  font-size: var(--ef-text-sm);
+  color: var(--ef-ink-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ef-image-viewer__sr { @include sr-only; }
+</style>

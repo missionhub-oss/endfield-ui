@@ -1,0 +1,289 @@
+<script lang="ts">
+/* 公开类型：和设计规范同名，使用方可以从主入口 import。 */
+export type InputVariant = "sunken" | "outline";
+export type InputSize = "sm" | "md" | "lg";
+</script>
+
+<script setup lang="ts">
+/*
+ * 单行输入框。
+ *
+ * 用法：
+ *   <Input v-model="code" placeholder="例如 SEVENTH" />
+ *   <Field label="代号" help="两到十二个字母。">
+ *     <Input v-model="code" />
+ *   </Field>
+ *   <Input v-model="q" variant="outline" size="sm">
+ *     <template #end>单位</template>
+ *   </Input>
+ *
+ * class / style 给外框，其余属性与 v-model 给里面的 <input>。
+ * 每个输入框都要有标签：放进 Field，或者自己传 aria-label。
+ */
+import { computed, ref, useAttrs, watch } from "vue";
+import { StatusDanger } from "../../icons/StatusDanger";
+import { useFieldControl } from "../../composables/useField";
+
+defineOptions({ inheritAttrs: false });
+
+const props = withDefaults(
+  defineProps<{
+    /** sunken 凹陷底 + 一条底边线（默认），outline 四边描边。 */
+    variant?: InputVariant;
+    /** 32 / 40 / 56px 高。 */
+    size?: InputSize;
+    /** 错误态：底边线变红，右侧出现菱形图标。放在 Field 里时跟随它的 error。 */
+    invalid?: boolean;
+    /**
+     * 里面 <input> 的 id。不要叫 `id`：自定义元素上 `id` 是原生属性，
+     * Vue 会警告 prop 冲突，原生 Web 页面里也会把宿主自己的 id 抢走。
+     */
+    inputId?: string;
+    disabled?: boolean;
+    required?: boolean;
+    readonly?: boolean;
+    /** 只读时是否仍显示底边线（默认不显示）。 */
+    readonlyLine?: boolean;
+  }>(),
+  {
+    variant: "sunken",
+    size: "md",
+    readonly: false,
+    /* 保持 undefined，Field 的 required/disabled/invalid 才能传进来 */
+    invalid: undefined,
+    disabled: undefined,
+    required: undefined,
+  },
+);
+
+const model = defineModel<string | number>({ default: "" });
+const attrs = useAttrs();
+
+const control = useFieldControl({
+  id: props.inputId,
+  disabled: props.disabled,
+  required: props.required,
+  invalid: props.invalid,
+  describedBy: attrs["aria-describedby"] as string | undefined,
+});
+
+const inputAttrs = computed(() => {
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+});
+
+const rootClasses = computed(() => [
+  "ef-input",
+  `ef-input--${props.variant}`,
+  `ef-input--${props.size}`,
+  {
+    "is-invalid": control.invalid.value,
+    "is-disabled": control.disabled.value,
+    "is-readonly": props.readonly && !(props.readonlyLine ?? false),
+  },
+]);
+
+/* 输入框内部不需要再声明一次 id；模板里用简化名 */
+const inputId = computed(() => control.id.value);
+const inputDisabled = computed(() => control.disabled.value);
+const inputRequired = computed(() => control.required.value);
+const inputInvalid = computed(() => control.invalid.value);
+
+/* 让 v-model 在没有父级绑定也能输入：defineModel 已处理，这里只把数字转回字符串 */
+const inputValue = ref(model.value);
+watch(model, (next) => (inputValue.value = next));
+function onInput(event: Event) {
+  const raw = (event.target as HTMLInputElement).value;
+  inputValue.value = raw;
+  model.value = raw;
+}
+</script>
+
+<template>
+  <div
+    :class="[rootClasses, $attrs.class]"
+    :style="$attrs.style"
+    :data-variant="variant"
+    :data-size="size"
+    :data-invalid="inputInvalid ? '' : undefined"
+  >
+    <span class="ef-input__start"><slot name="start" /></span>
+
+    <input
+      v-bind="inputAttrs"
+      :id="inputId"
+      :value="inputValue"
+      :disabled="inputDisabled"
+      :required="inputRequired"
+      :readonly="readonly"
+      :aria-invalid="inputInvalid || undefined"
+      :aria-describedby="control.describedBy.value"
+      class="ef-input__element"
+      @input="onInput"
+    />
+
+    <StatusDanger
+      v-if="inputInvalid"
+      :size="size === 'sm' ? 14 : size === 'lg' ? 20 : 16"
+      class="ef-input__invalid"
+    />
+
+    <span class="ef-input__end"><slot name="end" /></span>
+  </div>
+</template>
+
+<style scoped lang="scss">
+@use "../../styles/mixins" as *;
+
+/* 外框：可聚焦的是里面的 input，焦点环画在外框上 */
+.ef-input {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  color: var(--ef-ink);
+  transition: border-color var(--ef-duration-fast) var(--ef-ease-standard),
+    background-color var(--ef-duration-fast) var(--ef-ease-standard);
+  @include focus-ring-within;
+
+  @media (forced-colors: active) {
+    border: 1px solid Canvas;
+  }
+}
+
+.ef-input--sm { height: 2rem; font-size: var(--ef-text-sm); line-height: 1.4; }
+.ef-input--md { height: 2.5rem; font-size: var(--ef-text-base); line-height: 1.6; }
+.ef-input--lg { height: 3.5rem; font-size: var(--ef-text-lg); line-height: 1.2; }
+
+/* sunken：凹陷底 + 2px 底边线 */
+.ef-input--sunken {
+  border-bottom: 2px solid var(--ef-line-strong);
+  background: var(--ef-surface-sunken);
+}
+
+/* outline：四边 1px 描边，放在凹陷底色的区域里时用 */
+.ef-input--outline {
+  border: 1px solid var(--ef-line-strong);
+  background: var(--ef-surface);
+}
+
+/* 聚焦线：从左往右擦出，300ms；收起 200ms */
+.ef-input::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background: var(--ef-ink);
+  transition: scale var(--ef-duration-fast) var(--ef-ease-standard);
+}
+
+.ef-input--sunken::before {
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2px;
+  transform-origin: left;
+  scale: 0 1;
+}
+
+.ef-input--outline::before {
+  inset: -1px;
+  border: 1px solid var(--ef-ink);
+  background: none;
+  clip-path: inset(0 100% 0 0);
+  transition-property: clip-path;
+}
+
+.ef-input:focus-within::before,
+.ef-input:has([data-popup-open])::before {
+  scale: 1 1;
+  clip-path: inset(0);
+  transition-duration: var(--ef-duration-base);
+  transition-timing-function: var(--ef-ease-exit);
+}
+
+/* 悬停只在没有聚焦时生效，否则会盖掉聚焦的墨线 */
+.ef-input--sunken:hover:not(:focus-within) { border-bottom-color: var(--ef-ink-secondary); }
+.ef-input--outline:hover:not(:focus-within) { border-color: var(--ef-ink-secondary); }
+
+/* 错误：底线变红；聚焦线仍是墨色 */
+.ef-input.is-invalid { border-color: var(--ef-danger); }
+
+/* 禁用 */
+.ef-input.is-disabled {
+  cursor: not-allowed;
+  border-color: var(--ef-line);
+  color: var(--ef-ink-disabled);
+}
+.ef-input.is-disabled::before { display: none; }
+
+/* 只读：没有底和线，尺寸不变 */
+.ef-input.is-readonly {
+  border-color: transparent;
+  background: transparent;
+}
+
+/* 只读不是可编辑控件：聚焦时也不要画那条“正在输入”的墨线 */
+.ef-input.is-readonly::before { display: none; }
+
+.ef-input__element {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  border: 0 solid;
+  /* 与参考的 outline-none 对齐：宽度沿用 UA 的 3px，样式明确为 none，不画出来 */
+  outline: 3px none currentColor;
+  background: transparent;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  color: inherit;
+}
+.ef-input__element::placeholder { color: var(--ef-ink-tertiary); }
+.ef-input__element:disabled { cursor: not-allowed; }
+.ef-input__element:disabled::placeholder { color: var(--ef-ink-disabled); }
+
+.ef-input__start,
+.ef-input__end {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  color: var(--ef-ink-secondary);
+}
+
+/* 空槽位不占位置；原生 Web Components 的插槽晚到时也正确 */
+.ef-input__start:empty,
+.ef-input__end:empty {
+  display: none;
+}
+
+.ef-input__start { padding-left: 0.75rem; }
+.ef-input__end {
+  padding-right: 0.75rem;
+  font-size: var(--ef-text-sm);
+}
+.ef-input:has(.ef-input__end) .ef-input__end:not(:empty) { padding-left: 0.5rem; }
+
+.ef-input__invalid {
+  flex-shrink: 0;
+  margin-left: 0.5rem;
+  margin-right: 0.75rem;
+  color: var(--ef-danger);
+}
+/* 右侧还有内容时，把右边距让给 end 的 padding */
+.ef-input__invalid:has(+ .ef-input__end:not(:empty)) { margin-right: 0; }
+
+/* 有左/右内容时，输入框对应的留白收窄；没有就回到默认的 12px */
+.ef-input:has(.ef-input__start:not(:empty)) .ef-input__element {
+  padding-left: 0.5rem;
+}
+.ef-input:has(.ef-input__end:not(:empty)) .ef-input__element,
+.ef-input:has(.ef-input__invalid) .ef-input__element {
+  padding-right: 0.5rem;
+}
+
+@media (forced-colors: active) {
+  .ef-input:focus-within::before { background: Highlight; }
+  .ef-input__element:disabled { color: GrayText; }
+  .ef-input__invalid { color: CanvasText; }
+}
+</style>

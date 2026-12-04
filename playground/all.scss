@@ -1,0 +1,121 @@
+/*
+ * 全部组件墙：无分类、无介绍、无格子边框。
+ * 缩略图直接拼在一起；少数复杂组件占 2×2，形成错落的拼贴。
+ * 默认密度在 1920 宽屏上尽量一屏放下全部缩略图，“细看”放大到可读尺寸。
+ */
+
+* { box-sizing: border-box; }
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ef-surface);
+  color: var(--ef-ink);
+  font-family: var(--ef-font-sans);
+}
+
+button { font: inherit; color: inherit; }
+
+.wall {
+  --tile-w: 130px;
+  --tile-h: 94px;
+  --tile-scale: 0.1806;
+  padding: 8px;
+}
+
+.wall:not(.wall--dense) {
+  --tile-w: 200px;
+  --tile-h: 144px;
+  --tile-scale: 0.278;
+}
+
+.wall__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--tile-w));
+  grid-auto-rows: var(--tile-h);
+  grid-auto-flow: dense;
+  justify-content: start;
+  gap: 0;
+}
+
+.tile {
+  width: var(--tile-w);
+  height: var(--tile-h);
+  overflow: hidden;
+  background: var(--ef-surface);
+}
+
+.tile--feature {
+  grid-column: span 2;
+  grid-row: span 2;
+  width: calc(var(--tile-w) * 2);
+  height: calc(var(--tile-h) * 2);
+}
+
+.tile__canvas {
+  width: 720px;
+  height: 520px;
+  transform: scale(var(--tile-scale));
+  transform-origin: top left;
+  pointer-events: none;
+  user-select: none;
+}
+
+.tile--feature .tile__canvas {
+  transform: scale(calc(var(--tile-scale) * 2));
+}
+
+/* 顶栏只留功能，不写标题或说明 */
+.wall__controls {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 30;
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  background: var(--ef-surface);
+  border: 1px solid var(--ef-line-strong);
+  box-shadow: var(--ef-shadow-sm);
+}
+
+.wall__controls button {
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--ef-ink-secondary);
+  font-family: var(--ef-font-tech);
+  font-size: 0.625rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.wall__controls button:hover { color: var(--ef-ink); }
+
+.wall__controls button.is-on {
+  background: var(--ef-ink);
+  color: var(--ef-ink-inverse);
+}
+
+/*
+ * 缩略图墙里不要出现 1:1 的浮层：Select / DatePicker / Dialog 的 Teleport 内容
+ * 会以真实尺寸盖住半面墙，和“缩略”的语义冲突。
+ */
+body.wall-mode [data-reka-popper-content-wrapper],
+body.wall-mode > [role="dialog"],
+body.wall-mode > [role="alertdialog"],
+body.wall-mode .ef-toast__viewport {
+  display: none !important;
+}
+
+@media (max-width: 720px) {
+  .wall { --tile-w: 100px; --tile-h: 72px; --tile-scale: 0.1389; }
+  .wall:not(.wall--dense) { --tile-w: 160px; --tile-h: 116px; --tile-scale: 0.2222; }
+  .wall__controls { top: 6px; right: 6px; }
+}

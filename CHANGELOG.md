@@ -1,0 +1,45 @@
+# 更新记录
+
+## 0.1.0 — 2026-12-04
+
+首个完整版本：终末地工业编辑风 Vue 3 + TypeScript + SCSS 组件库，附原生 Web Components 入口。
+
+### 组件
+
+- 操作：Button、ButtonGroup、IconButton、Spinner
+- 表单：Field、Input、Textarea、Checkbox、Radio、RadioGroup、Switch、
+  SegmentedControl、Segment、Select、Combobox、TagInput、OtpInput、
+  DatePicker、DateRangePicker、Calendar、FileUpload、FileItem、
+  Stepper、Slider、FilterChip、ResourceChip
+- 反馈：Alert、ToastProvider / useToast、Badge、Progress、ProgressRing、
+  Skeleton、EmptyState、Loader、SplashScreen、CompletionBanner、
+  RecIndicator、Countdown
+- 浮层：Tooltip、TooltipProvider、Popover、PopoverClose、HoverCard、Dialog、
+  DialogClose、Drawer、DropdownMenu（含全部子项）、ContextMenu、FlyoutBar
+- 展示：Table（含子组件）、Stat、RollingNumber、Sparkline、DataRow、
+  DataRowList、List、ListRow、Accordion、ScrollArea、MediaCard、PlayButton、
+  PlayMark、Carousel、ImageViewer、ItemSlot、ItemGrid、Avatar、AvatarSwitcher、
+  Timeline、Schedule、Term、Marquee、ScrollHint、Panel、Toolbar、Tabs、Kbd、
+  Tag、TagPair
+- 导航：SideRail（含二级）、TopBar、NavMenu、NavAction、PageHeader、
+  Breadcrumb、Pagination、Navigator、DashIndicator、Steps、Toc、BackToTop
+- 母题：CornerBrackets、Viewfinder、GhostText、Hatch、HazardStripe、Texture、
+  RegistrationStrip、TickRing、SectionTitle、BracketTitle
+- Game：AnimatedDialog、RoundedSelect、RoundedButton、RoundedIconButton、
+  RoundedToggle、RoundedSwitch、BannerAlert、FullWidthAlert、ItemCard、
+  ItemIcon、ItemTooltipCard、ItemHoverCard、ItemHoverCardLayer、
+  EndfieldSplashScreen（独立入口，无官方素材）
+
+### 能力
+
+- 亮 / 暗 / 反色主题，`data-theme` 写在任意容器上即可局部切换
+- 信号黄可整体替换为自定义强调色
+- 设计令牌、母题工具类可脱离组件单独使用
+- 原生 `<ef-*>` 自定义元素（light DOM），一个 `web.js` 即可在静态页面使用
+- 键盘、焦点环、读屏名称、`forced-colors`、`prefers-reduced-motion`
+- 每个组件一份演示与行为测试；索引由脚本扫描生成
+- 全部组件拼贴墙：`/playground/all.html`
+
+### 说明
+
+- 不包含《终末地》官方图片、Logo、立绘、字体；Game 组件用原创占位。

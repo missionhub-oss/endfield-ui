@@ -1,0 +1,85 @@
+{
+  "name": "endfield-ui",
+  "version": "0.1.0",
+  "description": "终末地工业编辑风 UI 组件库：Vue 3 + TypeScript + SCSS，附原生 Web Components 入口。",
+  "keywords": [
+    "vue",
+    "components",
+    "ui",
+    "scss",
+    "typescript",
+    "web-components",
+    "design-system",
+    "endfield"
+  ],
+  "license": "MIT",
+  "author": "endfield-ui contributors",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "module": "./dist/index.js",
+  "sideEffects": [
+    "**/*.css",
+    "**/*.scss",
+    "./dist/web.js"
+  ],
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "NOTICE.md",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./game": {
+      "types": "./dist/game.d.ts",
+      "import": "./dist/game.js",
+      "default": "./dist/game.js"
+    },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "import": "./dist/web.js",
+      "default": "./dist/web.js"
+    },
+    "./styles.css": "./dist/styles.css",
+    "./theme.css": "./dist/theme.css",
+    "./utilities.css": "./dist/utilities.css",
+    "./fonts.css": "./dist/fonts.css",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build && vite build --config vite.web.config.ts && node scripts/build-css.mjs && npm run build:registry && node scripts/fix-dts.mjs",
+    "build:lib": "vite build && node scripts/build-css.mjs",
+    "build:web": "vite build --config vite.web.config.ts",
+    "build:registry": "node scripts/build-registry.mjs && node scripts/build-proptypes.mjs",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run test"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "dependencies": {
+    "reka-ui": "^2.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "@vue/test-utils": "^2.4.6",
+    "jsdom": "^27.0.0",
+    "sass-embedded": "^1.108.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vite-plugin-dts": "^5.1.2",
+    "vitest": "^5.1.2",
+    "vue": "^3.5.47",
+    "vue-tsc": "^3.3.14"
+  }
+}

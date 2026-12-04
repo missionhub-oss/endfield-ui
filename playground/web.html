@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Endfield UI · 原生 Web Components</title>
+  </head>
+  <body>
+    <main>
+      <h1>原生 Web Components</h1>
+      <p>这个页面没有 Vue 模板，只有 &lt;ef-*&gt; 自定义元素。</p>
+
+      <section>
+        <h2>按钮</h2>
+        <ef-button variant="action">前往终端</ef-button>
+        <ef-button>更多情报</ef-button>
+        <ef-button variant="text">查看全部</ef-button>
+      </section>
+
+      <section>
+        <h2>表单</h2>
+        <ef-field label="代号" help="两到十二个字母。">
+          <ef-input placeholder="例如 SEVENTH"></ef-input>
+        </ef-field>
+        <ef-checkbox>我已阅读条款</ef-checkbox>
+      </section>
+
+      <section>
+        <h2>标签</h2>
+        <ef-tag variant="accent">NEW</ef-tag>
+        <ef-tag variant="outline">限时活动</ef-tag>
+        <ef-badge count="12" wrapped>
+          <ef-icon-button aria-label="通知">●</ef-icon-button>
+        </ef-badge>
+      </section>
+    </main>
+    <script type="module" src="./web-demo.ts"></script>
+  </body>
+</html>

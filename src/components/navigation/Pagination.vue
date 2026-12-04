@@ -1,0 +1,302 @@
+<script lang="ts">
+/* 公开类型：尺寸与属性。 */
+export type PaginationSize = "md" | "lg";
+
+export type PaginationProps = {
+  /** 受控的当前页，从 1 起。 */
+  page?: number;
+  /** 非受控时的初始页，默认 1。 */
+  defaultPage?: number;
+  /** 总页数。 */
+  pageCount: number;
+  /** 页码处换成输入框：输入页码后回车或失焦跳页，Esc 还原。 */
+  jump?: boolean;
+  /** 条高 48 或 56px。 */
+  size?: PaginationSize;
+  prevLabel?: string;
+  nextLabel?: string;
+  /** 跳页输入框的可访问名称。 */
+  jumpLabel?: string;
+  /** 读屏听到的当前位置，默认“第 1 页，共 12 页”。 */
+  pageLabel?: (page: number, pageCount: number) => string;
+};
+</script>
+
+<script setup lang="ts">
+/*
+ * 分页条：浅灰斜纹条，两端是方钮，中间是 `01 / 12`。
+ *
+ * 用法：
+ *   <Pagination :page-count="12" v-model:page="page" />
+ *   <Pagination :page-count="128" jump v-model:page="page" />
+ *   <Pagination :page-count="12" size="lg" default-page="3" />
+ *
+ * 不列一长串数字按钮；要跳页就打开 jump，在页码处直接输入。
+ * 页码至少两位、补零，总页数上百时位数跟着加。
+ */
+import { computed, ref, useAttrs } from "vue";
+import { ChevronLeft } from "../../icons/ChevronLeft";
+import { ChevronRight } from "../../icons/ChevronRight";
+import { useControllableState } from "../../composables/useControllableState";
+import IconButton from "../action/IconButton.vue";
+
+const props = withDefaults(defineProps<PaginationProps>(), {
+  defaultPage: 1,
+  jump: false,
+  size: "md",
+  prevLabel: "上一页",
+  nextLabel: "下一页",
+  jumpLabel: "跳到第几页",
+});
+
+defineOptions({ inheritAttrs: false });
+
+const attrs = useAttrs();
+const label = computed(() => (attrs["aria-label"] as string | undefined) ?? "分页");
+
+const emit = defineEmits<{
+  "update:page": [page: number];
+  change: [page: number];
+}>();
+
+const total = computed(() => Math.max(1, Math.floor(props.pageCount)));
+
+const [inner, setPage] = useControllableState<number>({
+  value: () => props.page,
+  defaultValue: props.defaultPage,
+  onChange: (next) => {
+    emit("update:page", next);
+    emit("change", next);
+  },
+});
+
+/* 传进来的页码可能越界，显示和翻页都先夹回 1..total */
+const current = computed(() =>
+  Math.min(Math.max(inner.value, 1), total.value),
+);
+
+const clamp = (next: number) => Math.min(Math.max(next, 1), total.value);
+
+/* 值没变就不发事件：翻到头时连点按钮不该刷一串相同页码 */
+function go(next: number) {
+  const target = clamp(next);
+  if (target === current.value) return;
+  setPage(target);
+}
+
+/* 至少两位，补零；总页数上百时跟着加宽 */
+const digits = computed(() => Math.max(2, String(total.value).length));
+const pad = (value: number) => String(value).padStart(digits.value, "0");
+
+const pageText = computed(() => {
+  const label = props.pageLabel;
+  return label ? label(current.value, total.value) : `第 ${current.value} 页，共 ${total.value} 页`;
+});
+
+/* 输入到一半的页码：不为 null 时输入框显示它 */
+const draft = ref<string | null>(null);
+const displayValue = computed(() => draft.value ?? pad(current.value));
+
+function commitDraft() {
+  if (draft.value === null) return;
+  const typed = Number.parseInt(draft.value, 10);
+  draft.value = null;
+  if (Number.isFinite(typed)) go(typed);
+}
+
+function handleInput(event: Event) {
+  const value = (event.target as HTMLInputElement).value;
+  // 只收数字；允许比位数多一位，越界交给 commit 夹回去
+  draft.value = value.replace(/\D/g, "").slice(0, digits.value + 1);
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    commitDraft();
+  } else if (event.key === "Escape") {
+    draft.value = null;
+  }
+}
+
+/* 聚焦时全选，直接输入就能替换当前页码 */
+function selectAll(event: FocusEvent) {
+  (event.target as HTMLInputElement).select();
+}
+
+const classes = computed(() => [
+  "ef-pagination",
+  `ef-pagination--${props.size}`,
+]);
+</script>
+
+<template>
+  <nav
+    v-bind="$attrs"
+    :aria-label="label"
+    :class="classes"
+    :data-size="size"
+  >
+    <IconButton
+      variant="accent"
+      :size="size === 'lg' ? 'lg' : 'md'"
+      class="ef-pagination__square ef-pagination__prev"
+      :aria-label="prevLabel"
+      :disabled="current <= 1"
+      @click="go(current - 1)"
+    >
+      <ChevronLeft />
+      <span class="ef-pagination__sr">{{ prevLabel }}</span>
+    </IconButton>
+
+    <!-- 很窄的容器里页码小一档，三位数的页码才放得下 -->
+    <div class="ef-pagination__page">
+      <!-- 看得见的 01 / 12 对读屏隐藏，换成一句完整的话，翻页时播报 -->
+      <span class="ef-pagination__status" aria-live="polite">{{ pageText }}</span>
+
+      <template v-if="jump">
+        <input
+          class="ef-pagination__input"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          :aria-label="jumpLabel"
+          :value="displayValue"
+          :style="{ width: `calc(${digits}ch + 0.75rem)` }"
+          @input="handleInput"
+          @keydown="handleKeydown"
+          @blur="commitDraft"
+          @focus="selectAll"
+        >
+      </template>
+      <span v-else class="ef-pagination__current" aria-hidden="true">
+        {{ pad(current) }}
+      </span>
+
+      <span class="ef-pagination__total" aria-hidden="true">
+        {{ `/ ${pad(total)}` }}
+      </span>
+    </div>
+
+    <IconButton
+      variant="accent"
+      :size="size === 'lg' ? 'lg' : 'md'"
+      class="ef-pagination__square ef-pagination__next"
+      :aria-label="nextLabel"
+      :disabled="current >= total"
+      @click="go(current + 1)"
+    >
+      <ChevronRight />
+      <span class="ef-pagination__sr">{{ nextLabel }}</span>
+    </IconButton>
+  </nav>
+</template>
+
+<style scoped lang="scss">
+@use "../../styles/mixins" as *;
+
+.ef-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  container-type: inline-size;
+  padding-inline: 0.25rem;
+  background-color: var(--ef-surface-muted);
+  color: var(--ef-ink);
+  @include hatch;
+
+  @media (forced-colors: active) {
+    /* 条底和斜纹都不画，看不出是一整条：补一圈线，画在内边距里 */
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+}
+
+.ef-pagination--md {
+  height: 3rem;
+}
+
+.ef-pagination--lg {
+  height: 3.5rem;
+}
+
+/* 方钮比条高小 8px；默认的 surface-sunken 在暗色下像两个洞，换成抬起的纸 */
+.ef-pagination__square {
+  background: var(--ef-surface-raised);
+  box-shadow: var(--ef-shadow-sm);
+}
+
+/* 禁用时也保持方片的底，只让箭头变灰 */
+.ef-pagination__square.is-disabled {
+  background: var(--ef-surface-raised);
+  box-shadow: var(--ef-shadow-sm);
+}
+
+.ef-pagination__page {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-family: var(--ef-font-display);
+  font-size: var(--ef-text-base);
+  line-height: 1;
+  white-space: nowrap;
+  @include tabular;
+}
+
+/* 容器放得下时放大一档；看的是分页条自己的宽度，不是视口 */
+@container (min-width: 18rem) {
+  .ef-pagination__page {
+    font-size: var(--ef-text-lg);
+  }
+}
+
+.ef-pagination__status {
+  @include sr-only;
+}
+
+/* IconButton 目前只读自己的 props，名称放在按钮内容里同样能被读屏读到 */
+.ef-pagination__sr {
+  @include sr-only;
+}
+
+.ef-pagination__current {
+  font-weight: 700;
+}
+
+.ef-pagination__total {
+  font-weight: 500;
+  color: var(--ef-ink-secondary);
+}
+
+.ef-pagination__input {
+  height: 2rem;
+  border-bottom: 2px solid var(--ef-line-strong);
+  background: var(--ef-surface-raised);
+  color: var(--ef-ink);
+  font-weight: 700;
+  text-align: center;
+  transition: border-color var(--ef-duration-fast) var(--ef-ease-standard);
+  @include focus-ring;
+
+  &:hover:not(:focus) {
+    border-bottom-color: var(--ef-ink-secondary);
+  }
+
+  &:focus {
+    border-bottom-color: var(--ef-ink);
+  }
+}
+
+/* 高对比模式下输入框的底线可能被系统吃掉，补一圈线 */
+@media (forced-colors: active) {
+  .ef-pagination__input {
+    border: 1px solid ButtonText;
+  }
+
+  .ef-pagination__square.is-disabled {
+    color: GrayText;
+  }
+}
+</style>

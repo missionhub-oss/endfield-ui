@@ -1,0 +1,319 @@
+/* 演示站外壳：只用普通 CSS，配色读设计令牌，所以切主题时整页一起变。 */
+
+* { box-sizing: border-box; }
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ef-surface-sunken);
+  color: var(--ef-ink);
+  font-family: var(--ef-font-sans);
+}
+
+button,
+input { font: inherit; color: inherit; }
+
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  padding: 0.5rem 0.75rem;
+  background: var(--ef-action);
+  color: var(--ef-on-action);
+  font-family: var(--ef-font-tech);
+  font-size: 0.75rem;
+  translate: 0 -200%;
+}
+
+.skip-link:focus-visible {
+  translate: 0;
+  outline: 2px solid var(--ef-focus);
+  outline-offset: 2px;
+}
+
+/* --- 顶栏 ---------------------------------------------------------- */
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.875rem 1.5rem;
+  background: var(--ef-surface);
+  border-bottom: 1px solid var(--ef-line);
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.brand__mark {
+  width: 0.625rem;
+  height: 0.625rem;
+  background: var(--ef-action);
+  rotate: 45deg;
+  box-shadow: 0 0 0 1px var(--ef-ink);
+}
+
+.brand__name {
+  font-family: var(--ef-font-display);
+  font-weight: 700;
+  font-stretch: 125%;
+  letter-spacing: 0.02em;
+  font-size: 1.125rem;
+}
+
+.brand__sub {
+  font-family: var(--ef-font-tech);
+  font-size: 0.625rem;
+  letter-spacing: 0.12em;
+  color: var(--ef-ink-tertiary);
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2rem;
+  padding-inline: 0.625rem;
+  background: var(--ef-surface-sunken);
+  border-bottom: 2px solid var(--ef-line-strong);
+}
+
+.search__hint {
+  font-family: var(--ef-font-tech);
+  font-size: 0.625rem;
+  letter-spacing: 0.1em;
+  color: var(--ef-ink-tertiary);
+}
+
+.search input {
+  width: 8rem;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 0.875rem;
+}
+
+.accent {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--ef-ink-secondary);
+}
+
+.accent input {
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid var(--ef-line-strong);
+  background: none;
+}
+
+.web-link {
+  font-family: var(--ef-font-tech);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  color: var(--ef-ink-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.web-link:hover { color: var(--ef-ink); }
+
+.switch,
+.theme button {
+  height: 2rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--ef-line-strong);
+  background: var(--ef-surface);
+  font-family: var(--ef-font-tech);
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.theme { display: inline-flex; }
+.theme button + button { border-left: 0; }
+.theme button.is-on {
+  background: var(--ef-ink);
+  color: var(--ef-ink-inverse);
+  border-color: var(--ef-ink);
+}
+
+/* --- 主体 ---------------------------------------------------------- */
+
+.body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  align-items: start;
+}
+
+.rail {
+  position: sticky;
+  top: 4.25rem;
+  height: calc(100vh - 4.25rem);
+  overflow: auto;
+  padding: 1.25rem 1rem 3rem;
+  border-right: 1px solid var(--ef-line);
+  background: var(--ef-surface);
+}
+
+.rail__note {
+  margin: 0 0 1rem;
+  font-family: var(--ef-font-tech);
+  font-size: 0.625rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ef-ink-tertiary);
+}
+
+.rail section + section { margin-top: 1.5rem; }
+
+.rail h2 {
+  margin: 0 0 0.375rem;
+  font-family: var(--ef-font-tech);
+  font-size: 0.625rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ef-ink-tertiary);
+}
+
+.rail nav button {
+  display: block;
+  width: 100%;
+  padding: 0.4rem 0.625rem;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: none;
+  text-align: left;
+  font-size: 0.875rem;
+  color: var(--ef-ink-secondary);
+  cursor: pointer;
+}
+
+.rail nav button:hover { background: var(--ef-surface-sunken); color: var(--ef-ink); }
+.rail nav button.is-active {
+  border-left-color: var(--ef-action);
+  background: var(--ef-surface-sunken);
+  color: var(--ef-ink);
+  font-weight: 700;
+}
+
+.rail__empty { font-size: 0.875rem; color: var(--ef-ink-tertiary); }
+
+.stage {
+  min-width: 0;
+  padding: 1.5rem;
+}
+
+.stage__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--ef-line);
+}
+
+.stage__eyebrow {
+  margin: 0 0 0.25rem;
+  font-family: var(--ef-font-tech);
+  font-size: 0.625rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ef-ink-tertiary);
+}
+
+.stage h1 {
+  margin: 0;
+  font-family: var(--ef-font-display);
+  font-size: clamp(1.75rem, 4vw, 2.75rem);
+  line-height: 1;
+  font-weight: 700;
+}
+
+.stage__head code {
+  font-family: var(--ef-font-mono);
+  font-size: 0.6875rem;
+  color: var(--ef-ink-tertiary);
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.compare--single { grid-template-columns: minmax(0, 1fr); }
+
+.pane {
+  min-width: 0;
+  border: 1px solid var(--ef-line);
+  background: var(--ef-surface);
+}
+
+.pane__label {
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--ef-line);
+  background: var(--ef-surface-raised);
+  font-family: var(--ef-font-tech);
+  font-size: 0.625rem;
+  letter-spacing: 0.12em;
+  color: var(--ef-ink-tertiary);
+}
+
+.pane__canvas {
+  padding: clamp(1rem, 2.5vw, 2rem);
+  background: var(--ef-surface);
+  color: var(--ef-ink);
+}
+
+.stage__loading { color: var(--ef-ink-tertiary); }
+
+@media (max-width: 900px) {
+  .body { grid-template-columns: 1fr; }
+  .rail {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--ef-line);
+  }
+  .rail nav { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  .rail section { margin: 0 !important; }
+  .rail section h2 { width: 100%; }
+  .rail nav button { width: auto; }
+  .compare { grid-template-columns: 1fr; }
+}

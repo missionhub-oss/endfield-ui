@@ -1,0 +1,175 @@
+/*
+ * Game 实机风格组共用的画法。
+ *
+ * 这一组不读主题令牌：颜色是固定的游戏灰与黄，亮暗主题下都一样。
+ * 每个组件的根元素 @include game-palette 一次，变量只在这一棵子树里生效；
+ * 传送到 body 下的浮层，在自己的根元素上再 include 一次。
+ *
+ * 这里只放：
+ *   - 固定色板（--ef-game-* 自定义属性）
+ *   - 焦点环、斜纹、网点、细滚动条、横幅三段、读屏文字
+ * 不写具体组件的布局。
+ */
+
+@mixin game-palette {
+  /* 字与底 */
+  --ef-game-ink: #2a2728;
+  --ef-game-ink-strong: #191919;
+  --ef-game-ink-soft: #373537;
+  --ef-game-ink-muted: #4d4d4d;
+  --ef-game-ink-dim: #626262;
+  --ef-game-ink-ghost: #6e6d6e;
+  --ef-game-ink-faint: #b3b1b4;
+  --ef-game-paper: #fefcfc;
+  --ef-game-paper-warm: #fefefe;
+  --ef-game-paper-dim: #f2f1ef;
+
+  /* 灰面 */
+  --ef-game-surface: #edebec;
+  --ef-game-surface-hover: #e0e0e0;
+  --ef-game-surface-panel: #d4d2d3;
+  --ef-game-surface-track: #5c5a5d;
+  --ef-game-surface-selected: #5f5f5f;
+  --ef-game-grey: #999999;
+  --ef-game-grey-dim: #ababab;
+  --ef-game-grey-deep: #838383;
+
+  /* 线 */
+  --ef-game-line: #81807f;
+  --ef-game-line-soft: #a0a2a3;
+  --ef-game-line-strong: #a5a5a5;
+
+  /* 信号黄 */
+  --ef-game-yellow: #fffa00;
+  --ef-game-yellow-hover: #eeea00;
+  --ef-game-yellow-press: #e6de01;
+  --ef-game-signal: #ffff21;
+  --ef-game-signal-deep: #ffff1b;
+  --ef-game-spinner: #ffbb00;
+
+  /* 深灰面板 */
+  --ef-game-dark: #2a2728;
+  --ef-game-dark-raised: #363636;
+  --ef-game-dark-soft: #484848;
+
+  /* 状态与装饰 */
+  --ef-game-focus: #191919;
+  --ef-game-red: #bd3636;
+  --ef-game-scrim: rgb(0 0 0 / 0.2);
+  --ef-game-scrim-strong: rgb(0 0 0 / 0.5);
+  --ef-game-reg-green: #00ffa2;
+  --ef-game-reg-magenta: #ff00f0;
+  --ef-game-reg-teal: #57a2b5;
+  --ef-game-reg-purple: #b96bbc;
+  --ef-game-reg-lime: #f0f48a;
+}
+
+/// 固定墨色焦点环；默认间隔 2px，圆角控件用 3px 让环离开药物线。
+@mixin game-focus-ring($offset: 2px) {
+  &:focus-visible {
+    outline: 2px solid var(--ef-game-focus);
+    outline-offset: $offset;
+  }
+}
+
+/// 斜纹：默认一格 6px、线宽 1px，颜色由调用方给。
+@mixin game-hatch($color, $step: 6px, $line: 1px) {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #{$color} 0 #{$line},
+    transparent #{$line} #{$step}
+  );
+}
+
+/// 印刷网点：默认 10px 一格。
+@mixin game-dots($color, $size: 1px, $step: 10px) {
+  background-image: radial-gradient(
+    circle,
+    #{$color} #{$size},
+    transparent calc(#{$size} + 0.5px)
+  );
+  background-size: #{$step} #{$step};
+}
+
+/// 右侧细轨、白色圆头滑块的滚动条；Firefox 走 scrollbar-color。
+@mixin game-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ef-game-paper) transparent;
+
+  &::-webkit-scrollbar {
+    display: block;
+    width: 12px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border: 4px solid transparent;
+    border-radius: 9999px;
+    background: var(--ef-game-paper);
+    background-clip: padding-box;
+    box-shadow: 0 0 2px rgb(0 0 0 / 0.2);
+  }
+}
+
+/// 只给读屏看的文字。
+@mixin game-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/*
+ * 确认提示顶上的横幅。
+ * 设计规范用官方 PNG；这里用斜纹和渐变画一段原创占位，位置、高度与接缝不变。
+ * 左段可平铺并压住右段的 30%，右段是一块带切角的端头。
+ */
+@mixin game-banner-left($height: 4.5em) {
+  display: block;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  padding-right: 30%;
+  background-color: #e8e6e7;
+  background-image:
+    repeating-linear-gradient(
+      -45deg,
+      rgb(42 39 40 / 0.13) 0 1px,
+      transparent 1px 7px
+    ),
+    linear-gradient(180deg, #f4f2f3 0 18%, #dddbdc 18% 82%, #c6c4c5 82%);
+  background-size: auto, auto;
+}
+
+@mixin game-banner-right($height: 4.5em) {
+  position: relative;
+  flex-shrink: 0;
+  width: calc(#{$height} * 353 / 228);
+  height: $height;
+  background: linear-gradient(
+    105deg,
+    #d7d5d6 0 52%,
+    #f0eeef 52% 66%,
+    #b7b5b6 66% 100%
+  );
+  clip-path: polygon(16% 0, 100% 0, 100% 100%, 0 100%);
+
+  &::after {
+    position: absolute;
+    top: 50%;
+    left: 24%;
+    width: 0.55em;
+    height: 0.55em;
+    translate: 0 -50%;
+    background: var(--ef-game-signal);
+    content: "";
+  }
+}

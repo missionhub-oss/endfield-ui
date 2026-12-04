@@ -1,0 +1,209 @@
+<script lang="ts">
+/* 公开类型：尺寸只有细条与标准条两档。 */
+export type ProgressSize = "sm" | "md";
+</script>
+
+<script setup lang="ts">
+/*
+ * 进度：灰轨 + 黄填充。表示“完成了多少”，不表示“数量有多少”。
+ *
+ * 用法：
+ *   <Progress :value="64" show-value aria-label="同步进度" />
+ *   <Progress :segments="6" :value="3" show-value aria-label="步骤" />
+ *   <Progress aria-label="正在连接" />              不传 value 就是不确定进度
+ *   <Progress :value="96" :max="128" show-value :format-value="(v, m) => `${v} / ${m}`" />
+ *
+ * class / style 给最外层；其余属性（aria-label 等）落到带 role="progressbar" 的轨道上。
+ * 不确定进度不伪造百分比：色块往返，读屏没有 aria-valuenow。
+ */
+import { computed, useAttrs } from "vue";
+
+defineOptions({ inheritAttrs: false });
+
+const props = withDefaults(
+  defineProps<{
+    /** 当前值。不传就是不确定进度：一段色块在轨道上往返。 */
+    value?: number;
+    /** 最大值，默认 100；分段进度下默认等于段数。 */
+    max?: number;
+    /** 步骤数明确时把轨道切成等长的小段，value 是已完成的段数。 */
+    segments?: number;
+    /** 4px 细条或 8px 标准条。 */
+    size?: ProgressSize;
+    /** 在右侧显示数值：百分比，分段时是 `3 / 6`。 */
+    showValue?: boolean;
+    /** 自定义数值的写法。 */
+    formatValue?: (value: number, max: number) => string;
+    /** 入场时从左侧充填一次。 */
+    animate?: boolean;
+  }>(),
+  { size: "md", showValue: false, animate: false },
+);
+
+const attrs = useAttrs();
+
+/* 轨道只接 aria-*、role 这类语义属性；class / style 留给外层 */
+const trackAttrs = computed(() => {
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+});
+
+const segmented = computed(() => props.segments !== undefined && props.segments > 0); // 段数大于 0 才切段
+const total = computed(() => props.max ?? (segmented.value ? (props.segments as number) : 100)); // 分段时总数就是段数
+const indeterminate = computed(() => props.value === undefined); // 不传值 = 不知道进度
+const current = computed(() =>
+  indeterminate.value ? 0 : Math.min(Math.max(props.value as number, 0), total.value),
+); // 夹在 0 与 max 之间
+const ratio = computed(() => (total.value > 0 ? current.value / total.value : 0)); // 分母为 0 时按空处理
+const doneEdges = computed(() => Math.round(ratio.value * (props.segments ?? 0))); // 已完成的段数，四舍五入
+const segmentList = computed(() => Array.from({ length: props.segments ?? 0 }, (_, index) => index));
+
+/* 数值文字：自定义写法优先，其次分段计数，最后百分比 */
+const text = computed<string | null>(() => {
+  if (!props.showValue || indeterminate.value) return null;
+  if (props.formatValue) return props.formatValue(current.value, total.value);
+  if (segmented.value) return `${current.value} / ${total.value}`;
+  return `${Math.round(ratio.value * 100)}%`;
+});
+</script>
+
+<template>
+  <div
+    :class="[$attrs.class, 'ef-progress', `ef-progress--${size}`]"
+    :style="$attrs.style"
+    :data-size="size"
+  >
+    <div
+      role="progressbar"
+      :aria-valuemin="0"
+      :aria-valuemax="total"
+      :aria-valuenow="indeterminate ? undefined : current"
+      :aria-valuetext="segmented && !indeterminate ? `${current} / ${total}` : undefined"
+      v-bind="trackAttrs"
+      :class="['ef-progress__track', { 'ef-progress__track--segmented': segmented }]"
+    >
+      <!-- 分段：已完成的段实心，其余各段留灰底 -->
+      <span v-if="segmented" class="ef-progress__segments">
+        <span
+          v-for="index in segmentList"
+          :key="index"
+          :data-done="index < doneEdges ? '' : undefined"
+          :class="['ef-progress__segment', index < doneEdges ? 'is-done' : 'is-pending']"
+        />
+      </span>
+
+      <!-- 不确定：宽 40% 的色块在轨道上往返 -->
+      <span
+        v-else-if="indeterminate"
+        class="ef-progress__fill ef-progress__fill--indeterminate"
+      />
+
+      <!-- 确定：宽度按比例，值变了 300ms 走过去 -->
+      <span
+        v-else-if="ratio > 0"
+        class="ef-progress__fill"
+        :class="{ 'is-animated': animate }"
+        :style="{ width: `${ratio * 100}%` }"
+      />
+    </div>
+
+    <!-- 留出 100% 的宽度：几条并排时数值位数不同，轨道也能对齐 -->
+    <span v-if="text !== null" class="ef-progress__value">{{ text }}</span>
+  </div>
+</template>
+
+<style scoped lang="scss">
+@use "../../styles/mixins" as *;
+
+.ef-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--ef-ink);
+}
+
+.ef-progress__track {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  background: var(--ef-line);
+}
+
+.ef-progress--sm .ef-progress__track { height: 0.25rem; }
+.ef-progress--md .ef-progress__track { height: 0.5rem; }
+
+/* 分段时轨道本身不画底色，底色在每一段上 */
+.ef-progress__track--segmented { background: transparent; }
+
+.ef-progress__segments {
+  display: flex;
+  height: 100%;
+  gap: 0.25rem;
+}
+
+.ef-progress__segment { flex: 1; }
+.ef-progress__segment.is-done { background: var(--ef-action); }
+.ef-progress__segment.is-pending { background: var(--ef-line); }
+
+/* 填充是纯色，不描边：亮色界面上再围一圈墨线显得重 */
+.ef-progress__fill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  background: var(--ef-action);
+  transition: width var(--ef-duration-base) var(--ef-ease-standard);
+}
+
+.ef-progress__fill--indeterminate {
+  width: 40%;
+  animation: ef-indeterminate 1.2s linear infinite alternate;
+}
+
+/* 入场：从左边展开一次 */
+.ef-progress__fill.is-animated {
+  transform-origin: left;
+  animation: ef-fill var(--ef-duration-slower) var(--ef-ease-exit) both;
+}
+
+.ef-progress__value {
+  min-width: 4ch;
+  flex-shrink: 0;
+  text-align: right;
+  font-family: var(--ef-font-tech);
+  font-size: var(--ef-text-sm);
+  font-weight: 700;
+  line-height: 1;
+  @include tabular;
+}
+
+/* 减少动态效果：不确定进度停在正中，不会被看成“进度 40%” */
+@media (prefers-reduced-motion: reduce) {
+  .ef-progress__fill--indeterminate {
+    animation: none;
+    translate: 75% 0;
+  }
+}
+
+/*
+ * 高对比模式：底色都被系统换掉，轨道和填充会一起消失。
+ * 轨道留一圈 1px 的线（空心），填充用系统的“选中”色（实心）——空心对实心。
+ */
+@media (forced-colors: active) {
+  .ef-progress__track:not(.ef-progress__track--segmented) {
+    background: none;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .ef-progress__segment.is-pending {
+    background: none;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .ef-progress__segment.is-done,
+  .ef-progress__fill { background: Highlight; }
+
+  .ef-progress__value { color: CanvasText; }
+}
+</style>

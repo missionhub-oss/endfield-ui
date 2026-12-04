@@ -1,0 +1,20 @@
+/*
+ * 全局样式入口：令牌 + 重置 + 母题工具类。
+ *
+ * Vue 项目：
+ *   import "endfield-ui/styles.css";
+ * 原生页面：
+ *   <link rel="stylesheet" href=".../styles.css">
+ *
+ * 组件自己的样式由各自的 .vue 文件带出，构建时会一起进入 styles.css。
+ */
+@use "./tokens";
+@use "./reset";
+@use "./utilities";
+@use "./overlay-roots";
+
+body {
+  background: var(--ef-surface);
+  color: var(--ef-ink);
+  font-family: var(--ef-font-sans);
+}

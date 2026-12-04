@@ -1,0 +1,42 @@
+/* 原生演示页：只用普通 CSS，验证 light DOM 下全局样式能直接命中。 */
+body {
+  margin: 0;
+  background: var(--ef-surface);
+  color: var(--ef-ink);
+  font-family: var(--ef-font-sans);
+}
+
+main {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 3rem 1.5rem 6rem;
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-family: var(--ef-font-display);
+  font-size: 2.5rem;
+  line-height: 1;
+}
+
+h2 {
+  margin: 2.5rem 0 1rem;
+  font-family: var(--ef-font-tech);
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ef-ink-tertiary);
+}
+
+p { color: var(--ef-ink-secondary); }
+
+section { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+section > h2 { width: 100%; }
+section:has(ef-field) { display: block; }
+section:has(ef-field) > * + * { margin-top: 1rem; }
+
+ef-field {
+  display: block;
+  width: 100%;
+  max-width: 28rem;
+}

@@ -1,0 +1,11 @@
+/*
+ * 可选字体：和设计预览 的 preview-head 使用同一组 Google Fonts 请求。
+ *
+ * - Archivo 用可变宽度轴（wdth 125），标题的横向拉伸才对得上；
+ * - Outfit 只取 300 / 500；
+ * - Space Grotesk 取 400 / 500 / 700。
+ *
+ * 不引这一份也能用，组件会退回系统字体；字体来自 Google Fonts，均为 SIL OFL。
+ * 离线项目请自行托管这些字体文件。
+ */
+@import url("https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@125,500..800&family=Outfit:wght@300;500&family=Space+Grotesk:wght@400;500;700&display=swap");

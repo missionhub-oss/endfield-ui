@@ -1,0 +1,99 @@
+/*
+ * RadioGroup 的行为测试：原生单选组语义、受控/非受控、方向、禁用。
+ */
+import { mount } from "@vue/test-utils";
+import { describe, expect, it } from "vitest";
+import { h } from "vue";
+import Field from "./Field.vue";
+import Radio from "./Radio.vue";
+import RadioGroup, { type RadioGroupProps } from "./RadioGroup.vue";
+
+function example(props: Partial<RadioGroupProps> = {}) {
+  return mount(RadioGroup, {
+    props: { defaultValue: "standard", ...props },
+    attrs: { "aria-label": "测绘精度" },
+    slots: {
+      default: () => [
+        h(Radio, { value: "draft" }, () => "草图"),
+        h(Radio, { value: "standard" }, () => "标准"),
+        h(Radio, { value: "fine" }, () => "精细"),
+      ],
+    },
+  });
+}
+
+describe("RadioGroup", () => {
+  it("输出单选组语义，组内的单选共用一个 name", () => {
+    const wrapper = example();
+    expect(wrapper.attributes("role")).toBe("radiogroup");
+    expect(wrapper.attributes("aria-label")).toBe("测绘精度");
+    const radios = wrapper.findAll('input[type="radio"]');
+    expect(radios).toHaveLength(3);
+    const names = radios.map((radio) => radio.attributes("name"));
+    expect(new Set(names).size).toBe(1);
+    expect(names[0]).toBeTruthy();
+  });
+
+  it("defaultValue 决定初始选中", () => {
+    const wrapper = example();
+    const radios = wrapper.findAll('input[type="radio"]');
+    expect((radios[0]?.element as HTMLInputElement).checked).toBe(false);
+    expect((radios[1]?.element as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("点击换项并通知；再点当前项不重复通知", async () => {
+    const wrapper = example();
+    const radios = wrapper.findAll('input[type="radio"]');
+    await radios[2]?.setValue(true);
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["fine"]);
+    expect(wrapper.emitted("valueChange")?.at(-1)).toEqual(["fine"]);
+
+    await radios[2]?.setValue(true);
+    expect(wrapper.emitted("valueChange")).toHaveLength(1);
+  });
+
+  it("受控：值由外面决定", async () => {
+    const wrapper = example({ modelValue: "draft", defaultValue: undefined });
+    const radios = wrapper.findAll('input[type="radio"]');
+    await radios[1]?.setValue(true);
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["standard"]);
+    // 外部没更新，仍然停在 draft
+    expect((radios[0]?.element as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("横排用 orientation，整组禁用时每个单选都禁用", () => {
+    const horizontal = example({ orientation: "horizontal", disabled: true });
+    expect(horizontal.classes()).toContain("ef-radio-group--horizontal");
+    expect(horizontal.attributes("aria-disabled")).toBe("true");
+    for (const radio of horizontal.findAll('input[type="radio"]')) {
+      expect(radio.attributes("disabled")).toBeDefined();
+    }
+  });
+
+  it("放进 Field：标签、帮助、必填与错误都交给组", () => {
+    const wrapper = mount(Field, {
+      props: {
+        label: "测绘精度",
+        help: "只影响这台终端。",
+        error: "请选一种精度。",
+        group: true,
+        required: true,
+      },
+      slots: {
+        default: () =>
+          h(RadioGroup, { defaultValue: "draft" }, () => [
+            h(Radio, { value: "draft" }, () => "草图"),
+            h(Radio, { value: "standard" }, () => "标准"),
+          ]),
+      },
+    });
+    const group = wrapper.get('[role="radiogroup"]');
+    expect(group.attributes("aria-invalid")).toBe("true");
+    expect(group.attributes("aria-required")).toBe("true");
+    expect(group.attributes("aria-describedby")).toBeTruthy();
+    for (const radio of wrapper.findAll('input[type="radio"]')) {
+      expect(radio.attributes("required")).toBeDefined();
+      expect(radio.attributes("aria-invalid")).toBe("true");
+    }
+  });
+});

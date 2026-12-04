@@ -1,0 +1,475 @@
+/*
+ * 设计令牌：整套视觉的唯一数据源。
+ *
+ * 颜色、字体、字号、圆角、阴影、动效时长都从这里取值；组件里不出现第二个
+ * 硬编码的颜色。改主题色只需要改这一份文件，所有组件一起变。
+ *
+ * 用法（普通 CSS / SCSS 都能读）：
+ *   .my-panel { background: var(--ef-surface); color: var(--ef-ink); }
+ *
+ * 主题：
+ *   <html data-theme="dark">        整页暗色
+ *   <section data-theme="inverse">  与当前页相反的一条带（标题带、色带）
+ *   <html data-theme="light">       强制亮色
+ */
+
+/* ------------------------------------------------------------------ */
+/* 1. 语义变量：亮色是默认值                                           */
+/* ------------------------------------------------------------------ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* 面：纸、抬起的纸、凹陷、更深的块、反色带 */
+  --ef-surface: #ffffff;
+  --ef-surface-raised: #fafafa;
+  --ef-surface-sunken: #f2f2f2;
+  --ef-surface-muted: #e6e6e6;
+  --ef-surface-inverse: #191919;
+
+  /* 墨：正文、次要、三级、禁用、反色带上的字 */
+  --ef-ink: #191919;
+  --ef-ink-secondary: #626262;
+  --ef-ink-tertiary: #8a8a8a;
+  --ef-ink-disabled: #b3b3b3;
+  --ef-ink-inverse: #ffffff;
+
+  /* 线：普通分隔线、强分隔线 */
+  --ef-line: #d9d9d9;
+  --ef-line-strong: #b3b3b3;
+
+  /* 信号黄：只给一屏里最重要的那个动作 */
+  --ef-action: #fffa00;
+  --ef-action-pressed: #eeea00;
+  --ef-on-action: #191919;
+  --ef-accent-ink: #6b5d00;
+
+  /* 反色带上的强调文字色：和反色带的底色配对，保证对比度 */
+  --ef-accent-ink-inverse: var(--ef-action);
+
+  /* 深色控件：返回按钮、浅色底上的实心块 */
+  --ef-control: #383838;
+  --ef-control-hover: #484848;
+  --ef-control-pressed: #282828;
+  --ef-on-control: #eeeeee;
+
+  /* 按钮底：亮色是实心深灰，暗色是半透明白 */
+  --ef-button: #383838;
+  --ef-button-hover: #484848;
+  --ef-button-pressed: #282828;
+  --ef-on-button: #eeeeee;
+
+  /* 禁用：底与字 */
+  --ef-disabled: #b3b3b3;
+  --ef-on-disabled: #626262;
+
+  /* 焦点环与遮罩 */
+  --ef-focus: #191919;
+  --ef-scrim: rgb(0 0 0 / 0.5);
+
+  /* 状态文字：与底色对比度至少 4.5:1 */
+  --ef-danger: #de0909;
+  --ef-success: #007f43;
+  --ef-warning: #b74e00;
+  --ef-info: #25759f;
+
+  /*
+   * 反色带的备用取值。浏览器无法直接在 [data-theme="inverse"] 里读到
+   * “当前主题的反面”，所以在 :root 上预先存一份；暗色主题覆盖它。
+   */
+  --ef-x-scheme: dark;
+  --ef-x-surface-raised: #1f1f1f;
+  --ef-x-surface-sunken: #000000;
+  --ef-x-surface-muted: #282828;
+  --ef-x-ink-secondary: #b3b3b3;
+  --ef-x-ink-disabled: #626262;
+  --ef-x-line: #383838;
+  --ef-x-line-strong: #626262;
+  --ef-x-button: rgb(255 255 255 / 0.2);
+  --ef-x-button-hover: rgb(255 255 255 / 0.3);
+  --ef-x-button-pressed: rgb(255 255 255 / 0.15);
+  --ef-x-on-button: #d9d9d9;
+  --ef-x-disabled: #282828;
+  --ef-x-focus: #fffa00;
+  --ef-x-scrim: rgb(0 0 0 / 0.7);
+  --ef-x-danger: #f74040;
+  --ef-x-success: #00d872;
+  --ef-x-warning: #fc6c00;
+  --ef-x-info: #2d8fc2;
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. 暗色主题                                                         */
+/* ------------------------------------------------------------------ */
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ef-surface: #141414;
+  --ef-surface-raised: #1f1f1f;
+  --ef-surface-sunken: #000000;
+  --ef-surface-muted: #282828;
+  --ef-surface-inverse: #fafafa;
+
+  --ef-ink: #fafafa;
+  --ef-ink-secondary: #b3b3b3;
+  --ef-ink-tertiary: #8a8a8a;
+  --ef-ink-disabled: #626262;
+  --ef-ink-inverse: #191919;
+
+  --ef-line: #383838;
+  --ef-line-strong: #626262;
+
+  --ef-action: #fffa00;
+  --ef-action-pressed: #eeea00;
+  --ef-on-action: #191919;
+  --ef-accent-ink: #fffa00;
+
+  /* 黄色在浅色反色带上读不清，换成深一档的芥末色 */
+  --ef-accent-ink-inverse: #6b5d00;
+
+  --ef-control: #383838;
+  --ef-control-hover: #484848;
+  --ef-control-pressed: #282828;
+  --ef-on-control: #eeeeee;
+
+  --ef-button: rgb(255 255 255 / 0.2);
+  --ef-button-hover: rgb(255 255 255 / 0.3);
+  --ef-button-pressed: rgb(255 255 255 / 0.15);
+  --ef-on-button: #d9d9d9;
+
+  --ef-disabled: #282828;
+  --ef-on-disabled: #626262;
+
+  --ef-focus: #fffa00;
+  --ef-scrim: rgb(0 0 0 / 0.7);
+
+  --ef-danger: #f74040;
+  --ef-success: #00d872;
+  --ef-warning: #fc6c00;
+  --ef-info: #2d8fc2;
+
+  --ef-x-scheme: light;
+  --ef-x-surface-raised: #fafafa;
+  --ef-x-surface-sunken: #f2f2f2;
+  --ef-x-surface-muted: #e6e6e6;
+  --ef-x-ink-secondary: #626262;
+  --ef-x-ink-disabled: #b3b3b3;
+  --ef-x-line: #d9d9d9;
+  --ef-x-line-strong: #b3b3b3;
+  --ef-x-button: #383838;
+  --ef-x-button-hover: #484848;
+  --ef-x-button-pressed: #282828;
+  --ef-x-on-button: #eeeeee;
+  --ef-x-disabled: #b3b3b3;
+  --ef-x-focus: #191919;
+  --ef-x-scrim: rgb(0 0 0 / 0.5);
+  --ef-x-danger: #de0909;
+  --ef-x-success: #007f43;
+  --ef-x-warning: #b74e00;
+  --ef-x-info: #25759f;
+}
+
+/*
+ * 直接包住 [data-theme="inverse"] 的父元素：把“相反值”算成这个父元素
+ * 当前主题的反面。这样同一个反色带在亮色页、暗色页里都能正确反转。
+ * 只认第一层，嵌套的反色带不会翻两次。
+ */
+:has(> [data-theme="inverse"]):not(
+    [data-theme="inverse"],
+    [data-theme="inverse"] *
+  ) {
+  --ef-x-surface: var(--ef-surface-inverse);
+  --ef-x-surface-inverse: var(--ef-surface);
+  --ef-x-ink: var(--ef-ink-inverse);
+  --ef-x-ink-inverse: var(--ef-ink);
+  --ef-x-accent-ink: var(--ef-accent-ink-inverse);
+  --ef-x-accent-ink-inverse: var(--ef-accent-ink);
+}
+
+[data-theme="inverse"] {
+  color-scheme: var(--ef-x-scheme);
+
+  --ef-surface: var(--ef-x-surface);
+  --ef-surface-raised: var(--ef-x-surface-raised);
+  --ef-surface-sunken: var(--ef-x-surface-sunken);
+  --ef-surface-muted: var(--ef-x-surface-muted);
+  --ef-surface-inverse: var(--ef-x-surface-inverse);
+
+  --ef-ink: var(--ef-x-ink);
+  --ef-ink-secondary: var(--ef-x-ink-secondary);
+  --ef-ink-disabled: var(--ef-x-ink-disabled);
+  --ef-ink-inverse: var(--ef-x-ink-inverse);
+
+  --ef-line: var(--ef-x-line);
+  --ef-line-strong: var(--ef-x-line-strong);
+
+  --ef-accent-ink: var(--ef-x-accent-ink);
+  --ef-accent-ink-inverse: var(--ef-x-accent-ink-inverse);
+
+  --ef-button: var(--ef-x-button);
+  --ef-button-hover: var(--ef-x-button-hover);
+  --ef-button-pressed: var(--ef-x-button-pressed);
+  --ef-on-button: var(--ef-x-on-button);
+
+  --ef-disabled: var(--ef-x-disabled);
+
+  --ef-focus: var(--ef-x-focus);
+  --ef-scrim: var(--ef-x-scrim);
+
+  --ef-danger: var(--ef-x-danger);
+  --ef-success: var(--ef-x-success);
+  --ef-warning: var(--ef-x-warning);
+  --ef-info: var(--ef-x-info);
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. 原始色板：不随主题变，组件和工具类直接读                         */
+/* ------------------------------------------------------------------ */
+
+:root {
+  --ef-white: #ffffff;
+  --ef-black: #000000;
+
+  --ef-neutral-0: #ffffff;
+  --ef-neutral-50: #fafafa;
+  --ef-neutral-100: #f2f2f2;
+  --ef-neutral-200: #e6e6e6;
+  --ef-neutral-300: #d9d9d9;
+  --ef-neutral-400: #b3b3b3;
+  --ef-neutral-500: #8a8a8a;
+  --ef-neutral-600: #626262;
+  --ef-neutral-700: #484848;
+  --ef-neutral-800: #383838;
+  --ef-neutral-850: #282828;
+  --ef-neutral-900: #191919;
+  --ef-neutral-950: #141414;
+
+  --ef-signal: #fffa00;
+  --ef-signal-pressed: #eeea00;
+  --ef-signal-deep: #e6de01;
+  --ef-signal-ink: #6b5d00;
+
+  --ef-notice: #fc6c00;
+  --ef-gain: #bce41d;
+  --ef-data: #2a84b4;
+  --ef-region: #06a2a2;
+  --ef-alert: #f62a2a;
+  --ef-alert-fill: #de0909;
+  --ef-alert-fill-hover: #c40808;
+  --ef-alert-fill-pressed: #a80707;
+  --ef-confirm: #00d872;
+  --ef-special: #904ef0;
+
+  --ef-rarity-1: #24bafc;
+  --ef-rarity-2: #904ef6;
+  --ef-rarity-3: #fcba00;
+  --ef-rarity-4: #fc6c00;
+
+  --ef-reg-magenta: #ec008c;
+  --ef-reg-cyan: #00aeef;
+  --ef-reg-yellow: #fff200;
+
+  /* 字体：中文负责阅读，英文负责结构 */
+  --ef-font-sans: "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC",
+    "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --ef-font-display: "Archivo", "Montserrat", "HarmonyOS Sans SC", sans-serif;
+  --ef-font-latin: "Outfit", "Urbanist", "HarmonyOS Sans SC", sans-serif;
+  --ef-font-tech: "Space Grotesk", "HarmonyOS Sans SC", sans-serif;
+  --ef-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono",
+    Consolas, monospace;
+
+  /* 字阶：以 16px 为基准 */
+  --ef-text-micro: 0.625rem;
+  --ef-text-xs: 0.75rem;
+  --ef-text-sm: 0.875rem;
+  --ef-text-base: 1rem;
+  --ef-text-lg: 1.25rem;
+  --ef-text-xl: 1.5rem;
+  --ef-text-2xl: 2rem;
+  --ef-text-3xl: 2.5rem;
+  --ef-text-4xl: 3.25rem;
+  --ef-text-5xl: 4.5rem;
+  --ef-text-6xl: 6rem;
+
+  /* 形状：默认直角，圆角是例外 */
+  --ef-radius-xs: 2px;
+  --ef-radius-sm: 4px;
+  --ef-radius-md: 6px;
+
+  /* 阴影：无偏移的柔光，不是浮起的卡片影 */
+  --ef-shadow-xs: 0 0 4px rgb(0 0 0 / 0.25);
+  --ef-shadow-sm: 0 0 8px rgb(0 0 0 / 0.25);
+  --ef-shadow-md: 0 0 12px rgb(0 0 0 / 0.3);
+  --ef-shadow-lg: 0 0 24px rgb(0 0 0 / 0.3);
+  --ef-shadow-rail: 0 0 12px rgb(0 0 0 / 0.1);
+
+  /* 动效：短、硬，不回弹 */
+  --ef-ease-standard: ease;
+  --ef-ease-emphasis: ease-in-out;
+  --ef-ease-exit: ease-out;
+  --ef-duration-instant: 50ms;
+  --ef-duration-fast: 200ms;
+  --ef-duration-base: 300ms;
+  --ef-duration-slow: 400ms;
+  --ef-duration-slower: 600ms;
+
+  /* 浮层从触发它的一侧位移 4px 进来 */
+  --ef-motion-shift: 4px;
+  --ef-motion-shift-lg: 8px;
+
+  /* 切角与斜纹的基础尺寸 */
+  --ef-cut-sm: 6px;
+  --ef-cut-md: 10px;
+  --ef-cut-lg: 16px;
+  --ef-hatch-size: 6px;
+
+  /* 层级：从低到高，同层按 DOM 顺序 */
+  --ef-z-float: 100;
+  --ef-z-nav: 200;
+  --ef-z-overlay: 300;
+  --ef-z-toast: 400;
+  --ef-z-loader: 1000;
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. 动画关键帧：每个都短、都停在终态                                 */
+/* ------------------------------------------------------------------ */
+
+@keyframes ef-flicker {
+  0% { opacity: 0; }
+  10% { opacity: 0.5; }
+  11% { opacity: 0; }
+  20% { opacity: 0.5; }
+  21% { opacity: 0; }
+  40% { opacity: 0.5; }
+  41% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes ef-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes ef-scroll-hint {
+  0% { transform: translateY(0); opacity: 0; }
+  60% { opacity: 1; }
+  80% { transform: translateY(1.5rem); opacity: 0; }
+  100% { transform: translateY(0); opacity: 0; }
+}
+
+@keyframes ef-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.2); }
+}
+
+@keyframes ef-marquee {
+  0% { transform: translateX(0); }
+  80%, 100% { transform: translateX(-50%); }
+}
+
+@keyframes ef-spin {
+  to { transform: rotate(1turn); }
+}
+
+@keyframes ef-blink {
+  50% { opacity: 0; }
+}
+
+@keyframes ef-slide-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes ef-turn-in {
+  from { transform: rotate(-45deg); }
+  to { transform: rotate(0); }
+}
+
+@keyframes ef-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ef-indeterminate {
+  from { transform: translateX(0); }
+  to { transform: translateX(150%); }
+}
+
+@keyframes ef-indeterminate-y {
+  from { transform: translateY(0); }
+  to { transform: translateY(150%); }
+}
+
+@keyframes ef-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+@keyframes ef-bracket-in {
+  from {
+    background-size:
+      0 var(--_w),
+      var(--_w) 0,
+      0 var(--_w),
+      var(--_w) 0,
+      0 var(--_w),
+      var(--_w) 0,
+      0 var(--_w),
+      var(--_w) 0;
+  }
+}
+
+@keyframes ef-shift-in {
+  from {
+    opacity: 0;
+    translate: var(--shift-x, 0) var(--shift-y, 0);
+  }
+}
+
+@keyframes ef-wipe-in {
+  from {
+    clip-path: inset(
+      calc(0px - var(--wipe-bleed, 0px)) 100%
+        calc(0px - var(--wipe-bleed, 0px)) calc(0px - var(--wipe-bleed, 0px))
+    );
+  }
+  to { clip-path: inset(calc(0px - var(--wipe-bleed, 0px))); }
+}
+
+/* SplashScreen 的进度值要做 CSS 过渡，先登记成可插值的数字 */
+@property --ef-splash-progress {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --ef-splash-percent {
+  syntax: "<integer>";
+  inherits: true;
+  initial-value: 0;
+}
+
+/* 主题切换时整页交叉淡化一次的画法由 useTheme 触发，这里只给它定时长 */
+:root[data-theme-switching]::view-transition-group(root),
+:root[data-theme-switching]::view-transition-old(root),
+:root[data-theme-switching]::view-transition-new(root) {
+  animation-duration: 200ms;
+  animation-timing-function: ease;
+}
+
+/* 减少动态效果：全部停在终态，动画和过渡都缩到几乎为零 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

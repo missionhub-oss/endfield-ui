@@ -1,0 +1,32 @@
+/*
+ * Game 组内部共用：六档稀有度色阶。
+ *
+ * 设计规范里这六个色值散在物品卡、详情卡的样式里；这里收成一份，
+ * 每个组件在自己的根上 @include rarity-vars()，得到同名 CSS 变量。
+ * 变量只在本组组件内生效，不写全局选择器，也不改主库令牌。
+ */
+
+@use "sass:map";
+
+$rarity-colors: (
+  1: #9b9b9b,
+  2: #abce42,
+  3: #26bbfd,
+  4: #9452fa,
+  5: #ffbb03,
+  6: #ff7100,
+);
+
+/*
+ * 在根元素上声明 --ef-game-rarity，并按 data-rarity 覆盖。
+ * 默认值取 1 档：没有 data-rarity 的卡（不显示稀有度）也有一条中性色带。
+ */
+@mixin rarity-vars($name: --ef-game-rarity) {
+  #{$name}: map.get($rarity-colors, 1);
+
+  @each $level, $color in $rarity-colors {
+    &[data-rarity="#{$level}"] {
+      #{$name}: #{$color};
+    }
+  }
+}

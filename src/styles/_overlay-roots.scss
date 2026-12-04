@@ -1,0 +1,264 @@
+/*
+ * 被 Teleport 到 body 的浮层“外壳”样式。
+ *
+ * 为什么单独放一份：Vue 的 scoped 样式只给组件模板里的元素加 data-v 标记，
+ * Reka 的 Portal 把面板根节点挪到 body 后不再带标记，于是每个组件里写的
+ * `.ef-select__panel { background… }` 不会命中。面板内部的选项仍带标记，
+ * 所以这里只负责“外壳”，选项样式继续留在各自组件里。
+ *
+ * 这是一层共享的浮层表面，不是某个组件的补丁：所有面板都从这里取同一套
+ * 边框、底色、阴影、内边距和左上角的行动黄条。
+ */
+
+/* --- 菜单型：Select / Combobox / DropdownMenu / ContextMenu ---------- */
+
+.ef-select__panel,
+.ef-combobox__panel,
+.ef-menu,
+.ef-popover,
+.ef-hover-card {
+  position: relative;
+  z-index: var(--ef-z-overlay);
+  border: 1px solid var(--ef-line);
+  background: var(--ef-surface-raised);
+  color: var(--ef-ink);
+  box-shadow: var(--ef-shadow-sm);
+  outline: none;
+  transform-origin: var(--reka-popper-transform-origin, top left);
+}
+
+.ef-select__panel,
+.ef-combobox__panel {
+  min-width: var(--reka-popper-anchor-width, 10rem);
+  max-width: var(--reka-popper-available-width, calc(100vw - 1rem));
+  padding-block: 0.25rem;
+}
+
+/* 从触发它的那一侧进来 4px；浮层在上方时向下落，其余方向同理 */
+.ef-select__panel[data-side="top"],
+.ef-combobox__panel[data-side="top"],
+.ef-menu[data-side="top"],
+.ef-popover[data-side="top"],
+.ef-hover-card[data-side="top"] { --overlay-shift-y: 4px; }
+.ef-select__panel[data-side="bottom"],
+.ef-combobox__panel[data-side="bottom"],
+.ef-menu[data-side="bottom"],
+.ef-popover[data-side="bottom"],
+.ef-hover-card[data-side="bottom"] { --overlay-shift-y: -4px; }
+.ef-select__panel[data-side="left"],
+.ef-combobox__panel[data-side="left"],
+.ef-menu[data-side="left"],
+.ef-popover[data-side="left"],
+.ef-hover-card[data-side="left"] { --overlay-shift-x: 4px; }
+.ef-select__panel[data-side="right"],
+.ef-combobox__panel[data-side="right"],
+.ef-menu[data-side="right"],
+.ef-popover[data-side="right"],
+.ef-hover-card[data-side="right"] { --overlay-shift-x: -4px; }
+
+.ef-select__panel[data-state="open"],
+.ef-combobox__panel[data-state="open"],
+.ef-menu[data-state="open"],
+.ef-popover[data-state="open"],
+.ef-hover-card[data-state="open"] {
+  /* 淡入 200ms；位移 300ms，和左上黄条同一拍（菜单、面板、卡片共用一个节奏） */
+  animation:
+    ef-overlay-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
+    ef-overlay-shift-in var(--ef-duration-base) var(--ef-ease-exit);
+}
+
+.ef-select__panel[data-state="closed"],
+.ef-combobox__panel[data-state="closed"],
+.ef-menu[data-state="closed"],
+.ef-popover[data-state="closed"],
+.ef-hover-card[data-state="closed"] {
+  animation: ef-overlay-fade-out var(--ef-duration-fast) var(--ef-ease-standard) both;
+}
+
+/* Select / Combobox 的面板按自身节奏：300ms 淡入并落位，退场缩回触发处 */
+.ef-select__panel[data-state="open"],
+.ef-combobox__panel[data-state="open"] {
+  animation:
+    ef-overlay-fade-in var(--ef-duration-base) var(--ef-ease-exit),
+    ef-overlay-shift-in var(--ef-duration-base) var(--ef-ease-exit);
+}
+
+.ef-select__panel[data-state="closed"],
+.ef-combobox__panel[data-state="closed"] {
+  animation: ef-overlay-fade-shift-out var(--ef-duration-fast) var(--ef-ease-standard) both;
+}
+
+/* Combobox 在演示/窄容器里拿不到锚点宽度变量，给一个可读的最小宽度 */
+.ef-combobox__panel {
+  min-width: max(
+    var(--reka-popper-anchor-width, 0px),
+    min(20rem, var(--reka-popper-available-width, 20rem))
+  );
+}
+
+.ef-menu {
+  min-width: 10rem;
+  max-height: var(--reka-popper-available-height, calc(100vh - 2rem));
+  padding-block: 0.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 左上角一截 7px 的行动黄条，末端切一刀；所有浮层共用同一个记号 */
+.ef-select__panel::before,
+.ef-combobox__panel::before,
+.ef-menu::before,
+.ef-popover::before,
+.ef-hover-card::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  z-index: 1;
+  width: 50%;
+  height: 7px;
+  pointer-events: none;
+  background: var(--ef-action);
+  transform-origin: left center;
+  animation: ef-overlay-bar-in var(--ef-duration-base) var(--ef-ease-exit) both;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 3px,
+    36px 3px,
+    32px 100%,
+    28px 3px,
+    0 3px
+  );
+}
+
+.ef-select__panel[data-state="closed"]::before,
+.ef-combobox__panel[data-state="closed"]::before,
+.ef-menu[data-state="closed"]::before,
+.ef-popover[data-state="closed"]::before,
+.ef-hover-card[data-state="closed"]::before {
+  scale: 0 1;
+  animation: none;
+}
+
+.ef-select__viewport,
+.ef-combobox__viewport {
+  max-height: min(var(--reka-popper-available-height, 20rem), 20rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* --- 卡片型：Popover / HoverCard ------------------------------------ */
+
+.ef-popover,
+.ef-hover-card {
+  display: flex;
+  width: max-content;
+  max-width: min(20rem, var(--reka-popper-available-width, 20rem));
+  max-height: var(--reka-popper-available-height, none);
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  font-size: var(--ef-text-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* --- 提示型：Tooltip ------------------------------------------------ */
+
+.ef-tooltip {
+  position: relative;
+  z-index: var(--ef-z-overlay);
+  max-width: 16rem;
+  border: 1px solid transparent;
+  background: var(--ef-surface-raised);
+  padding: 0.375rem 0.625rem;
+  color: var(--ef-ink);
+  font-size: var(--ef-text-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ef-tooltip[data-side="top"] { --overlay-shift-y: 4px; }
+.ef-tooltip[data-side="bottom"] { --overlay-shift-y: -4px; }
+.ef-tooltip[data-side="left"] { --overlay-shift-x: 4px; }
+.ef-tooltip[data-side="right"] { --overlay-shift-x: -4px; }
+
+.ef-tooltip[data-state="delayed-open"] {
+  animation:
+    ef-overlay-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
+    ef-overlay-shift-in var(--ef-duration-fast) var(--ef-ease-standard);
+}
+
+/* 键盘聚焦或移到相邻提示时立刻出现，不播放入场 */
+.ef-tooltip[data-state="instant-open"] { animation: none; }
+
+.ef-tooltip[data-state="closed"] {
+  animation: ef-overlay-fade-out var(--ef-duration-fast) var(--ef-ease-standard) both;
+}
+
+@keyframes ef-overlay-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes ef-overlay-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes ef-overlay-shift-in {
+  from {
+    translate: var(--overlay-shift-x, 0) var(--overlay-shift-y, 0);
+  }
+}
+
+@keyframes ef-overlay-fade-shift-out {
+  to {
+    opacity: 0;
+    translate: var(--overlay-shift-x, 0) var(--overlay-shift-y, 0);
+  }
+}
+
+@keyframes ef-overlay-bar-in {
+  from { scale: 0 1; }
+  to { scale: 1 1; }
+}
+
+@media (forced-colors: active) {
+  .ef-select__panel,
+  .ef-combobox__panel,
+  .ef-menu,
+  .ef-popover,
+  .ef-hover-card,
+  .ef-tooltip {
+    border-color: CanvasText;
+  }
+  .ef-select__panel::before,
+  .ef-combobox__panel::before,
+  .ef-menu::before,
+  .ef-popover::before,
+  .ef-hover-card::before {
+    background: ButtonText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ef-select__panel,
+  .ef-combobox__panel,
+  .ef-menu,
+  .ef-popover,
+  .ef-hover-card,
+  .ef-tooltip {
+    animation: none;
+  }
+
+  .ef-select__panel::before,
+  .ef-combobox__panel::before,
+  .ef-menu::before,
+  .ef-popover::before,
+  .ef-hover-card::before {
+    animation: none;
+  }
+}
