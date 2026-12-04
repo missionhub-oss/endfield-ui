@@ -175,6 +175,15 @@ npm run build      # dist/index.js + dist/styles.css + 类型
 - `/playground/all.html` 全部组件拼贴墙（无分类、无介绍）
 - `/playground/web.html` 原生 `<ef-*>` 示例
 
+## 发布
+
+提交信息遵循 Conventional Commits：`feat:` 升 minor，`fix:` 升 patch，
+`BREAKING CHANGE:` 升 major（`docs:`、`ci:`、`chore:` 不触发发版）。
+
+合并到 `main` 后，Release 工作流会自动判断版本、更新 `CHANGELOG.md` 与
+`package.json`、发布 npm 包并创建 GitHub Release。首次发布和手动重跑可在
+Actions 里执行 `Release` 工作流。
+
 目录：
 
 ```

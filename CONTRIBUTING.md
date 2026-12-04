@@ -42,5 +42,11 @@ node scripts/audit.mjs
 
 ## 提交与许可
 
-提交信息用简短的动词开头，例如 `fix(form): 修正 Combobox 清除后的焦点`。
+提交信息遵循 Conventional Commits，自动化发版依赖它：
+
+- `feat(scope): ...` — 新功能，升 minor
+- `fix(scope): ...` — 修复，升 patch
+- `docs:`、`ci:`、`chore:` — 不触发发版
+- `BREAKING CHANGE:` — 升 major
+
 提交即表示同意以仓库的 MIT 许可证发布你的贡献。
