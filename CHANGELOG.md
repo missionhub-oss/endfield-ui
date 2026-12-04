@@ -1,3 +1,10 @@
+## [0.1.1](https://github.com/kernel4632/endfield-ui/compare/v0.1.0...v0.1.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **pkg:** 修正作者元数据 ([b71f63d](https://github.com/kernel4632/endfield-ui/commit/b71f63d0ff9339f308ebc52d5f81f59de151ba1e))
+
 # 更新记录
 
 ## 0.1.0 — 2026-12-04
