@@ -1,3 +1,10 @@
+## [0.1.2](https://github.com/kernel4632/endfield-ui/compare/v0.1.1...v0.1.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **parity:** align component behavior with reference and clear R2 regressions ([f82a3e6](https://github.com/kernel4632/endfield-ui/commit/f82a3e6cb06c927915cd66c302820e431fe3dbce))
+
 ## [0.1.1](https://github.com/kernel4632/endfield-ui/compare/v0.1.0...v0.1.1) (2026-12-04)
 
 
