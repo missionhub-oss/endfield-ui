@@ -4,7 +4,7 @@
 
 ## 这个项目是什么
 
-`endfield-ui`：终末地工业编辑风的 Vue 3 + TypeScript + SCSS 组件库，
+`endfield-ui`：终末地风格的 Vue 3 + TypeScript + SCSS 组件库，
 同时提供原生 Web Components 入口。
 
 - 设计令牌唯一来源：`src/styles/_tokens.scss`

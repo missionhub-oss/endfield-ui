@@ -1,6 +1,6 @@
 # Endfield UI
 
-工业编辑风的 UI 组件库，使用 **Vue 3 + TypeScript + SCSS** 实现。
+终末地风格的 UI 组件库，使用 **Vue 3 + TypeScript + SCSS** 实现。
 同一套组件同时提供 Vue 入口和原生 Web Components 入口，普通网页也能直接用。
 
 - 160 个组件，112 个演示，754 个行为测试

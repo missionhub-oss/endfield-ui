@@ -2,7 +2,7 @@
 
 ## 0.1.0 — 2026-12-04
 
-首个完整版本：终末地工业编辑风 Vue 3 + TypeScript + SCSS 组件库，附原生 Web Components 入口。
+首个完整版本：终末地风格 Vue 3 + TypeScript + SCSS 组件库，附原生 Web Components 入口。
 
 ### 组件
 
