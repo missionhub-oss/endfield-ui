@@ -1,6 +1,6 @@
 # Endfield UI
 
-终末地工业编辑风的组件库，实现使用 **Vue 3 + TypeScript + SCSS**。
+工业编辑风的 UI 组件库，使用 **Vue 3 + TypeScript + SCSS** 实现。
 同一套组件同时提供 Vue 入口和原生 Web Components 入口，普通网页也能直接用。
 
 - 160 个组件，112 个演示，754 个行为测试
@@ -10,7 +10,8 @@
 - 浮层与选择器的键盘、焦点、定位建立在 [Reka UI](https://reka-ui.com) 上
 - 每个组件一个 `.vue` 文件，模板、逻辑、样式在同一处
 
-> 非官方爱好者项目，与鹰角网络无关。仓库不包含任何官方图片、Logo、立绘或字体文件。
+> 项目名与视觉语言取自《终末地》的工业界面风格。这是一个独立的非官方项目，
+> 与鹰角网络无关；仓库不包含任何官方图片、Logo、立绘或字体文件。
 > 详见 [NOTICE.md](./NOTICE.md)。
 
 ## 安装
@@ -199,9 +200,14 @@ docs/                                 实现手册、组件清单、设计令牌
 ## 质量
 
 - `npm run typecheck`、`npm test`、`npm run build` 全部通过。
-- 112 个测试文件、754 个行为测试；每个组件至少覆盖渲染与一次关键交互。
-- Vue 消费方与原生 Web Components 消费方都在空目录安装后验证过。
+- 112 个测试文件、754 个用例；覆盖渲染与关键交互，主题和键盘路径另有专项用例。
+- 发布前会在空目录安装 tarball，分别验证 Vue 入口和原生 Web Components 入口。
 - 全部组件墙的截图：`screenshots/all-components.png`。
+
+## 参与
+
+问题与建议请走 GitHub Issues。开发约定、组件新增流程和验收清单见
+[CONTRIBUTING.md](./CONTRIBUTING.md) 与 [docs/GUIDE.md](./docs/GUIDE.md)。
 
 ## 许可
 

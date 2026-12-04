@@ -14,6 +14,14 @@
   ],
   "license": "MIT",
   "author": "endfield-ui contributors",
+  "homepage": "https://github.com/kernel4632/endfield-ui#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kernel4632/endfield-ui.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kernel4632/endfield-ui/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
