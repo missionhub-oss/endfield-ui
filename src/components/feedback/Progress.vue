@@ -12,6 +12,9 @@ export type ProgressSize = "sm" | "md";
  *   <Progress :segments="6" :value="3" show-value aria-label="步骤" />
  *   <Progress aria-label="正在连接" />              不传 value 就是不确定进度
  *   <Progress :value="96" :max="128" show-value :format-value="(v, m) => `${v} / ${m}`" />
+ *   <Progress :value="96" :max="128" show-value>
+ *     <template #value="{ value, max }"><b>{{ value }}</b> / {{ max }}</template>
+ *   </Progress>
  *
  * class / style 给最外层；其余属性（aria-label 等）落到带 role="progressbar" 的轨道上。
  * 不确定进度不伪造百分比：色块往返，读屏没有 aria-valuenow。
@@ -32,13 +35,18 @@ const props = withDefaults(
     size?: ProgressSize;
     /** 在右侧显示数值：百分比，分段时是 `3 / 6`。 */
     showValue?: boolean;
-    /** 自定义数值的写法。 */
+    /** 自定义数值的写法。要带颜色、图标时用 #value 插槽。 */
     formatValue?: (value: number, max: number) => string;
     /** 入场时从左侧充填一次。 */
     animate?: boolean;
   }>(),
   { size: "md", showValue: false, animate: false },
 );
+
+defineSlots<{
+  /** 替换右侧数值：单位、分数、图标可以各自排版。参数是当前值和最大值。 */
+  value?: (props: { value: number; max: number }) => unknown;
+}>();
 
 const attrs = useAttrs();
 
@@ -59,8 +67,7 @@ const doneEdges = computed(() => Math.round(ratio.value * (props.segments ?? 0))
 const segmentList = computed(() => Array.from({ length: props.segments ?? 0 }, (_, index) => index));
 
 /* 数值文字：自定义写法优先，其次分段计数，最后百分比 */
-const text = computed<string | null>(() => {
-  if (!props.showValue || indeterminate.value) return null;
+const text = computed(() => {
   if (props.formatValue) return props.formatValue(current.value, total.value);
   if (segmented.value) return `${current.value} / ${total.value}`;
   return `${Math.round(ratio.value * 100)}%`;
@@ -92,23 +99,27 @@ const text = computed<string | null>(() => {
         />
       </span>
 
-      <!-- 不确定：宽 40% 的色块在轨道上往返 -->
+      <!--
+        不确定与确定共用同一个节点：从不确定的 40% 色块切到确定值时，
+        节点不重建，宽度才能按 300ms 过渡（参考实现同样复用同一个 span）。
+        值为 0 时仍不渲染填充。
+      -->
       <span
-        v-else-if="indeterminate"
-        class="ef-progress__fill ef-progress__fill--indeterminate"
-      />
-
-      <!-- 确定：宽度按比例，值变了 300ms 走过去 -->
-      <span
-        v-else-if="ratio > 0"
+        v-else-if="indeterminate || ratio > 0"
         class="ef-progress__fill"
-        :class="{ 'is-animated': animate }"
-        :style="{ width: `${ratio * 100}%` }"
+        :class="{
+          'ef-progress__fill--indeterminate': indeterminate,
+          'ef-progress__fill--determinate': !indeterminate,
+          'is-animated': animate && !indeterminate,
+        }"
+        :style="indeterminate ? undefined : { width: `${ratio * 100}%` }"
       />
     </div>
 
     <!-- 留出 100% 的宽度：几条并排时数值位数不同，轨道也能对齐 -->
-    <span v-if="text !== null" class="ef-progress__value">{{ text }}</span>
+    <span v-if="showValue && !indeterminate" class="ef-progress__value">
+      <slot name="value" :value="current" :max="total">{{ text }}</slot>
+    </span>
   </div>
 </template>
 
@@ -151,6 +162,10 @@ const text = computed<string | null>(() => {
   inset-block: 0;
   left: 0;
   background: var(--ef-action);
+}
+
+/* 确定值之间的更新走 300ms；不确定态不参与宽度过渡，切回时不会缩着滑 */
+.ef-progress__fill--determinate {
   transition: width var(--ef-duration-base) var(--ef-ease-standard);
 }
 

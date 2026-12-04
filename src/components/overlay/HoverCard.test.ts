@@ -1,5 +1,6 @@
 /*
- * HoverCard 的行为测试：聚焦链接后出现、标题与说明、受控打开。
+ * HoverCard 的行为测试：聚焦链接后出现、标题与说明、受控打开、
+ * 空标题不占位、页面级与局部主题。
  */
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,6 +23,7 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount();
   document.body.innerHTML = "";
   document.body.style.pointerEvents = "";
+  delete document.documentElement.dataset.theme;
 });
 
 describe("HoverCard", () => {
@@ -59,5 +61,51 @@ describe("HoverCard", () => {
 
     expect(card()?.getAttribute("data-side")).toBe("right");
     expect(card()?.textContent).toContain("内容");
+  });
+
+  it("空字符串标题和说明不留下空 header", async () => {
+    mountAttached(HoverCard, {
+      props: { open: true, title: "", description: "" },
+      slots: {
+        trigger: () => h("a", { href: "#n-07" }, "N-07"),
+        default: () => h("p", null, "内容"),
+      },
+    });
+
+    await flushPromises();
+
+    expect(card()?.querySelector(".ef-hover-card__head")).toBeNull();
+    expect(card()?.textContent).toContain("内容");
+  });
+
+  it("页面级主题不抄到卡片上，卡片继续继承 <html>", async () => {
+    document.documentElement.dataset.theme = "dark";
+
+    mountAttached(HoverCard, {
+      props: { open: true },
+      slots: {
+        trigger: () => h("a", { href: "#n-07" }, "N-07"),
+        default: () => h("p", null, "内容"),
+      },
+    });
+
+    await flushPromises();
+
+    expect(card()?.hasAttribute("data-theme")).toBe(false);
+  });
+
+  it("局部主题才抄到卡片上", async () => {
+    mountAttached(HoverCard, {
+      props: { open: true },
+      slots: {
+        trigger: () =>
+          h("div", { "data-theme": "dark" }, [h("a", { href: "#n-07" }, "N-07")]),
+        default: () => h("p", null, "内容"),
+      },
+    });
+
+    await flushPromises();
+
+    expect(card()?.getAttribute("data-theme")).toBe("dark");
   });
 });

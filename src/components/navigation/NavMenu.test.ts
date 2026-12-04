@@ -1,5 +1,5 @@
 /*
- * NavMenu 行为测试：开关、结构、当前项、点选关闭、读屏名称。
+ * NavMenu 行为测试：开关、结构、当前项、点选关闭、读屏名称、主题作用域。
  * 视觉由演示页与像素审查负责；这里只保证行为不退化。
  */
 import { mount } from "@vue/test-utils";
@@ -53,6 +53,8 @@ async function openMenu(wrapper: ReturnType<typeof createMenu>) {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  delete document.documentElement.dataset.theme;
+  vi.restoreAllMocks();
 });
 
 describe("NavMenu", () => {
@@ -164,8 +166,81 @@ describe("NavMenu", () => {
     const dialog = await openMenu(wrapper);
     const buttons = Array.from(dialog.querySelectorAll("button"));
     expect(
-      buttons.some((button) => button.textContent?.includes("收起菜单")),
+      buttons.some((button) => button.getAttribute("aria-label") === "收起菜单"),
     ).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("根主题不写到浮层上；打开期间切亮 / 暗继续跟随页面", async () => {
+    document.documentElement.dataset.theme = "dark";
+    const wrapper = createMenu({ defaultOpen: true });
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+    const dialog = document.body.querySelector(
+      '[role="dialog"]',
+    ) as HTMLElement;
+
+    expect(dialog.hasAttribute("data-theme")).toBe(false);
+
+    document.documentElement.dataset.theme = "light";
+    await nextTick();
+    expect(dialog.hasAttribute("data-theme")).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("触发处的局部主题会带到浮层上", async () => {
+    const host = document.createElement("div");
+    host.dataset.theme = "dark";
+    document.body.appendChild(host);
+
+    const wrapper = mount(NavMenu, {
+      attachTo: host,
+      props: { title: "菜单" },
+      slots: {
+        trigger,
+        default: () => h(NavMenuItem, null, { default: () => "总览" }),
+      },
+    });
+    const dialog = await openMenu(wrapper);
+    await vi.waitFor(() => {
+      expect(dialog.getAttribute("data-theme")).toBe("dark");
+    });
+    wrapper.unmount();
+  });
+
+  it("局部反色按宿主配色解析，根主题切换不覆盖它", async () => {
+    const schemeHost = document.createElement("div");
+    const inverse = document.createElement("div");
+    inverse.dataset.theme = "inverse";
+    schemeHost.appendChild(inverse);
+    document.body.appendChild(schemeHost);
+
+    const original = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) =>
+      element === schemeHost
+        ? ({ colorScheme: "dark" } as CSSStyleDeclaration)
+        : original(element, pseudo),
+    );
+
+    const wrapper = mount(NavMenu, {
+      attachTo: inverse,
+      props: { title: "菜单" },
+      slots: {
+        trigger,
+        default: () => h(NavMenuItem, null, { default: () => "总览" }),
+      },
+    });
+    const dialog = await openMenu(wrapper);
+
+    /* 宿主是暗色，inverse 解析成亮色，而不是把 inverse 原样抄过去 */
+    await vi.waitFor(() => {
+      expect(dialog.getAttribute("data-theme")).toBe("light");
+    });
+
+    document.documentElement.dataset.theme = "dark";
+    await nextTick();
+    expect(dialog.getAttribute("data-theme")).toBe("light");
     wrapper.unmount();
   });
 });

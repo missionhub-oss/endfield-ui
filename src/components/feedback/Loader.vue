@@ -217,7 +217,11 @@ onBeforeUnmount(() => {
   font-weight: 400;
 }
 
-.ef-loader__tagline { font-size: var(--ef-text-base); }
+/* 行高跟字阶走：参考 text-base 是 1.6，宽容器 text-xl 是 1.1 */
+.ef-loader__tagline {
+  font-size: var(--ef-text-base);
+  line-height: 1.6;
+}
 .ef-loader__tagline:empty { display: none; }
 
 /* 轨道与 Progress 同一种画法：高对比下一圈线，填充用系统的“选中”色 */
@@ -231,14 +235,16 @@ onBeforeUnmount(() => {
 
 .ef-loader__fill {
   position: absolute;
-  inset-block: 0;
-  left: 0;
+  /* 宽度铺满轨道，确定进度靠 scaleX 收到当前值；只定左边会缩成 0 宽 */
+  inset: 0;
   background: var(--ef-action);
   transform-origin: left;
   transition: transform var(--ef-duration-base) var(--ef-ease-standard);
 }
 
 .ef-loader__fill--indeterminate {
+  /* 去掉右边的 0，宽度才由 40% 决定，和参考的 left-0 w-2/5 一致 */
+  right: auto;
   width: 40%;
   animation: ef-indeterminate 1.2s linear infinite alternate;
 }
@@ -248,7 +254,10 @@ onBeforeUnmount(() => {
   .ef-loader__body { padding: 2.5rem; }
   .ef-loader__value { font-size: var(--ef-text-5xl); }
   .ef-loader__percent { font-size: var(--ef-text-4xl); }
-  .ef-loader__tagline { font-size: var(--ef-text-xl); }
+  .ef-loader__tagline {
+    font-size: var(--ef-text-xl);
+    line-height: 1.1;
+  }
 }
 
 /* 减少动态效果：不确定进度停在正中，不会被看成“进度 40%” */

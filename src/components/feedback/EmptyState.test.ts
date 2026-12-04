@@ -36,9 +36,13 @@ describe("EmptyState", () => {
     expect(graphic.find("svg").exists()).toBe(true);
 
     await wrapper.setProps({ icon: null });
-    // 占位留在模板里（插槽可能晚到），但里面已经没有图形了
-    expect(wrapper.find(".ef-empty-state__graphic").text()).toBe("");
-    expect(wrapper.find(".ef-empty-state__graphic").find("svg").exists()).toBe(false);
+    expect(wrapper.find(".ef-empty-state__graphic").exists()).toBe(false);
+  });
+
+  it("没有说明和行动时不渲染空容器", () => {
+    const wrapper = mount(EmptyState, { props: { title: "暂无记录" } });
+    expect(wrapper.find(".ef-empty-state__description").exists()).toBe(false);
+    expect(wrapper.find(".ef-empty-state__action").exists()).toBe(false);
   });
 
   it("bordered 关掉后没有虚线描边", async () => {

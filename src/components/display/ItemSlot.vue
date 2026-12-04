@@ -16,12 +16,16 @@ export type ItemSlotRatio = "1/1" | "4/5";
  *   </ItemSlot>
  *   <ItemSlot name="密封货箱" :count="2" :rarity="4" is-new locked />
  *   <ItemSlot name="合金锭" href="/item/1" selected>…</ItemSlot>
+ *   <ItemSlot name="合金锭" :as="RouterLink" to="/item/1" selected>…</ItemSlot>
  *   <ItemSlot name="过期试剂" unavailable="售罄" disabled @click="…">…</ItemSlot>
  *
  * 整格只有一个可点击元素；宽度跟网格走。稀有度是底部向上消散的渐变，
  * 左缘另有一列同样个数的小菱形。选中时角括号画在格子之外 4px。
+ *
+ * `as` 传路由库的链接组件时，`to` 这类该组件自己的 props 会转给面层；
+ * 遮罩里要放图标或自定义节点，用 `#unavailable` 插槽。
  */
-import { computed, useSlots } from "vue";
+import { computed, useAttrs, useSlots } from "vue";
 import { Crosshair } from "../../icons/Crosshair";
 import { Lock } from "../../icons/Lock";
 
@@ -75,6 +79,27 @@ const props = withDefaults(
 
 const slots = useSlots();
 
+defineOptions({ inheritAttrs: false });
+
+const attrs = useAttrs();
+
+/*
+ * `as` 的路由链接在面层：class/style 留在外层盒子，
+ * 其余属性（to、data-*、分析属性）转给链接，否则路由器收不到目的地。
+ */
+const controlAttrs = computed(() => {
+  if (props.as === undefined) return {};
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+});
+
+/* 没换元素时，外层盒子和普通 div 一样收下所有属性（class/style 单独绑） */
+const rootAttrs = computed(() => {
+  if (props.as !== undefined) return {};
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+});
+
 const isLink = computed(() => props.href !== undefined || props.as !== undefined);
 const isButton = computed(() => !isLink.value && props.onClick !== undefined);
 const interactive = computed(
@@ -87,13 +112,21 @@ const tag = computed(() => {
   return "div";
 });
 
-const hasCount = computed(
-  () => props.count !== undefined || slots.count !== undefined,
-);
+/* JSON 里的可空数量会以 null 到运行时；false 也算没有数量 */
+const hasCount = computed(() => {
+  const value = props.count as string | number | null | false | undefined;
+  return (
+    (value !== undefined && value !== null && value !== false) ||
+    slots.count !== undefined
+  );
+});
 const hasBadge = computed(
   () => props.badge !== undefined || slots.badge !== undefined,
 );
-const isUnavailable = computed(() => props.unavailable !== false);
+const isUnavailable = computed(() => {
+  const value = props.unavailable as boolean | string | null | undefined;
+  return value !== false && value !== null;
+});
 const unavailableText = computed(() =>
   typeof props.unavailable === "string" ? props.unavailable : undefined,
 );
@@ -125,33 +158,58 @@ function handleClick(event: MouseEvent) {
   }
   props.onClick?.(event);
 }
+
+/*
+ * 只把当前形态真正用得上的属性交给面层。
+ * 显式绑 undefined 会覆盖自定义链接组件自己的 href，所以按条件拼对象。
+ */
+const faceProps = computed(() => {
+  const result: Record<string, unknown> = {
+    ...controlAttrs.value,
+    onClick: handleClick,
+  };
+
+  if (isLink.value && props.href !== undefined) {
+    result.href = props.disabled ? undefined : props.href;
+  }
+  if (isLink.value && props.target !== undefined) result.target = props.target;
+  if (isLink.value && props.rel !== undefined) result.rel = props.rel;
+  if (tag.value === "button") {
+    result.type = "button";
+    result.disabled = props.disabled;
+  }
+  if (isLink.value && props.disabled) {
+    result.role = "link";
+    result["aria-disabled"] = "true";
+  }
+  if (isLink.value && props.selected) result["aria-current"] = "true";
+  if (tag.value === "button") result["aria-pressed"] = props.selected;
+  if (tag.value !== "div") result["data-slot-control"] = "";
+
+  return result;
+});
 </script>
 
 <template>
   <div
+    v-bind="rootAttrs"
     class="ef-item-slot"
-    :class="`ef-item-slot--${ratio === '4/5' ? 'portrait' : 'square'}`"
+    :class="[
+      `ef-item-slot--${ratio === '4/5' ? 'portrait' : 'square'}`,
+      $attrs.class,
+    ]"
+    :style="$attrs.style"
     :data-selected="selected ? '' : undefined"
     :data-rarity="rarity"
   >
     <component
       :is="tag"
+      v-bind="faceProps"
       class="ef-item-slot__face"
       :class="{
         'is-interactive': interactive,
         'is-selected': selected,
       }"
-      :href="isLink && !disabled ? href : undefined"
-      :target="isLink ? target : undefined"
-      :rel="isLink ? rel : undefined"
-      :type="tag === 'button' ? 'button' : undefined"
-      :disabled="tag === 'button' ? disabled : undefined"
-      :role="isLink && disabled ? 'link' : undefined"
-      :aria-disabled="isLink && disabled ? 'true' : undefined"
-      :aria-current="isLink && selected ? 'true' : undefined"
-      :aria-pressed="tag === 'button' ? selected : undefined"
-      :data-slot-control="tag !== 'div' ? '' : undefined"
-      @click="handleClick"
     >
       <span
         v-if="rarity"
@@ -197,9 +255,11 @@ function handleClick(event: MouseEvent) {
       </span>
 
       <span v-if="isUnavailable" class="ef-item-slot__unavailable" aria-hidden="true">
-        <span v-if="unavailableText !== undefined" class="ef-item-slot__unavailable-text">
-          {{ unavailableText }}
-        </span>
+        <slot name="unavailable">
+          <span v-if="unavailableText !== undefined" class="ef-item-slot__unavailable-text">
+            {{ unavailableText }}
+          </span>
+        </slot>
       </span>
 
       <span class="ef-item-slot__spoken">{{ spoken }}</span>
@@ -240,7 +300,8 @@ function handleClick(event: MouseEvent) {
 
   &.is-selected.is-interactive:focus-visible { outline-offset: 6px; }
 
-  &[disabled] { cursor: not-allowed; }
+  &[disabled],
+  &[aria-disabled="true"] { cursor: not-allowed; }
 }
 
 /* 选中的那一刻括号从角上伸出来；取消时直接消失 */
@@ -248,7 +309,7 @@ function handleClick(event: MouseEvent) {
   @include corner-brackets;
 
   &::after {
-    animation: ef-bracket-in var(--ef-duration-base) var(--ef-ease-standard);
+    animation: ef-bracket-in var(--ef-duration-fast) var(--ef-ease-exit) both;
   }
 }
 
@@ -257,7 +318,6 @@ function handleClick(event: MouseEvent) {
   inset-inline: 0;
   bottom: 0;
   height: 40%;
-  pointer-events: none;
 }
 
 .ef-item-slot__rarity--1 {
@@ -296,13 +356,23 @@ function handleClick(event: MouseEvent) {
   bottom: 0;
   height: 40%;
   opacity: 0.3;
-  pointer-events: none;
   background-image: repeating-linear-gradient(
     -45deg,
     color-mix(in srgb, var(--ef-ink) 60%, transparent) 0 0.75px,
     transparent 0 calc(var(--ef-hatch-size) * 0.7071)
   );
   mask-image: linear-gradient(to top, var(--ef-black), transparent);
+}
+
+/* 装饰层：不挡操作、不可选中；高对比与打印时整个去掉 */
+.ef-item-slot__rarity,
+.ef-item-slot__hatch {
+  pointer-events: none;
+  user-select: none;
+
+  @media (forced-colors: active), print {
+    display: none;
+  }
 }
 
 .ef-item-slot__icon {
@@ -312,7 +382,6 @@ function handleClick(event: MouseEvent) {
   align-items: center;
   justify-content: center;
   padding: 0.75rem;
-  pointer-events: none;
 }
 
 .ef-item-slot__crosshair {
@@ -408,6 +477,7 @@ function handleClick(event: MouseEvent) {
   color: var(--ef-neutral-0);
   font-size: var(--ef-text-xs);
   font-weight: 500;
+  line-height: 1.25;
 }
 
 .ef-item-slot__unavailable-text {

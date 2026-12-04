@@ -1,7 +1,13 @@
 <script setup lang="ts">
 /*
- * HoverCard 演示：正文链接、一列链接的侧向卡片、人物概况、四个方向与暗色版块。
+ * HoverCard 演示：正文链接、一列链接的侧向卡片、人物概况、别的触发元素、
+ * 窄容器、四个方向与暗色版块。
  */
+import Button from "../action/Button.vue";
+import Avatar from "../display/Avatar.vue";
+import Tag from "../display/Tag.vue";
+import TagPair from "../display/TagPair.vue";
+import Progress from "../feedback/Progress.vue";
 import HoverCard from "./HoverCard.vue";
 
 const stations = [
@@ -10,6 +16,9 @@ const stations = [
   { code: "E-02", name: "东线补给点", crew: "两人", load: 48 },
   { code: "E-05", name: "第三岩层营地", crew: "三人", load: 35 },
 ] as const;
+
+/* 参考的“在途”按十批取整展示 */
+const batches = (load: number) => `${Math.round(load / 10)} 批`;
 
 const sides = ["top", "bottom", "left", "right"] as const;
 </script>
@@ -20,34 +29,38 @@ const sides = ["top", "bottom", "left", "right"] as const;
       <h3>正文里的链接</h3>
       <p class="prose">
         本周的补给从
-        <HoverCard
-          title="北区仓储站"
-          description="六人值守。"
-        >
+        <HoverCard title="北区仓储站" description="六人值守。">
           <template #trigger>
             <a href="#n-01" class="link">北区仓储站</a>
           </template>
-          <div class="tags">
-            <span>编号 N-01</span>
-            <span>在途 8 批</span>
+          <div class="tag-row">
+            <TagPair name="编号" value="N-01" size="sm" />
+            <TagPair name="在途" :value="batches(84)" size="sm" />
           </div>
-          <div class="bar"><span style="width: 84%" /></div>
+          <Progress :value="84" show-value aria-label="仓容" />
         </HoverCard>
         发出，经
-        <HoverCard
-          title="三号管廊中继"
-          description="四人值守。"
-        >
+        <HoverCard title="三号管廊中继" description="四人值守。">
           <template #trigger>
             <a href="#n-07" class="link">三号管廊中继</a>
           </template>
-          <div class="tags">
-            <span>编号 N-07</span>
-            <span>在途 6 批</span>
+          <div class="tag-row">
+            <TagPair name="编号" value="N-07" size="sm" />
+            <TagPair name="在途" :value="batches(62)" size="sm" />
           </div>
-          <div class="bar"><span style="width: 62%" /></div>
+          <Progress :value="62" show-value aria-label="仓容" />
         </HoverCard>
-        转运，周五前送到第三岩层营地。
+        转运，周五前送到
+        <HoverCard title="第三岩层营地" description="三人值守。">
+          <template #trigger>
+            <a href="#e-05" class="link">第三岩层营地</a>
+          </template>
+          <div class="tag-row">
+            <TagPair name="编号" value="E-05" size="sm" />
+            <TagPair name="在途" :value="batches(35)" size="sm" />
+          </div>
+          <Progress :value="35" show-value aria-label="仓容" />
+        </HoverCard>。
       </p>
     </section>
 
@@ -63,11 +76,11 @@ const sides = ["top", "bottom", "left", "right"] as const;
             <template #trigger>
               <a :href="`#${station.code}`" class="link">{{ station.name }}</a>
             </template>
-            <div class="tags">
-              <span>编号 {{ station.code }}</span>
-              <span>仓容 {{ station.load }}%</span>
+            <div class="tag-row">
+              <TagPair name="编号" :value="station.code" size="sm" />
+              <TagPair name="在途" :value="batches(station.load)" size="sm" />
             </div>
-            <div class="bar"><span :style="{ width: `${station.load}%` }" /></div>
+            <Progress :value="station.load" show-value aria-label="仓容" />
           </HoverCard>
           <span class="code">{{ station.code }}</span>
         </li>
@@ -78,24 +91,64 @@ const sides = ["top", "bottom", "left", "right"] as const;
       <h3>一个人的概况</h3>
       <p class="prose">
         今天的夜班由
-        <HoverCard>
+        <HoverCard style="width: 16rem">
           <template #trigger>
             <a href="#crew-ye" class="link">叶舟</a>
           </template>
           <div class="person">
-            <span class="avatar" aria-hidden="true">YE</span>
+            <Avatar name="叶舟" size="lg" alt="" />
             <div class="person__meta">
               <span class="person__name">叶舟</span>
               <span class="muted">测绘员 · 第七勘探队</span>
             </div>
           </div>
-          <div class="tags">
-            <span>夜班</span>
-            <span>三号管廊</span>
+          <div class="tag-row">
+            <Tag size="sm">夜班</Tag>
+            <Tag size="sm">三号管廊</Tag>
           </div>
         </HoverCard>
         值守。
       </p>
+    </section>
+
+    <section>
+      <h3>别的触发元素</h3>
+      <div class="row">
+        <HoverCard
+          title="第 41 周周报"
+          description="测绘 14 幅，补给 3 批，延误 1 批。"
+        >
+          <template #trigger>
+            <Button variant="text" href="#report">查看周报</Button>
+          </template>
+        </HoverCard>
+        <HoverCard title="档案" description="按站点和月份归档的现场记录。">
+          <template #trigger>
+            <!-- 路由库最终也渲染成一个 <a>：触发元素只要是链接就行 -->
+            <a href="#archive" class="link">路由库的链接</a>
+          </template>
+        </HoverCard>
+      </div>
+    </section>
+
+    <section>
+      <h3>窄容器</h3>
+      <div class="narrow">
+        <p>
+          本周的补给经
+          <HoverCard title="三号管廊中继" description="四人值守。">
+            <template #trigger>
+              <a href="#n-07-narrow" class="link">三号管廊中继</a>
+            </template>
+            <div class="tag-row">
+              <TagPair name="编号" value="N-07" size="sm" />
+              <TagPair name="在途" :value="batches(62)" size="sm" />
+            </div>
+            <Progress :value="62" show-value aria-label="仓容" />
+          </HoverCard>
+          转运。
+        </p>
+      </div>
     </section>
 
     <section>
@@ -122,12 +175,13 @@ const sides = ["top", "bottom", "left", "right"] as const;
         下一站：
         <HoverCard title="第三岩层营地" description="三人值守。">
           <template #trigger>
-            <a href="#e-05" class="link">第三岩层营地</a>
+            <a href="#e-05-dark" class="link">第三岩层营地</a>
           </template>
-          <div class="tags">
-            <span>编号 E-05</span>
-            <span>仓容 35%</span>
+          <div class="tag-row">
+            <TagPair name="编号" value="E-05" size="sm" />
+            <TagPair name="在途" :value="batches(35)" size="sm" />
           </div>
+          <Progress :value="35" show-value aria-label="仓容" />
         </HoverCard>
       </div>
     </section>
@@ -152,7 +206,11 @@ h3 {
   text-underline-offset: 4px;
 }
 .link:hover { text-decoration-color: var(--ef-ink); }
-.list { width: 18rem; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--ef-line); }
+.link:focus-visible {
+  outline: 2px solid var(--ef-focus);
+  outline-offset: 2px;
+}
+.list { width: 16rem; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--ef-line); }
 .list li {
   display: flex;
   justify-content: space-between;
@@ -162,28 +220,14 @@ h3 {
 }
 .list li:last-child { border-bottom: 0; }
 .code { font-family: var(--ef-font-tech); font-size: var(--ef-text-xs); color: var(--ef-ink-secondary); }
-.tags { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.tags span {
-  border: 1px solid var(--ef-line);
-  padding: 0.125rem 0.375rem;
-  font-size: var(--ef-text-xs);
-}
-.bar { height: 0.375rem; background: var(--ef-surface-muted); }
-.bar span { display: block; height: 100%; background: var(--ef-action); }
+.tag-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .person { display: flex; align-items: center; gap: 0.75rem; }
-.avatar {
-  display: inline-flex;
-  width: 2.5rem;
-  height: 2.5rem;
-  align-items: center;
-  justify-content: center;
-  background: var(--ef-surface-inverse);
-  color: var(--ef-ink-inverse);
-  font-family: var(--ef-font-tech);
-}
 .person__meta { display: flex; min-width: 0; flex-direction: column; gap: 0.25rem; }
 .person__name { font-size: var(--ef-text-base); font-weight: 700; }
 .muted { color: var(--ef-ink-secondary); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 2rem; }
 .row--wide { justify-content: center; gap: 4rem; padding: 3rem 1rem; }
 .dark-block { background: var(--ef-surface); color: var(--ef-ink); padding: 1.5rem; }
+.narrow { width: 14rem; border: 1px dashed var(--ef-line-strong); padding: 0.75rem; }
+.narrow p { margin: 0; line-height: 1.8; }
 </style>

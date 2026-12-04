@@ -8,7 +8,7 @@
 import type { InjectionKey } from "vue";
 
 export type NavMenuProps = {
-  /** 菜单的名称，读屏打开时读它；没有 brand 时也显示在最上面一行。 */
+  /** 菜单的名称，读屏打开时读它；没有 brand 时也显示在最上面一行。省略时用 navLabel。 */
   title?: string;
   /** 受控开合；不传时组件自己记。 */
   open?: boolean;
@@ -48,16 +48,27 @@ export const navMenuCloseKey: InjectionKey<() => void> = Symbol("NavMenuClose");
 import {
   DialogClose,
   DialogContent,
+  DialogOverlay,
   DialogPortal,
   DialogRoot,
   DialogTitle,
   DialogTrigger,
 } from "reka-ui";
-import { computed, nextTick, provide, ref, useSlots } from "vue";
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  provide,
+  ref,
+  useSlots,
+  watch,
+  type ComponentPublicInstance,
+} from "vue";
 import { Close } from "../../icons/Close";
 import IconButton from "../action/IconButton.vue";
 import { navActionLayoutKey } from "./NavAction.vue";
 import { useControllableState } from "../../composables/useControllableState";
+import { elementOf, useOverlayScope } from "../overlay/overlay-style";
 
 const props = withDefaults(defineProps<NavMenuProps>(), {
   open: undefined,
@@ -76,13 +87,49 @@ const [isOpen, setOpen] = useControllableState({
 });
 
 const hasBrand = computed(() => Boolean(slots.brand));
+const resolvedTitle = computed(() => props.title || props.navLabel);
 const bodyRef = ref<HTMLElement | null>(null);
+
+/* 菜单挂在 body 下，把触发处的 data-theme / data-choice 一起带过去 */
+const triggerRef = ref<ComponentPublicInstance | null>(null);
+const anchor = computed(() => elementOf(triggerRef.value));
+const { theme, choice, sync } = useOverlayScope(anchor);
+/*
+ * 根主题不抄到浮层上：只在触发处有局部 data-theme（含 inverse）时才写。
+ * 不写就继续继承 <html>，打开期间切亮 / 暗也会跟着走。
+ */
+const hasLocalTheme = ref(false);
+function syncScope() {
+  sync();
+  const themed = anchor.value?.closest<HTMLElement>("[data-theme]") ?? null;
+  hasLocalTheme.value = !!themed && themed !== document.documentElement;
+}
+watch(isOpen, (next) => {
+  if (next) syncScope();
+});
+/* 触发元素在挂载后才出现；defaultOpen 不经过 isOpen 的 watch */
+watch(
+  anchor,
+  (element) => {
+    if (isOpen.value && element) syncScope();
+  },
+  { flush: "post" },
+);
 
 /* 栏目点完自己关菜单；点"切换语言"这类不该关的项时，NavMenuItem 会跳过 */
 provide(navMenuCloseKey, () => setOpen(false));
 
-/* 底部的主行动块由菜单定为通宽；工具带里通常只有图标钮，不受影响 */
-provide(navActionLayoutKey, "block");
+/*
+ * 只有底部行动区按通宽排：工具带和栏目里的 NavAction 不写 layout 时仍是 inline。
+ * 用一个不发 DOM 的小组件把 provide 限制在 footer 的子树里。
+ */
+const NavActionBlock = defineComponent({
+  name: "NavMenuActionBlock",
+  setup(_, { slots: innerSlots }) {
+    provide(navActionLayoutKey, "block");
+    return () => innerSlots.default?.();
+  },
+});
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -101,16 +148,20 @@ function handleOpenAutoFocus(event: Event) {
 
 <template>
   <DialogRoot :open="isOpen" @update:open="setOpen">
-    <DialogTrigger v-if="$slots.trigger" as-child>
+    <DialogTrigger v-if="$slots.trigger" ref="triggerRef" as-child>
       <slot name="trigger" />
     </DialogTrigger>
 
     <DialogPortal>
+      <!-- 不画遮罩，但要它把背景滚动锁住（Reka 只在有 overlay 时锁） -->
+      <DialogOverlay class="ef-nav-menu__overlay" />
       <DialogContent
         v-bind="$attrs"
         class="ef-nav-menu"
         aria-modal="true"
         :aria-describedby="undefined"
+        :data-theme="hasLocalTheme ? theme : undefined"
+        :data-choice="choice"
         @open-auto-focus="handleOpenAutoFocus"
       >
         <!-- 和顶栏等高：关闭钮正好落在菜单钮的位置上 -->
@@ -123,14 +174,12 @@ function handleOpenAutoFocus(event: Event) {
                 { 'ef-nav-menu__title--sr': hasBrand },
               ]"
             >
-              <slot name="title">{{ title }}</slot>
+              <slot name="title">{{ resolvedTitle }}</slot>
             </DialogTitle>
           </div>
           <DialogClose as-child>
             <IconButton :aria-label="closeLabel">
               <Close />
-              <!-- 地基 IconButton 目前不会把 aria-label 画到按钮上；留一份读屏文字兜底 -->
-              <span class="ef-nav-menu__close-label">{{ closeLabel }}</span>
             </IconButton>
           </DialogClose>
         </div>
@@ -155,7 +204,9 @@ function handleOpenAutoFocus(event: Event) {
             <span v-if="ghost" class="ef-nav-menu__ghost">{{ ghost }}</span>
           </div>
 
-          <div class="ef-nav-menu__footer"><slot name="footer" /></div>
+          <div class="ef-nav-menu__footer">
+            <NavActionBlock><slot name="footer" /></NavActionBlock>
+          </div>
         </div>
       </DialogContent>
     </DialogPortal>
@@ -164,6 +215,11 @@ function handleOpenAutoFocus(event: Event) {
 
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
+
+/* 只为锁滚动存在，不画也不挡住菜单 */
+.ef-nav-menu__overlay {
+  display: none;
+}
 
 .ef-nav-menu {
   line-height: 1.6;
@@ -235,10 +291,6 @@ function handleOpenAutoFocus(event: Event) {
   @include sr-only;
 }
 
-.ef-nav-menu__close-label {
-  @include sr-only;
-}
-
 /* --- 主体：栏目 → 工具带 → 空白 → 底部按钮 ------------------------- */
 
 .ef-nav-menu__body {
@@ -300,6 +352,15 @@ function handleOpenAutoFocus(event: Event) {
   font-variation-settings: "wdth" 125;
   -webkit-text-stroke: 1.5px
     color-mix(in srgb, var(--ef-ink) 22%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* 装饰字不进打印，也不跟着页面被选中 */
+@media print {
+  .ef-nav-menu__ghost {
+    display: none;
+  }
 }
 
 .ef-nav-menu__footer {
@@ -327,8 +388,9 @@ function handleOpenAutoFocus(event: Event) {
     border-bottom-color: CanvasText;
   }
 
+  /* 高对比下整行装饰字去掉，只留空白，别让它抢正文 */
   .ef-nav-menu__ghost {
-    -webkit-text-stroke-color: CanvasText;
+    display: none;
   }
 }
 </style>

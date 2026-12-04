@@ -16,7 +16,8 @@ const uid = useId();
       <h3>单独使用</h3>
       <div class="grid">
         <Radio value="a" :name="`solo-a-${uid}`">未选</Radio>
-        <Radio value="b" :name="`solo-b-${uid}`" checked>已选</Radio>
+        <Radio value="b" :name="`solo-b-${uid}`" default-checked>默认选中</Radio>
+        <Radio value="f" :name="`solo-f-${uid}`" checked>已选</Radio>
         <Radio value="c" :name="`solo-c-${uid}`" disabled>未选且禁用</Radio>
         <Radio value="d" :name="`solo-d-${uid}`" checked disabled>已选且禁用</Radio>
         <Radio value="e" :name="`solo-e-${uid}`" invalid>错误</Radio>

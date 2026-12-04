@@ -1,8 +1,37 @@
 <script lang="ts">
 /* 公开类型：四种分节标题形态与侧签底色。 */
+import type { HTMLAttributes } from "vue";
+
 export type SectionTitleVariant = "standard" | "plain" | "band" | "side";
 export type SectionTitleTone = "accent" | "muted";
 export type SectionTitleLevel = 1 | 2 | 3 | 4 | 5 | 6;
+
+/* 组件自己的 props；运行时只声明这些，其余原生 header 属性继续走 attrs。 */
+interface SectionTitleOwnProps {
+  variant?: SectionTitleVariant;
+  /** 英文结构层：standard 的栏目名、side 的大字。 */
+  latin?: string;
+  /** band 主题上方的小号副题。 */
+  subtitle?: string;
+  /** standard 顶部的微文字行，如 `// 新闻 2026.10.08`。 */
+  meta?: string;
+  /** 标题层级，默认 2（<h2>）。 */
+  level?: SectionTitleLevel;
+  /** standard 进入视口时播放一次入场，默认开启。 */
+  animate?: boolean;
+  /** 英文只是标题的翻译时对读屏隐藏，避免重复朗读。默认隐藏。 */
+  latinHidden?: boolean;
+  /** side 的底色：accent 信号黄，muted 浅灰。 */
+  tone?: SectionTitleTone;
+}
+
+/*
+ * 公开类型：连同原生 <header> 的属性一起接受，
+ * id、aria-*、data-*、事件处理器都有补全；运行时仍走 attrs 透传。
+ */
+export interface SectionTitleProps
+  extends SectionTitleOwnProps,
+    /* @vue-ignore */ HTMLAttributes {}
 </script>
 
 <script setup lang="ts">
@@ -24,55 +53,75 @@ export type SectionTitleLevel = 1 | 2 | 3 | 4 | 5 | 6;
  *   band 通栏信号黄色带，亮暗版块之间的过渡；
  *   side 竖排侧签，贴在横向展开版块的左缘，窄屏回到横排。
  *
- * 插槽 #latin / #subtitle / #meta / #illustration 优先于同名 prop。
+ * 插槽 #latin / #subtitle / #meta / #illustration 优先于同名 prop；
+ * 空字符串和内容为空的插槽按未提供处理，不生成占位元素。
  */
-import { computed, onBeforeUnmount, onMounted, ref, useSlots } from "vue";
+import {
+  Comment,
+  Fragment,
+  Text,
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useSlots,
+  watch,
+  type VNode,
+} from "vue";
 import { ArrowCorner } from "../../icons/ArrowCorner";
 
-const props = withDefaults(
-  defineProps<{
-    variant?: SectionTitleVariant;
-    /** 英文结构层：standard 的栏目名、side 的大字。 */
-    latin?: string;
-    /** band 主题上方的小号副题。 */
-    subtitle?: string;
-    /** standard 顶部的微文字行，如 `// 新闻 2026.10.08`。 */
-    meta?: string;
-    /** 标题层级，默认 2（<h2>）。 */
-    level?: SectionTitleLevel;
-    /** standard 进入视口时播放一次入场，默认开启。 */
-    animate?: boolean;
-    /** 英文只是标题的翻译时对读屏隐藏，避免重复朗读。默认隐藏。 */
-    latinHidden?: boolean;
-    /** side 的底色：accent 信号黄，muted 浅灰。 */
-    tone?: SectionTitleTone;
-  }>(),
-  {
-    variant: "standard",
-    level: 2,
-    animate: true,
-    latinHidden: true,
-    tone: "accent",
-  },
-);
+const props = withDefaults(defineProps<SectionTitleProps>(), {
+  variant: "standard",
+  level: 2,
+  animate: true,
+  latinHidden: true,
+  tone: "accent",
+});
 
 const slots = useSlots();
 
-const hasLatin = computed(() => props.latin !== undefined || slots.latin !== undefined);
-const hasSubtitle = computed(
-  () => props.subtitle !== undefined || slots.subtitle !== undefined,
-);
-const hasMeta = computed(() => props.meta !== undefined || slots.meta !== undefined);
-const hasIllustration = computed(() => slots.illustration !== undefined);
+/* 空白文本、注释和 Fragment 不算内容：空插槽不该撑出占位元素。 */
+function flatten(nodes: VNode[]): VNode[] {
+  const result: VNode[] = [];
+  for (const node of nodes) {
+    if (node.type === Comment) continue;
+    if (node.type === Text && !String(node.children ?? "").trim()) continue;
+    if (node.type === Fragment) {
+      if (Array.isArray(node.children)) {
+        result.push(...flatten(node.children as VNode[]));
+        continue;
+      }
+      if (typeof node.children === "string" && !node.children.trim()) continue;
+    }
+    result.push(node);
+  }
+  return result;
+}
+
+/* 插槽存在但内容为空时按“没有内容”处理；prop 传空字符串同理。 */
+function hasContent(
+  name: "latin" | "subtitle" | "meta" | "illustration",
+  value?: string,
+): boolean {
+  const slot = slots[name];
+  if (slot) return flatten(slot()).length > 0;
+  return Boolean(value);
+}
 
 const reveal = computed(() => props.variant === "standard" && props.animate);
 const header = ref<HTMLElement | null>(null);
 const inView = ref(false);
 let observer: IntersectionObserver | undefined;
 
+function disconnect() {
+  observer?.disconnect();
+  observer = undefined;
+}
+
 /* 没有 IntersectionObserver 时直接显示终态，失败方向是“看见”而不是“空白”。 */
-onMounted(() => {
-  if (!reveal.value) return;
+function observe() {
+  disconnect();
+  if (!reveal.value || inView.value) return;
   if (typeof IntersectionObserver === "undefined") {
     inView.value = true;
     return;
@@ -82,13 +131,19 @@ onMounted(() => {
   observer = new IntersectionObserver((entries) => {
     if (entries.some((entry) => entry.isIntersecting)) {
       inView.value = true;
-      observer?.disconnect();
+      disconnect();
     }
   });
   observer.observe(node);
-});
+}
 
-onBeforeUnmount(() => observer?.disconnect());
+onMounted(observe);
+/* 从 plain 或 animate=false 启动后再切回可入场状态时，观察器要重新建立。 */
+watch(reveal, observe, { flush: "post" });
+onBeforeUnmount(disconnect);
+
+/* Vue 的模板 ref 拿到的是组件实例，把根节点单独露出来。 */
+defineExpose({ root: header });
 
 const tag = computed(() => `h${props.level}`);
 const pending = computed(() => reveal.value && !inView.value);
@@ -123,12 +178,12 @@ const classes = computed(() => [
     <template v-else-if="variant === 'band'">
       <div class="ef-section-title__band-inner">
         <div
-          v-if="hasIllustration"
+          v-if="hasContent('illustration')"
           class="ef-section-title__band-illustration"
           aria-hidden="true"
         ><slot name="illustration" /></div>
         <div class="ef-section-title__band-text">
-          <p v-if="hasSubtitle" class="ef-section-title__subtitle">
+          <p v-if="hasContent('subtitle', subtitle)" class="ef-section-title__subtitle">
             <slot name="subtitle">{{ subtitle }}</slot>
           </p>
           <component :is="tag" class="ef-section-title__band-title">
@@ -141,13 +196,13 @@ const classes = computed(() => [
     <!-- side：竖排侧签，窄屏横排 -->
     <template v-else-if="variant === 'side'">
       <div
-        v-if="hasIllustration"
+        v-if="hasContent('illustration')"
         class="ef-section-title__side-illustration"
         aria-hidden="true"
       ><slot name="illustration" /></div>
       <component :is="tag" class="ef-section-title__side-title"><slot /></component>
       <p
-        v-if="hasLatin"
+        v-if="hasContent('latin', latin)"
         class="ef-section-title__side-latin"
         :aria-hidden="latinHidden ? 'true' : undefined"
       ><slot name="latin">{{ latin }}</slot></p>
@@ -155,7 +210,11 @@ const classes = computed(() => [
 
     <!-- standard：微文字 → 滑块与英文 → 中文标题 -->
     <template v-else>
-      <p v-if="hasMeta" class="ef-section-title__meta" :class="enterClass">
+      <p
+        v-if="hasContent('meta', meta)"
+        class="ef-section-title__meta"
+        :class="enterClass"
+      >
         <slot name="meta">{{ meta }}</slot>
       </p>
       <div class="ef-section-title__row">
@@ -165,7 +224,7 @@ const classes = computed(() => [
           </span>
         </span>
         <p
-          v-if="hasLatin"
+          v-if="hasContent('latin', latin)"
           class="ef-section-title__latin"
           :class="enterClass"
           :aria-hidden="latinHidden ? 'true' : undefined"
@@ -179,6 +238,8 @@ const classes = computed(() => [
 </template>
 
 <style scoped lang="scss">
+@use "../../styles/mixins" as *;
+
 .ef-section-title {
   display: block;
 
@@ -297,6 +358,7 @@ const classes = computed(() => [
     margin: 0 0 0.5rem;
     font-family: var(--ef-font-tech);
     font-size: var(--ef-text-xs);
+    @include tabular; // 日期与编号等宽，和参考的 font-tech tnum 一致
     line-height: 1.25;
     color: var(--ef-ink-secondary);
   }

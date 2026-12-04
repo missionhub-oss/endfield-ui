@@ -35,6 +35,8 @@ withDefaults(
 </template>
 
 <style scoped lang="scss">
+@use "../../styles/mixins" as *;
+
 .ef-rec-indicator {
   display: inline-flex;
   align-items: center;
@@ -46,6 +48,7 @@ withDefaults(
   white-space: nowrap;
   text-transform: uppercase;
   color: var(--ef-ink);
+  @include tabular; // `font-tech` 自带 tnum：含数字的 label 才不会左右跳
 }
 
 .ef-rec-indicator__dot {

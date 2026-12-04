@@ -30,10 +30,12 @@ const props = withDefaults(
 );
 
 /* defineProps 里的 "aria-label" 在运行时是 camelCase 的 ariaLabel */
-const ariaLabel = computed(
-  () =>
-    (props as unknown as { ariaLabel?: string }).ariaLabel ?? "播放",
-);
+const ariaLabel = computed<string | undefined>(() => {
+  const label = (props as unknown as { ariaLabel?: string | null }).ariaLabel;
+  // 只有未传时才回退“播放”；显式 null 表示不要可访问名称
+  if (label === undefined) return "播放";
+  return label ?? undefined;
+});
 </script>
 
 <template>
@@ -60,7 +62,16 @@ const ariaLabel = computed(
   border-radius: var(--ef-radius-xs);
   background: var(--ef-action);
   color: var(--ef-on-action);
-  transition: background-color var(--ef-duration-fast) var(--ef-ease-standard);
+  /* 和参考的 transition-colors 一致：底色与三角的 currentColor 一起过渡 */
+  transition-property:
+    color,
+    background-color,
+    border-color,
+    fill,
+    stroke,
+    text-decoration-color;
+  transition-duration: var(--ef-duration-fast);
+  transition-timing-function: var(--ef-ease-standard);
   @include focus-ring;
 
   &:not(:disabled):active { background: var(--ef-action-pressed); }

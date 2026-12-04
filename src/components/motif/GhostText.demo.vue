@@ -12,18 +12,20 @@ import SectionTitle from "./SectionTitle.vue";
     <section>
       <h3>三种画法</h3>
       <div class="stack">
-        <GhostText style="font-size: 3.5rem">//Archive</GhostText>
-        <GhostText variant="outline" style="font-size: 3.5rem">
+        <GhostText class="ghost-demo__size">//Archive</GhostText>
+        <GhostText variant="outline" class="ghost-demo__size">
           Section 03
         </GhostText>
-        <GhostText variant="solid" style="font-size: 3.5rem">//Record</GhostText>
+        <GhostText variant="solid" class="ghost-demo__size">
+          //Record
+        </GhostText>
       </div>
     </section>
 
     <section class="behind">
-      <!-- 巨字放在版块的空白处（右下），不从标题和正文后面穿过 -->
+      <!-- 巨字放在版块的空白处（右下），不覆写字号，默认 clamp 也能看到 -->
       <GhostText
-        style="position: absolute; right: -1.5rem; bottom: -1.25rem; font-size: 6rem"
+        style="position: absolute; right: -1.5rem; bottom: -1.25rem"
       >
         //Archive
       </GhostText>
@@ -48,6 +50,8 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .stack { display: grid; gap: 0.5rem; overflow: clip; }
+/* 使用方 class（0,1,0）覆盖基础排版（:where，0），不依赖样式表顺序 */
+:global(.ghost-demo__size) { font-size: 6rem; }
 .behind {
   position: relative;
   min-height: 18rem;

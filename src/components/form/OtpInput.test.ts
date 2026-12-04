@@ -93,6 +93,20 @@ describe("OtpInput", () => {
     expect(wrapper.emitted("complete")?.[0]).toEqual(["1234"]);
   });
 
+  it("已填满时再粘贴完整码，会再通知一次 complete", async () => {
+    const wrapper = mountOtp({ defaultValue: "204157" });
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(event, {
+      clipboardData: { getData: () => "204157" },
+    });
+    slotsOf(wrapper)[0]!.element.dispatchEvent(event);
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.emitted("complete")).toHaveLength(1);
+    expect(wrapper.emitted("complete")?.[0]).toEqual(["204157"]);
+  });
+
   it("numeric 不收字母；alphanumeric 收，uppercase 把值变成大写", async () => {
     const numeric = mountOtp({ length: 4, ariaLabel: "数字" });
     await slotsOf(numeric)[0]!.setValue("a1");
@@ -124,6 +138,7 @@ describe("OtpInput", () => {
     const separators = wrapper.findAll(".ef-otp__separator");
     expect(separators).toHaveLength(1);
     expect(separators[0]?.attributes("aria-hidden")).toBe("true");
+    expect(separators[0]?.attributes("data-separator")).toBe("");
   });
 
   it("错误、禁用、只读三种状态", async () => {

@@ -82,6 +82,33 @@ describe("Pagination", () => {
     expect(next(wrapper).attributes("disabled")).toBeDefined();
   });
 
+  it("提交当前显示页时，越界的内部值被归一化", async () => {
+    const wrapper = mount(Pagination, {
+      props: { pageCount: 4, defaultPage: 99, jump: true },
+    });
+    const input = wrapper.get("input");
+    expect((input.element as HTMLInputElement).value).toBe("04");
+
+    await input.setValue("4");
+    await input.trigger("keydown", { key: "Enter" });
+    expect(wrapper.emitted("change")).toEqual([[4]]);
+
+    // 总页数变大后停在 4，而不是退回原来的 99
+    await wrapper.setProps({ pageCount: 200 });
+    expect((input.element as HTMLInputElement).value).toBe("004");
+  });
+
+  it("受控越界时提交显示页也会通知父级", async () => {
+    const wrapper = mount(Pagination, {
+      props: { pageCount: 4, page: 99, jump: true },
+    });
+    const input = wrapper.get("input");
+
+    await input.setValue("4");
+    await input.trigger("blur");
+    expect(wrapper.emitted("change")).toEqual([[4]]);
+  });
+
   it("总页数上百时补零的位数跟着变", () => {
     const wrapper = mount(Pagination, {
       props: { pageCount: 128, defaultPage: 7 },
@@ -148,6 +175,17 @@ describe("Pagination", () => {
     expect((input.element as HTMLInputElement).value).toBe("7");
   });
 
+  it("jump：已输入页码后再键入非数字，字符被立即清掉", async () => {
+    const wrapper = mount(Pagination, {
+      props: { pageCount: 12, jump: true },
+    });
+    const input = wrapper.get("input");
+
+    await input.setValue("7");
+    await input.setValue("7a");
+    expect((input.element as HTMLInputElement).value).toBe("7");
+  });
+
   it("读屏文字与按钮名称可以换", () => {
     const wrapper = mount(Pagination, {
       props: {
@@ -171,5 +209,16 @@ describe("Pagination", () => {
       props: { pageCount: 12, size: "lg" },
     });
     expect(wrapper.get("nav").attributes("data-size")).toBe("lg");
+  });
+
+  it("消费者的 class 合并到根节点", () => {
+    const wrapper = mount(Pagination, {
+      props: { pageCount: 12 },
+      attrs: { class: "custom-bar", id: "pager" },
+    });
+    const nav = wrapper.get("nav");
+    expect(nav.classes()).toContain("ef-pagination");
+    expect(nav.classes()).toContain("custom-bar");
+    expect(nav.attributes("id")).toBe("pager");
   });
 });

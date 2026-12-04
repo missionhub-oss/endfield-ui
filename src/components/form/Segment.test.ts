@@ -26,6 +26,7 @@ describe("Segment", () => {
     const segments = wrapper.findAll(".ef-segment");
     expect(segments[0]?.attributes("data-selected")).toBe("");
     expect(segments[1]?.attributes("data-selected")).toBeUndefined();
+    expect(segments[0]?.find(".ef-segment__label").text()).toBe("网格");
     const input = segments[0]?.get("input");
     expect(input?.attributes("type")).toBe("radio");
     expect((input?.element as HTMLInputElement).checked).toBe(true);
@@ -49,6 +50,25 @@ describe("Segment", () => {
     const first = wrapper.findAll(".ef-segment")[0];
     expect(first?.get("input").attributes("aria-label")).toBe("网格");
     expect(first?.find("[data-icon]").exists()).toBe(true);
+    // 图标直接做段里的 flex 子项，不再套一层图标壳
+    expect(first?.find(".ef-segment__icon").exists()).toBe(false);
+    expect(first?.find("[data-icon]").element.parentElement).toBe(first?.element);
+  });
+
+  it("使用方 class 落在段外壳上，不落到 input", () => {
+    const wrapper = mount(SegmentedControl, {
+      props: { defaultValue: "a" },
+      attrs: { "aria-label": "视图" },
+      slots: {
+        default: () => [
+          h(Segment, { value: "a", class: "custom-segment" }, () => "网格"),
+          h(Segment, { value: "b" }, () => "列表"),
+        ],
+      },
+    });
+    const first = wrapper.findAll(".ef-segment")[0];
+    expect(first?.classes()).toContain("custom-segment");
+    expect(first?.get("input").classes()).not.toContain("custom-segment");
   });
 
   it("单独禁用一段", () => {

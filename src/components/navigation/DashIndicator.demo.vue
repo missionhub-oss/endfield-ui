@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * DashIndicator 演示：不同数量、当前项、配一对翻页钮。
+ * DashIndicator 演示：不同数量、可调数量与位置、配一对翻页钮。
  */
 import { ref } from "vue";
 import { ChevronLeft } from "../../icons/ChevronLeft";
@@ -10,6 +10,8 @@ import DashIndicator from "./DashIndicator.vue";
 
 const count = 5;
 const index = ref(0);
+const demoCount = ref(5);
+const demoIndex = ref(1);
 </script>
 
 <template>
@@ -21,6 +23,19 @@ const index = ref(0);
         <DashIndicator :count="5" :index="2" />
         <DashIndicator :count="8" :index="7" />
       </div>
+    </section>
+
+    <section>
+      <h3>调数量与位置</h3>
+      <DashIndicator :count="demoCount" :index="demoIndex" />
+      <label class="control">
+        <span>数量 {{ demoCount }}</span>
+        <input v-model.number="demoCount" type="range" min="1" max="12" />
+      </label>
+      <label class="control">
+        <span>当前 {{ demoIndex }}</span>
+        <input v-model.number="demoIndex" type="range" min="0" max="11" />
+      </label>
     </section>
 
     <section>
@@ -66,6 +81,14 @@ h3 {
 }
 .stack { display: grid; justify-items: start; gap: 1.25rem; }
 .row { display: flex; align-items: center; gap: 1rem; }
+.control {
+  display: grid;
+  gap: 0.25rem;
+  width: min(20rem, 100%);
+  font-size: var(--ef-text-sm);
+  color: var(--ef-ink-secondary);
+}
+.control input { width: 100%; }
 .status { margin: 0; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
 .sr-only {
   position: absolute;

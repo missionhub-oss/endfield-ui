@@ -20,7 +20,7 @@ import RegistrationStrip from "./RegistrationStrip.vue";
     <section>
       <h3>名称下方的分隔线</h3>
       <div class="under-name">
-        <BracketTitle style="font-size: 2.5rem">北区仓储站</BracketTitle>
+        <BracketTitle class="text-3xl">北区仓储站</BracketTitle>
         <RegistrationStrip rule class="under-name__strip" />
         <p>色条是签名：小、少、固定位置。一个版块最多一处。</p>
       </div>
@@ -28,7 +28,7 @@ import RegistrationStrip from "./RegistrationStrip.vue";
 
     <section>
       <h3>标签组的末尾</h3>
-      <div class="row">
+      <div class="labels-row">
         <div class="labels">
           <p>Endfield-UI</p>
           <p>Section 03 of 05</p>
@@ -50,6 +50,8 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .row { display: flex; align-items: center; gap: 2.5rem; }
+/* 标签组末尾的竖条贴得更近：0.75rem。 */
+.labels-row { display: flex; align-items: center; gap: 0.75rem; }
 .under-name { max-width: 28rem; }
 .under-name__strip { margin-top: 0.75rem; }
 .under-name p { margin: 0.75rem 0 0; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }

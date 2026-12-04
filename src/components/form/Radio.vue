@@ -6,8 +6,10 @@ export type RadioProps = {
   disabled?: boolean;
   /** 单独使用时的表单字段名；在组里跟随组。 */
   name?: string;
-  /** 单独使用时的选中状态；在组里跟随组。 */
+  /** 受控的选中状态；在组里跟随组。 */
   checked?: boolean;
+  /** 非受控时的初始选中，等同原生 input 的 defaultChecked。 */
+  defaultChecked?: boolean;
   /** 单独使用时的错误态；在组里跟随 Field。 */
   invalid?: boolean;
   /** 单独使用时是否必填；在组里跟随组。 */
@@ -30,8 +32,8 @@ export type RadioProps = {
  *
  * 不传文字时必须自己给 aria-label。
  */
-import { computed, inject, useAttrs } from "vue";
-import { useFieldControl } from "../../composables/useField";
+import { computed, inject, ref, useAttrs } from "vue";
+import { useFieldContext, useFieldControl } from "../../composables/useField";
 import { RADIO_GROUP_KEY } from "./RadioGroup.vue";
 
 defineOptions({ inheritAttrs: false });
@@ -41,11 +43,13 @@ const props = withDefaults(defineProps<RadioProps>(), {
   required: undefined,
   invalid: undefined,
   checked: undefined,
+  defaultChecked: undefined,
 });
 const attrs = useAttrs();
 const group = inject(RADIO_GROUP_KEY, null);
+const inputEl = ref<HTMLInputElement>();
 
-/* 单独用时读 Field；在组里时组已经并过 Field，优先级见下 */
+/* 组里的 Field 关联挂在 radiogroup 上，每个选项不再重复一遍帮助 / 错误文字 */
 const control = useFieldControl({
   id: props.id,
   disabled: props.disabled,
@@ -54,9 +58,23 @@ const control = useFieldControl({
   describedBy: attrs["aria-describedby"] as string | undefined,
 });
 
+/* 原生 input 属性透传；class 给整行，style 跟参考一样落到 input */
 const inputAttrs = computed(() => {
-  const { class: _class, style: _style, ...rest } = attrs;
+  const {
+    class: _class,
+    "aria-invalid": _invalid,
+    "aria-describedby": _described,
+    ...rest
+  } = attrs;
   return rest;
+});
+
+/* 原生 aria-invalid="true" 也要能画出错误边，不能只认 invalid prop */
+const nativeInvalid = computed<boolean | undefined>(() => {
+  const raw = attrs["aria-invalid"];
+  if (raw === "" || raw === "true" || raw === true) return true;
+  if (raw === "false" || raw === false) return false;
+  return undefined;
 });
 
 /* 组里的 name / checked / required / invalid 覆盖单独写法；disabled 允许这一项自己关掉 */
@@ -70,7 +88,50 @@ const disabled = computed(
 const required = computed(
   () => group?.value.required ?? control.required.value,
 );
-const invalid = computed(() => group?.value.invalid ?? control.invalid.value);
+const field = useFieldContext();
+const invalid = computed<boolean | undefined>(() => {
+  if (group) return group.value.invalid || undefined;
+  if (props.invalid !== undefined) return props.invalid;
+  if (nativeInvalid.value !== undefined) return nativeInvalid.value;
+  return field?.value.invalid || undefined;
+});
+
+/* aria-invalid 只接受 "true" / "false"；无效值不挂属性 */
+const invalidAttr = computed<"true" | "false" | undefined>(() => {
+  if (invalid.value === undefined) return undefined;
+  return invalid.value ? "true" : "false";
+});
+
+/* 受控写 checked；非受控交给原生 defaultChecked，避免 false 把初始选中冲掉 */
+const checkedAttrs = computed<{ checked?: boolean; defaultChecked?: boolean }>(
+  () => {
+    if (group || props.checked !== undefined) return { checked: checked.value };
+    if (props.defaultChecked !== undefined) {
+      return { defaultChecked: props.defaultChecked };
+    }
+    return {};
+  },
+);
+
+/* 透传属性和选中状态合成一次绑定，模板里不能写两个无参数 v-bind */
+const inputBindings = computed(() => ({
+  ...inputAttrs.value,
+  ...checkedAttrs.value,
+}));
+
+const controlId = computed(() => (group ? props.id : control.id.value));
+const describedBy = computed(() =>
+  group
+    ? (attrs["aria-describedby"] as string | undefined)
+    : control.describedBy.value,
+);
+
+/* 父组件拿到的 ref 直接对着原生 input，可以 focus / 读写 checked */
+defineExpose({
+  input: inputEl,
+  focus: () => inputEl.value?.focus(),
+  blur: () => inputEl.value?.blur(),
+});
 
 /* 选中时通知组；change 只在真正换项时触发，和原生单选一致 */
 function onChange(event: Event) {
@@ -84,22 +145,21 @@ function onChange(event: Event) {
   <label
     class="ef-radio"
     :class="[$attrs.class, { 'is-disabled': disabled }]"
-    :style="$attrs.style"
   >
     <span class="ef-radio__control">
       <span class="ef-radio__frame">
         <input
-          v-bind="inputAttrs"
-          :id="control.id.value"
+          ref="inputEl"
+          v-bind="inputBindings"
+          :id="controlId"
           type="radio"
           class="ef-radio__input"
           :name="name"
           :value="value"
-          :checked="checked"
           :disabled="disabled"
           :required="required"
-          :aria-invalid="invalid || undefined"
-          :aria-describedby="control.describedBy.value"
+          :aria-invalid="invalidAttr"
+          :aria-describedby="describedBy"
           @change="onChange"
         />
         <span aria-hidden="true" class="ef-radio__mark" />
@@ -157,23 +217,28 @@ function onChange(event: Event) {
   border-radius: 50%;
   background: var(--ef-surface-sunken);
   transition: background-color var(--ef-duration-fast) var(--ef-ease-standard),
-    border-color var(--ef-duration-fast) var(--ef-ease-standard);
+    border-color var(--ef-duration-fast) var(--ef-ease-standard),
+    outline-color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring;
 }
-.ef-radio:hover .ef-radio__input:not(:disabled):not(:checked):not([aria-invalid="true"]) {
-  border-color: var(--ef-ink-secondary);
+@media (hover: hover) {
+  .ef-radio:hover
+    .ef-radio__input:not(:disabled):not(:checked):not([aria-invalid="true"]) {
+    border-color: var(--ef-ink-secondary);
+  }
 }
 .ef-radio__input:checked {
   border-color: var(--ef-surface-inverse);
   background: var(--ef-surface-inverse);
 }
-.ef-radio__input[aria-invalid="true"] {
-  border-color: var(--ef-danger);
-}
 .ef-radio__input:disabled {
   cursor: not-allowed;
   border-color: var(--ef-ink-disabled);
   background: var(--ef-surface-sunken);
+}
+/* 错误边写在禁用之后：禁用 + 错误同时存在时参考仍保留红色描边 */
+.ef-radio__input[aria-invalid="true"] {
+  border-color: var(--ef-danger);
 }
 
 /* 圆点：默认透明，选中时淡入，和换底色同时走 */
@@ -215,7 +280,6 @@ function onChange(event: Event) {
   display: none;
 }
 :global([data-choice="diamond"] .ef-radio__input:checked:disabled) {
-  border-color: var(--ef-ink-disabled);
   background: var(--ef-ink-disabled);
 }
 

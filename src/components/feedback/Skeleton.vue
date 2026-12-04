@@ -13,9 +13,12 @@ export type SkeletonVariant = "block" | "text" | "circle";
  *   <Skeleton variant="circle" />               头像、图标
  *   <Skeleton variant="text" pulse />           很轻的明度往返
  *
- * 自身对辅助技术隐藏；“正在加载”由外层区域的 aria-busy="true" 表达。
+ * 自身固定对辅助技术隐藏，使用方传 aria-hidden="false" 也盖不掉；
+ * “正在加载”由外层区域的 aria-busy="true" 表达。
  */
-import { computed } from "vue";
+import { computed, useAttrs } from "vue";
+
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -31,13 +34,23 @@ const props = withDefaults(
 
 const count = computed(() => Math.max(1, Math.floor(props.lines))); // 0 或负数也至少画一行
 const lineList = computed(() => Array.from({ length: count.value }, (_, index) => index));
+
+const attrs = useAttrs();
+
+/* aria-hidden 固定为 true；class / style 单独合，其余属性照常透传 */
+const rootAttrs = computed(() => {
+  const { class: _class, style: _style, "aria-hidden": _ariaHidden, ...rest } = attrs;
+  return rest;
+});
 </script>
 
 <template>
   <span
+    v-bind="rootAttrs"
     aria-hidden="true"
     :data-variant="variant"
-    :class="['ef-skeleton', `ef-skeleton--${variant}`, { 'is-pulse': pulse }]"
+    :class="[$attrs.class, 'ef-skeleton', `ef-skeleton--${variant}`, { 'is-pulse': pulse }]"
+    :style="$attrs.style"
   >
     <template v-if="variant === 'text'">
       <span
@@ -53,26 +66,30 @@ const lineList = computed(() => Array.from({ length: count.value }, (_, index) =
 </template>
 
 <style scoped lang="scss">
-.ef-skeleton {
+/*
+ * 默认尺寸与底色用 :where 压到 0 优先级：使用方传一个 .h-32 / .w-40 / .bg-*
+ * 就能覆盖，和参考 cn() 合并单个 class 的效果一致。
+ */
+:where(.ef-skeleton) {
   display: block;
   background: var(--ef-surface-muted);
 }
 
-/* 色块与内容等大：宽高由使用方的 class 给 */
-.ef-skeleton--block {
+/* 色块与内容等大：宽高可由使用方的 class 覆盖 */
+:where(.ef-skeleton--block) {
   width: 100%;
   height: 4rem;
 }
 
 /* 几行文字：间距跟着字号走，字号变了行距一起变 */
-.ef-skeleton--text {
+:where(.ef-skeleton--text) {
   display: flex;
   flex-direction: column;
   gap: 0.6em;
   background: none;
 }
 
-.ef-skeleton--circle {
+:where(.ef-skeleton--circle) {
   width: 2.5rem;
   height: 2.5rem;
   border-radius: 9999px;
@@ -88,7 +105,7 @@ const lineList = computed(() => Array.from({ length: count.value }, (_, index) =
 .ef-skeleton__line.is-short { width: 60%; }
 
 /* 很轻的明度往返，不是扫光 */
-.ef-skeleton.is-pulse { animation: ef-pulse 2s ease-in-out infinite; }
+:where(.ef-skeleton.is-pulse) { animation: ef-pulse 2s ease-in-out infinite; }
 
 /* 高对比模式：底色被系统换掉，色块就没了——剩一圈 1px 的灰字色轮廓 */
 @media (forced-colors: active) {

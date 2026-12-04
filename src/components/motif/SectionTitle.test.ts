@@ -84,4 +84,74 @@ describe("SectionTitle", () => {
     await nextTick();
     expect(wrapper.find(".ef-section-title__title").classes()).not.toContain("is-pending");
   });
+
+  it("expose 根 header 元素", () => {
+    const wrapper = mount(SectionTitle, { slots: { default: "勘探日志" } });
+    expect((wrapper.vm as unknown as { root: HTMLElement }).root).toBe(wrapper.element);
+  });
+
+  it("原生 header 属性仍透传到根节点", () => {
+    const wrapper = mount(SectionTitle, {
+      attrs: { id: "field-log", "aria-label": "勘探日志", "data-test": "title" },
+      slots: { default: "勘探日志" },
+    });
+    expect(wrapper.attributes("id")).toBe("field-log");
+    expect(wrapper.attributes("aria-label")).toBe("勘探日志");
+    expect(wrapper.attributes("data-test")).toBe("title");
+  });
+
+  it("空字符串和空白插槽不生成占位元素", () => {
+    const wrapper = mount(SectionTitle, {
+      props: { latin: "", meta: "" },
+      slots: { default: "玩法介绍", latin: "   " },
+    });
+    expect(wrapper.find(".ef-section-title__meta").exists()).toBe(false);
+    expect(wrapper.find(".ef-section-title__latin").exists()).toBe(false);
+  });
+
+  it("空插图插槽不生成插图容器", () => {
+    const wrapper = mount(SectionTitle, {
+      props: { variant: "band" },
+      slots: { default: "Archive", illustration: "   " },
+    });
+    expect(wrapper.find(".ef-section-title__band-illustration").exists()).toBe(false);
+  });
+
+  it("从 plain 动态切到 standard 后重新观察并播放入场", async () => {
+    const observers: FakeObserver[] = [];
+    class FakeObserver {
+      callback: IntersectionObserverCallback;
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+      trigger() {
+        this.callback(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+
+    const wrapper = mount(SectionTitle, {
+      props: { variant: "plain" },
+      slots: { default: "玩法介绍" },
+    });
+    expect(observers).toHaveLength(0);
+
+    await wrapper.setProps({ variant: "standard" });
+    expect(observers).toHaveLength(1);
+    expect(wrapper.find(".ef-section-title__title").classes()).toContain("is-pending");
+
+    observers[0]?.trigger();
+    await nextTick();
+    expect(wrapper.find(".ef-section-title__title").classes()).toContain("is-playing");
+  });
 });

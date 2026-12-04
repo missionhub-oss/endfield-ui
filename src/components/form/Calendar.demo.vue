@@ -19,6 +19,12 @@ const rangeText = computed(() =>
   range.value === null ? "// 还没选" : `// ${range.value[0]} → ${range.value[1]}`,
 );
 
+/* 同一段再确认一次也会发 change；计个数，手动验重复确认仍有事件 */
+const rangeChanges = ref(0);
+function onRangeChange(next: string | DateRange) {
+  if (typeof next !== "string") rangeChanges.value += 1;
+}
+
 const isWeekend = (date: string) => {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
   return day === 0 || day === 6;
@@ -65,7 +71,7 @@ function clearControlled() {
       <h3>选一段</h3>
       <div class="row row--top">
         <div class="frame">
-          <Calendar v-model="range" range :today="TODAY" />
+          <Calendar v-model="range" range :today="TODAY" @change="onRangeChange" />
         </div>
         <div class="frame">
           <Calendar
@@ -76,7 +82,8 @@ function clearControlled() {
           />
         </div>
       </div>
-      <p class="status">{{ rangeText }}</p>
+      <p class="status">{{ rangeText }} · change × {{ rangeChanges }}</p>
+      <p class="status">// 同一段再确认一次也算选完，change 会再发一次</p>
     </section>
 
     <section>

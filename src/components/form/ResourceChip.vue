@@ -11,7 +11,7 @@ export type ResourceChipProps = {
 export type ResourceChipSlots = {
   /** 数量，等宽数字。 */
   default?: () => unknown;
-  /** 左端圆形底托里的资源图标。 */
+  /** 左端圆形底托里的资源图标；SVG、图片或文本字符都行。 */
   icon?: () => unknown;
 };
 </script>
@@ -30,16 +30,63 @@ export type ResourceChipSlots = {
  *
  * 本库不带资源图标，由使用方通过 #icon 提供；没有图标时左端留白自己缩。
  */
+import {
+  Comment,
+  Fragment,
+  Text,
+  computed,
+  getCurrentInstance,
+  useSlots,
+  type VNode,
+} from "vue";
+
 const props = withDefaults(defineProps<ResourceChipProps>(), { size: "md" });
+
+const slots = useSlots();
+
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
+);
+
+/* 空白文本、注释和空 Fragment 不算图标；非空文本和元素算。参考对文本图标同样渲染底托。 */
+function flatten(nodes: VNode[]): VNode[] {
+  const result: VNode[] = [];
+  for (const node of nodes) {
+    if (node.type === Comment) continue;
+    if (node.type === Text && !String(node.children ?? "").trim()) continue;
+    if (node.type === Fragment) {
+      if (Array.isArray(node.children)) {
+        result.push(...flatten(node.children as VNode[]));
+        continue;
+      }
+      if (typeof node.children === "string" && !node.children.trim()) continue;
+    }
+    result.push(node);
+  }
+  return result;
+}
+
+const hasIcon = computed(() => flatten(slots.icon?.() ?? []).length > 0);
+
+/* 原生自定义元素读不到 $slots，保留插槽出口，由 CSS :has 按真实子节点收口 */
+const renderIcon = computed(() => isCustomElement || hasIcon.value);
 </script>
 
 <template>
   <span
     class="ef-resource-chip"
-    :class="`ef-resource-chip--${size}`"
+    :class="[
+      `ef-resource-chip--${size}`,
+      { 'ef-resource-chip--with-icon': hasIcon },
+    ]"
     :data-size="size"
   >
-    <span aria-hidden="true" class="ef-resource-chip__icon">
+    <span
+      v-if="renderIcon"
+      aria-hidden="true"
+      class="ef-resource-chip__icon"
+    >
       <slot name="icon" />
     </span>
 
@@ -85,11 +132,16 @@ const props = withDefaults(defineProps<ResourceChipProps>(), { size: "md" });
   font-size: var(--ef-text-sm);
 }
 
-/* 有图标时左端只留 2 / 4px，让圆形底托自己撑开 */
-.ef-resource-chip--sm:has(.ef-resource-chip__icon:not(:empty)) {
+/*
+ * 有图标时左端只留 2 / 4px，让圆形底托自己撑开。
+ * 文本图标没有元素子节点，靠 --with-icon；原生自定义元素靠 :has 兜底。
+ */
+.ef-resource-chip--sm.ef-resource-chip--with-icon,
+.ef-resource-chip--sm:has(.ef-resource-chip__icon > *) {
   padding-left: 0.125rem;
 }
-.ef-resource-chip--md:has(.ef-resource-chip__icon:not(:empty)) {
+.ef-resource-chip--md.ef-resource-chip--with-icon,
+.ef-resource-chip--md:has(.ef-resource-chip__icon > *) {
   padding-left: 0.25rem;
 }
 
@@ -104,8 +156,12 @@ const props = withDefaults(defineProps<ResourceChipProps>(), { size: "md" });
   border-radius: 50%;
   background: color-mix(in srgb, var(--ef-on-control) 15%, transparent);
 }
-/* 空插槽整块收掉，左右留白回到对称 */
-.ef-resource-chip__icon:empty {
+/*
+ * 空插槽整块收掉，左右留白回到对称。
+ * Vue 侧已按插槽内容决定是否渲染；这条留给原生自定义元素，那边插槽晚到，
+ * 读不到 $slots，只能按真实子节点收口。
+ */
+.ef-resource-chip__icon:not(:has(> *)) {
   display: none;
 }
 .ef-resource-chip__icon :deep(svg) {

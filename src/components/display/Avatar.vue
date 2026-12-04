@@ -81,8 +81,9 @@ const hasImage = computed(() => props.src !== undefined && loadedSrc.value === p
     :aria-label="decorative ? undefined : resolvedAlt"
     :aria-hidden="decorative ? 'true' : undefined"
   >
+    <!-- 图和首字只是同一个人的两种画法：加载成功后 fallback 整个退出 DOM，盒子里只剩一层 -->
     <img v-if="hasImage" class="ef-avatar__image" :src="src" alt="" />
-    <span class="ef-avatar__fallback" aria-hidden="true">
+    <span v-else class="ef-avatar__fallback" aria-hidden="true">
       <slot>{{ initials }}</slot>
     </span>
   </span>

@@ -14,12 +14,22 @@ export type RoundedSelectOption<T extends string = string> = {
   textValue?: string;
 };
 
+export type RoundedSelectClassNames = {
+  container?: string;
+  trigger?: string;
+  option?: string;
+  optionContainer?: string;
+  optionScrollArea?: string;
+};
+
 export type RoundedSelectProps<T extends string = string> = {
   options: readonly RoundedSelectOption<T>[];
   modelValue?: T | null;
   defaultValue?: T | null;
   placeholder?: string;
   name?: string;
+  /** 关联到页面里的某个 form，和原生控件一样。 */
+  form?: string;
   required?: boolean;
   disabled?: boolean;
   invalid?: boolean;
@@ -27,6 +37,7 @@ export type RoundedSelectProps<T extends string = string> = {
   defaultOpen?: boolean;
   id?: string;
   ariaLabel?: string;
+  classNames?: RoundedSelectClassNames;
 };
 </script>
 
@@ -44,16 +55,30 @@ export type RoundedSelectProps<T extends string = string> = {
  *
  *   <RoundedSelect v-model="region" :options="regions" placeholder="请选择" />
  *
+ *   <RoundedSelect form="mission" name="region" :options="regions" />
+ *
  * 槽位：
- *   #option-left   行首内容，拿到 { option, selected }
- *   #option-label  自定义标签文字
- *   #option-right  行尾内容
+ *   #option-left    行首内容，拿到 { option, selected }
+ *   #option-label   自定义标签文字；触发器和镜像也用它，三处文案一致
+ *   #option-right   行尾内容
+ *   #placeholder    未选择时显示的内容
  *
  * 焦点、键盘、定位由 reka-ui Select 负责；面板挂在 body 下，
  * 顶部与触发器下半部重叠，触发器在面板里用一块镜像继续显示。
  */
-import { computed, ref, useAttrs, watch } from "vue";
 import {
+  computed,
+  onBeforeUnmount,
+  ref,
+  useAttrs,
+  watch,
+  type CSSProperties,
+} from "vue";
+import {
+  ScrollAreaRoot,
+  ScrollAreaScrollbar,
+  ScrollAreaThumb,
+  ScrollAreaViewport,
   SelectContent,
   SelectIcon,
   SelectItem,
@@ -62,11 +87,10 @@ import {
   SelectPortal,
   SelectRoot,
   SelectTrigger,
-  SelectValue,
-  SelectViewport,
 } from "reka-ui";
 import { useControllableState } from "../../composables/useControllableState";
 import { useFieldControl } from "../../composables/useField";
+import { usePortalScope } from "../../composables/usePortalScope";
 
 defineOptions({ inheritAttrs: false });
 
@@ -112,9 +136,14 @@ const invalid = computed(
 
 /* class / style 给外框；其余原生属性落到触发器上 */
 const containerAttrs = computed(() => ({
-  class: attrs.class,
-  style: attrs.style,
+  class: ["ef-rounded-select", attrs.class, props.classNames?.container],
+  style: attrs.style as CSSProperties | undefined,
 }));
+
+const triggerClass = computed(() => [
+  "ef-rounded-select__trigger",
+  props.classNames?.trigger,
+]);
 
 const triggerAttrs = computed(() => {
   const {
@@ -155,20 +184,43 @@ const [expanded, setExpanded] = useControllableState<boolean>({
   },
 });
 
-/* 禁用时收起；受控模式下交给使用方自己关 */
-watch([disabled, expanded], () => {
-  if (disabled.value && expanded.value && props.open === undefined) {
-    setExpanded(false);
-  }
-});
+/* 参考实现的 popupOpen = expanded && !disabled：禁用时面板不显示，
+   非受控状态同时收起，重新启用后不会自己弹回来。 */
+const popupOpen = computed(() => expanded.value && !disabled.value);
+
+watch(
+  [disabled, expanded],
+  () => {
+    if (disabled.value && expanded.value && props.open === undefined) {
+      setExpanded(false);
+    }
+  },
+  { immediate: true },
+);
 
 const hovered = ref(false);
 const pressed = ref(false);
+const scrolling = ref(false);
+let scrollTimer: number | undefined;
+
+/* 滚动时让细轨淡入；面板里通常一直有焦点，focus-within 也会保持可见 */
+function onScroll() {
+  scrolling.value = true;
+  if (scrollTimer !== undefined) window.clearTimeout(scrollTimer);
+  scrollTimer = window.setTimeout(() => {
+    scrolling.value = false;
+  }, 600);
+}
+
+onBeforeUnmount(() => {
+  if (scrollTimer !== undefined) window.clearTimeout(scrollTimer);
+});
 
 const visibleOptions = computed(() =>
   props.options.filter((option) => !option.hidden),
 );
 
+/* 标签从全部选项里找，hidden 的当前值也能在触发器上显示 */
 const selectedOption = computed(() =>
   props.options.find((option) => option.value === current.value),
 );
@@ -177,13 +229,46 @@ const currentLabel = computed(
   () => selectedOption.value?.label ?? props.placeholder ?? "",
 );
 
+const { anchorRef, portalRef } = usePortalScope();
+
+const triggerEl = ref<HTMLElement | null>(null);
+
+/* reka 的浮层外面还有一层定位包装；它默认会挡住触发器下半部，
+   这里只把包着本组件内容的那一层设成穿透，再交给 portalRef 抄主题。 */
+function setPortal(node: unknown) {
+  const el = node instanceof HTMLElement ? node : null;
+  portalRef(el);
+  if (el?.parentElement) el.parentElement.style.pointerEvents = "none";
+}
+
+function setAnchor(node: unknown) {
+  const el =
+    node instanceof Element
+      ? node
+      : ((node as { $el?: unknown } | null)?.$el as unknown);
+  anchorRef(el instanceof Element ? el : null);
+}
+
+function setTriggerRef(node: unknown) {
+  const el =
+    node instanceof Element
+      ? node
+      : ((node as { $el?: unknown } | null)?.$el as unknown);
+  triggerEl.value = el instanceof HTMLElement ? el : null;
+}
+
+function focusTrigger() {
+  triggerEl.value?.focus();
+}
+
+defineExpose({ trigger: triggerEl, focus: focusTrigger });
+
 function handleValueChange(next: unknown) {
   if (typeof next !== "string" || next === current.value) return;
   setCurrent(next as T);
 }
 
 function handleOpenChange(next: boolean) {
-  if (next && disabled.value) return;
   setExpanded(next);
 }
 
@@ -198,23 +283,23 @@ function onPointerEnter(event: PointerEvent) {
 
 <template>
   <div
+    :ref="setAnchor"
     v-bind="containerAttrs"
-    class="ef-rounded-select"
     :data-invalid="invalid ? '' : undefined"
   >
     <SelectRoot
-      :open="expanded"
+      :open="popupOpen"
       :model-value="current"
-      :name="name"
       :required="required"
       :disabled="disabled"
       @update:model-value="handleValueChange"
       @update:open="handleOpenChange"
     >
       <SelectTrigger
+        :ref="setTriggerRef"
         v-bind="triggerAttrs"
         :id="id"
-        class="ef-rounded-select__trigger"
+        :class="triggerClass"
         :aria-label="ariaLabel"
         :aria-describedby="mergedDescribedBy"
         :aria-invalid="invalid || undefined"
@@ -224,13 +309,18 @@ function onPointerEnter(event: PointerEvent) {
         @pointerup="pressed = false"
         @pointercancel="pressed = false"
       >
-        <SelectValue
-          class="ef-rounded-select__value"
-          :placeholder="placeholder"
-        />
+        <span class="ef-rounded-select__value">
+          <slot
+            v-if="selectedOption"
+            name="option-label"
+            :option="selectedOption"
+            :selected="true"
+          >{{ currentLabel }}</slot>
+          <slot v-else name="placeholder">{{ placeholder }}</slot>
+        </span>
         <SelectIcon
           class="ef-rounded-select__chevron"
-          :data-open="expanded ? '' : undefined"
+          :data-open="popupOpen ? '' : undefined"
         >
           <svg
             aria-hidden="true"
@@ -258,19 +348,32 @@ function onPointerEnter(event: PointerEvent) {
           :disable-outside-pointer-events="false"
         >
           <!-- as-child：面板本身就是 reka 的内容元素，data-state / data-side 都落在它上面 -->
-          <div class="ef-rounded-select__panel">
-            <!-- 触发器下半部被面板盖住，这里画一块镜像接回去 -->
+          <div
+            :ref="setPortal"
+            class="ef-rounded-select__content"
+          >
+            <!-- 触发器下半部被面板盖住，这里画一块镜像接回去；
+                 镜像不在缩放动画里，只随面板整体淡入淡出 -->
             <span
               class="ef-rounded-select__mirror"
               aria-hidden="true"
               :data-hovered="hovered ? '' : undefined"
               :data-pressed="pressed ? '' : undefined"
               :data-invalid="invalid ? '' : undefined"
+              :class="classNames?.trigger"
             >
-              <span class="ef-rounded-select__value">{{ currentLabel }}</span>
+              <span class="ef-rounded-select__value">
+                <slot
+                  v-if="selectedOption"
+                  name="option-label"
+                  :option="selectedOption"
+                  :selected="true"
+                >{{ currentLabel }}</slot>
+                <slot v-else name="placeholder">{{ placeholder }}</slot>
+              </span>
               <span
                 class="ef-rounded-select__chevron"
-                :data-open="expanded ? '' : undefined"
+                :data-open="popupOpen ? '' : undefined"
               >
                 <svg
                   aria-hidden="true"
@@ -286,70 +389,105 @@ function onPointerEnter(event: PointerEvent) {
               </span>
             </span>
 
-            <SelectViewport class="ef-rounded-select__viewport">
-            <SelectItem
-              v-for="option in visibleOptions"
-              :key="option.value"
-              :value="option.value"
-              :text-value="option.textValue ?? option.label"
-              :disabled="option.disabled"
-              class="ef-rounded-select__option"
+            <div
+              class="ef-rounded-select__panel"
+              :class="classNames?.optionContainer"
             >
-              <span
-                v-if="option.left !== undefined"
-                class="ef-rounded-select__left"
+              <ScrollAreaRoot
+                type="auto"
+                class="ef-rounded-select__scroll-area"
+                :class="classNames?.optionScrollArea"
               >
-                <slot
-                  v-if="option.left === true"
-                  name="option-left"
-                  :option="option"
-                  :selected="option.value === current"
-                />
-                <template v-else>{{ option.left }}</template>
-              </span>
-
-              <SelectItemText class="ef-rounded-select__label">
-                <slot
-                  name="option-label"
-                  :option="option"
-                  :selected="option.value === current"
-                >{{ option.label }}</slot>
-              </SelectItemText>
-
-              <span
-                v-if="option.right !== undefined"
-                class="ef-rounded-select__right"
-              >
-                <slot
-                  v-if="option.right === true"
-                  name="option-right"
-                  :option="option"
-                  :selected="option.value === current"
-                />
-                <template v-else>{{ option.right }}</template>
-              </span>
-
-              <span class="ef-rounded-select__check">
-                <SelectItemIndicator>
-                  <svg
-                    aria-hidden="true"
-                    width="0.85em"
-                    height="0.85em"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="3"
+                <ScrollAreaViewport
+                  class="ef-rounded-select__viewport"
+                  @scroll="onScroll"
+                >
+                  <SelectItem
+                    v-for="option in visibleOptions"
+                    :key="option.value"
+                    :value="option.value"
+                    :text-value="option.textValue ?? option.label"
+                    :disabled="disabled || option.disabled"
+                    :class="['ef-rounded-select__option', classNames?.option]"
                   >
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                </SelectItemIndicator>
-              </span>
-            </SelectItem>
-          </SelectViewport>
+                    <!-- 左右内容放在 ItemText 里，aria-labelledby 才能读全 -->
+                    <SelectItemText class="ef-rounded-select__label">
+                      <span
+                        v-if="option.left !== undefined"
+                        class="ef-rounded-select__left"
+                      >
+                        <slot
+                          v-if="option.left === true"
+                          name="option-left"
+                          :option="option"
+                          :selected="option.value === current"
+                        />
+                        <template v-else>{{ option.left }}</template>
+                      </span>
+
+                      <span class="ef-rounded-select__text">
+                        <slot
+                          name="option-label"
+                          :option="option"
+                          :selected="option.value === current"
+                        >{{ option.label }}</slot>
+                      </span>
+
+                      <span
+                        v-if="option.right !== undefined"
+                        class="ef-rounded-select__right"
+                      >
+                        <slot
+                          v-if="option.right === true"
+                          name="option-right"
+                          :option="option"
+                          :selected="option.value === current"
+                        />
+                        <template v-else>{{ option.right }}</template>
+                      </span>
+                    </SelectItemText>
+
+                    <span class="ef-rounded-select__check">
+                      <SelectItemIndicator>
+                        <svg
+                          aria-hidden="true"
+                          width="0.85em"
+                          height="0.85em"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="3"
+                        >
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      </SelectItemIndicator>
+                    </span>
+                  </SelectItem>
+                </ScrollAreaViewport>
+
+                <ScrollAreaScrollbar
+                  orientation="vertical"
+                  class="ef-rounded-select__scrollbar"
+                  :data-scrolling="scrolling ? '' : undefined"
+                >
+                  <ScrollAreaThumb class="ef-rounded-select__thumb" />
+                </ScrollAreaScrollbar>
+              </ScrollAreaRoot>
+            </div>
           </div>
         </SelectContent>
       </SelectPortal>
     </SelectRoot>
+
+    <!-- 值随表单提交；不依赖 hidden 项是否真的渲染出来 -->
+    <input
+      v-if="name && current !== null"
+      type="hidden"
+      :name="name"
+      :value="current"
+      :form="form"
+      :disabled="disabled"
+    />
   </div>
 </template>
 
@@ -404,13 +542,13 @@ function onPointerEnter(event: PointerEvent) {
 }
 
 .ef-rounded-select__trigger:focus-visible {
-  outline: 2px solid var(--ef-game-focus);
+  outline: 2px solid var(--ef-focus, #373537);
   outline-offset: 2px;
 }
 
 .ef-rounded-select[data-invalid] .ef-rounded-select__trigger,
 .ef-rounded-select__mirror[data-invalid] {
-  outline: 2px solid var(--ef-game-red);
+  outline: 2px solid var(--ef-danger, #bd3636);
   outline-offset: 1px;
 }
 
@@ -433,43 +571,47 @@ function onPointerEnter(event: PointerEvent) {
   transform: rotate(180deg);
 }
 
-/* --- 面板 --------------------------------------------------------- */
+/* --- 浮层 --------------------------------------------------------- */
 
-.ef-rounded-select__panel {
+.ef-rounded-select__content {
   @include game-palette;
 
   position: relative;
   z-index: var(--ef-z-overlay);
   display: flex;
-  box-sizing: border-box;
   flex-direction: column;
   width: max-content;
   min-width: var(--reka-popper-anchor-width, 0);
   max-width: min(var(--reka-popper-available-width, 100vw), calc(100vw - 1rem));
   max-height: min(var(--reka-popper-available-height, 100vh), 16rem);
-  padding-top: 22px;
-  border-radius: 0 0 6px 6px;
-  background: var(--ef-game-surface-panel);
   color: var(--ef-game-ink-soft);
-  box-shadow:
-    0 4px 6px -1px rgb(0 0 0 / 10%),
-    0 2px 4px -2px rgb(0 0 0 / 10%);
-  transform-origin: top;
+  outline: none;
+  /* 点击穿透到下面的真实触发器；只有滚动区接管指针 */
+  pointer-events: none;
 }
 
-.ef-rounded-select__panel[data-side="top"] {
-  padding-top: 0;
-  padding-bottom: 22px;
-  border-radius: 6px 6px 0 0;
-  transform-origin: bottom;
+/* 根节点只是 Presence 的计时器：保持原样 150ms，让面板退场播完；
+   真正的缩放与淡出都在面板上，镜像不会被压扁。 */
+.ef-rounded-select__content[data-state="closed"] {
+  animation: ef-rounded-select-hold 150ms linear both;
 }
 
-.ef-rounded-select__panel[data-state="open"] {
+.ef-rounded-select__content[data-state="open"] .ef-rounded-select__panel {
   animation: ef-rounded-select-open 150ms ease-out both;
 }
 
-.ef-rounded-select__panel[data-state="closed"] {
+.ef-rounded-select__content[data-state="closed"] .ef-rounded-select__panel {
   animation: ef-rounded-select-close 150ms ease-out both;
+}
+
+@keyframes ef-rounded-select-hold {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes ef-rounded-select-open {
@@ -477,6 +619,7 @@ function onPointerEnter(event: PointerEvent) {
     opacity: 0;
     transform: scaleY(0);
   }
+
   to {
     opacity: 1;
     transform: scaleY(1);
@@ -488,10 +631,41 @@ function onPointerEnter(event: PointerEvent) {
     opacity: 1;
     transform: scaleY(1);
   }
+
   to {
     opacity: 0;
     transform: scaleY(0);
   }
+}
+
+.ef-rounded-select__panel {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: var(--reka-popper-anchor-width, 0);
+  max-width: min(var(--reka-popper-available-width, 100vw), calc(100vw - 1rem));
+  min-height: 0;
+  max-height: inherit;
+  overflow: hidden;
+  padding-top: 22px;
+  border-radius: 0 0 6px 6px;
+  background: var(--ef-game-surface-panel);
+  color: var(--ef-game-ink-soft);
+  box-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 10%),
+    0 2px 4px -2px rgb(0 0 0 / 10%);
+  transform-origin: top;
+  pointer-events: none;
+}
+
+.ef-rounded-select__content[data-side="top"] .ef-rounded-select__panel {
+  padding-top: 0;
+  padding-bottom: 22px;
+  border-radius: 6px 6px 0 0;
+  transform-origin: bottom;
 }
 
 /* 镜像触发器：盖住面板上沿，和上面的胶囊严丝合缝 */
@@ -518,7 +692,7 @@ function onPointerEnter(event: PointerEvent) {
   pointer-events: none;
 }
 
-.ef-rounded-select__panel[data-side="top"] .ef-rounded-select__mirror {
+.ef-rounded-select__content[data-side="top"] .ef-rounded-select__mirror {
   top: auto;
   bottom: -16px;
 }
@@ -537,21 +711,64 @@ function onPointerEnter(event: PointerEvent) {
 
 /* --- 选项与滚动 --------------------------------------------------- */
 
+.ef-rounded-select__scroll-area {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: auto;
+}
+
 .ef-rounded-select__viewport {
   flex: 1;
   min-height: 0;
   overscroll-behavior: contain;
-  border-radius: 0 0 6px 6px;
   outline: none;
 }
 
-/* reka 默认把滚动条藏掉；这里加回一条细轨 */
-.ef-rounded-select__viewport[data-reka-select-viewport] {
-  @include game-scrollbar;
+/* 12px 轨道里只画 3px 的线，滑块 5px；悬停 / 滚动 / 焦点内淡入 */
+.ef-rounded-select__scrollbar {
+  --reka-scroll-area-thumb-width: 5px;
 
-  &::-webkit-scrollbar {
-    display: block;
-  }
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: 12px;
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+
+.ef-rounded-select__scroll-area:hover .ef-rounded-select__scrollbar,
+.ef-rounded-select__scroll-area:focus-within .ef-rounded-select__scrollbar,
+.ef-rounded-select__scrollbar[data-scrolling] {
+  opacity: 1;
+}
+
+.ef-rounded-select__scrollbar::before {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 3px;
+  border-radius: 9999px;
+  background: rgb(0 0 0 / 20%);
+  transform: translateX(-50%);
+  content: "";
+}
+
+.ef-rounded-select__thumb {
+  z-index: 1;
+  width: 5px;
+  border-radius: 9999px;
+  background: var(--ef-game-paper);
+  box-shadow: 0 0 2px rgb(0 0 0 / 20%);
+  cursor: grab;
+}
+
+.ef-rounded-select__thumb:active {
+  cursor: grabbing;
 }
 
 .ef-rounded-select__option {
@@ -604,6 +821,13 @@ function onPointerEnter(event: PointerEvent) {
 }
 
 .ef-rounded-select__label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+
+.ef-rounded-select__text {
   flex: 1;
   min-width: 0;
   margin-inline: 0.5rem;
@@ -636,11 +860,13 @@ function onPointerEnter(event: PointerEvent) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ef-rounded-select__chevron {
+  .ef-rounded-select__chevron,
+  .ef-rounded-select__scrollbar {
     transition: none;
   }
 
-  .ef-rounded-select__panel {
+  .ef-rounded-select__content[data-state],
+  .ef-rounded-select__content[data-state] .ef-rounded-select__panel {
     animation: none;
   }
 }
@@ -670,7 +896,12 @@ function onPointerEnter(event: PointerEvent) {
     background: currentColor;
   }
 
-  .ef-rounded-select__viewport[data-reka-select-viewport]::-webkit-scrollbar-thumb {
+  .ef-rounded-select__scrollbar::before {
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
+
+  .ef-rounded-select__thumb {
     background: ButtonText;
   }
 }

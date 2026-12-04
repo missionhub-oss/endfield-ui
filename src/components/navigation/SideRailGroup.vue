@@ -1,9 +1,17 @@
 <script lang="ts">
-/* 公开类型：分组只有一个名称。 */
-export type SideRailGroupProps = {
+import type { LiHTMLAttributes } from "vue";
+
+/* 组件自己的 props；运行时只声明这些，其余原生属性继续走 attrs。 */
+type SideRailGroupOwnProps = {
   /** 这一组的小标题。收起时换成一条短线，名称仍然读得到。 */
   label: string;
 };
+
+/*
+ * 公开类型：分组根节点就是一个 <li>，id、data-*、aria-*、事件等原生属性都能传。
+ */
+export type SideRailGroupProps = SideRailGroupOwnProps &
+  LiHTMLAttributes;
 </script>
 
 <script setup lang="ts">
@@ -21,7 +29,7 @@ export type SideRailGroupProps = {
 import { computed, inject } from "vue";
 import { sideRailKey } from "./context";
 
-defineProps<SideRailGroupProps>();
+defineProps<SideRailGroupOwnProps>();
 
 const rail = inject(sideRailKey, null);
 const collapsed = computed(() => rail?.collapsed.value ?? false);
@@ -68,6 +76,9 @@ const collapsed = computed(() => rail?.collapsed.value ?? false);
   color: var(--ef-ink-tertiary);
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
+  /* 参考的 text-xs 是 12px/1.25，比全局 1.5 紧一档；数字等宽对齐 tnum。 */
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

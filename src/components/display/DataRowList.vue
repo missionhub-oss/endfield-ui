@@ -30,6 +30,10 @@ export const dataRowLayoutKey: InjectionKey<ComputedRef<DataRowLayout>> =
  *     <DataRow name="钢材" value="+128" tone="info" />
  *   </DataRowList>
  *
+ * 列头默认显示 columns 里的文字。要放图标、彩色单位或多段内容，用同名插槽
+ * （#name / #trend / #value / #reference），插槽优先；插槽只换内容，
+ * 这一列在不在仍由 columns 里有没有这个键决定。
+ *
  * 容器变窄时先收起走势列（32rem 以下），再收起参考值列（24rem 以下）。
  * 语义是一张表格；里面只放 DataRow。
  */
@@ -63,27 +67,27 @@ provide(dataRowLayoutKey, layout);
     >
       <div class="ef-data-rows__header" role="row">
         <span class="ef-data-rows__header-cell" role="columnheader">
-          <span>{{ columns.name }}</span>
+          <span><slot name="name">{{ columns.name }}</slot></span>
         </span>
         <span
           v-if="layout.trend"
           class="ef-data-rows__header-cell is-trend"
           role="columnheader"
         >
-          <span>{{ columns.trend }}</span>
+          <span><slot name="trend">{{ columns.trend }}</slot></span>
         </span>
         <span
           class="ef-data-rows__header-cell is-value"
           role="columnheader"
         >
-          <span>{{ columns.value }}</span>
+          <span><slot name="value">{{ columns.value }}</slot></span>
         </span>
         <span
           v-if="layout.reference"
           class="ef-data-rows__header-cell is-reference"
           role="columnheader"
         >
-          <span>{{ columns.reference }}</span>
+          <span><slot name="reference">{{ columns.reference }}</slot></span>
         </span>
       </div>
 
@@ -96,9 +100,16 @@ provide(dataRowLayoutKey, layout);
 .ef-data-rows {
   line-height: 1.25;
   container-type: inline-size;
+  color: var(--ef-ink);
+}
+
+/*
+ * 画布的内边距和底色写在 :where 里（零特异性）：使用方用 class="p-0 bg-transparent"
+ * 定制画布时，自己的类能盖过来，不用提权。
+ */
+:where(.ef-data-rows) {
   padding: 0.75rem;
   background: var(--ef-surface-sunken);
-  color: var(--ef-ink);
 }
 
 .ef-data-rows__table {

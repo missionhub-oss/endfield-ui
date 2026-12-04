@@ -275,6 +275,8 @@
   --ef-font-sans: "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC",
     "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --ef-font-display: "Archivo", "Montserrat", "HarmonyOS Sans SC", sans-serif;
+  /* 可变字体的宽度轴：展示字体拉开到 125%，GhostText 等大字读这个 */
+  --ef-font-display--font-variation-settings: "wdth" 125;
   --ef-font-latin: "Outfit", "Urbanist", "HarmonyOS Sans SC", sans-serif;
   --ef-font-tech: "Space Grotesk", "HarmonyOS Sans SC", sans-serif;
   --ef-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono",
@@ -292,6 +294,14 @@
   --ef-text-4xl: 3.25rem;
   --ef-text-5xl: 4.5rem;
   --ef-text-6xl: 6rem;
+
+  /* 巨型幽灵字：随视口缩放，封顶 12.5rem，行高贴字顶字底 */
+  --ef-text-ghost: clamp(5rem, 10.4vw, 12.5rem);
+  --ef-text-ghost-line-height: 1;
+
+  /* 字距：竖排标签拉开，大号展示字收紧 */
+  --ef-tracking-label: 0.05em;
+  --ef-tracking-ghost: -0.04em;
 
   /* 形状：默认直角，圆角是例外 */
   --ef-radius-xs: 2px;

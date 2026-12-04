@@ -1,6 +1,7 @@
 /*
  * Select 的行为测试：渲染、单选、分组、多选、禁用、错误态、表单提交。
- * 视觉由演示页负责；这里保证 reka-ui 的焦点与选择语义没有被包装层弄坏。
+ * 视觉由演示页负责；这里保证 reka-ui 的焦点与选择语义没有被包装层弄坏，
+ * 并锁住演示页的挂载契约：自动挂载时不能有面板开着，否则 body 锁会拖死演示站与组件墙。
  */
 import { mount, enableAutoUnmount, flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +11,7 @@ import SelectItem from "./SelectItem.vue";
 import SelectGroup from "./SelectGroup.vue";
 import SelectSeparator from "./SelectSeparator.vue";
 import Field from "./Field.vue";
+import SelectDemo from "./Select.demo.vue";
 
 enableAutoUnmount(afterEach);
 
@@ -227,5 +229,126 @@ describe("Select", () => {
 
     const form = wrapper.get("form").element as HTMLFormElement;
     expect(new FormData(form).get("region")).toBe("ridge");
+  });
+
+  it("多选 listbox 报出 aria-multiselectable，单选不报", async () => {
+    const single = mount(Select, {
+      props: { items: regions },
+      attrs: { "aria-label": "地区" },
+    });
+    const singleList = await open(single);
+    expect(singleList?.getAttribute("aria-multiselectable")).toBeNull();
+    single.unmount();
+
+    const multiple = mount(Select, {
+      props: { items: regions, multiple: true },
+      attrs: { "aria-label": "地区" },
+    });
+    const multipleList = await open(multiple);
+    expect(multipleList?.getAttribute("aria-multiselectable")).toBe("true");
+  });
+
+  it("面板带上触发处的主题和菱形开关", async () => {
+    const wrapper = mount({
+      render: () =>
+        h(
+          "div",
+          { "data-theme": "dark", "data-choice": "diamond" },
+          h(Select, { items: regions, "aria-label": "地区" }),
+        ),
+    });
+
+    const listbox = await open(wrapper);
+    expect(listbox?.closest("[data-theme]")?.getAttribute("data-theme")).toBe(
+      "dark",
+    );
+    expect(listbox?.closest("[data-choice]")?.getAttribute("data-choice")).toBe(
+      "diamond",
+    );
+  });
+
+  it("标签可以是组件，触发器按原样渲染", () => {
+    const RidgeLabel = () =>
+      h("strong", { class: "ef-test-label" }, "北岭");
+
+    const wrapper = mount(Select, {
+      props: {
+        items: [
+          { value: "valley", label: "四号谷地" },
+          { value: "ridge", label: RidgeLabel },
+        ],
+        defaultValue: "ridge",
+      },
+      attrs: { "aria-label": "地区" },
+    });
+
+    expect(wrapper.get(".ef-test-label").text()).toBe("北岭");
+  });
+
+  it("组件实例暴露真实的触发按钮", () => {
+    const wrapper = mount(Select, {
+      props: { items: regions },
+      attrs: { "aria-label": "地区" },
+    });
+
+    const exposed = wrapper.vm as unknown as { trigger: HTMLElement | null };
+    expect(exposed.trigger).toBe(wrapper.get('[role="combobox"]').element);
+  });
+
+  it("键盘：方向键移动高亮，Esc 关闭后焦点回到触发器", async () => {
+    /* 焦点落在 document 上，挂到 body 里才量得到 */
+    const wrapper = mount(Select, {
+      props: { items: regions, defaultValue: "valley" },
+      attrs: { "aria-label": "地区" },
+      attachTo: document.body,
+    });
+    const trigger = wrapper.get('[role="combobox"]');
+    (trigger.element as HTMLElement).focus();
+    const listbox = await open(wrapper);
+    expect(listbox).toBeTruthy();
+
+    const valley = options().find((item) => item.textContent?.includes("四号谷地"));
+    valley!.focus();
+    valley!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    // Reka 把移动高亮排在零延时定时器里
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+    expect(document.querySelector("[data-highlighted]")?.textContent).toContain(
+      "北岭",
+    );
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger.element);
+  });
+
+  it("演示页挂载时不自动打开面板：不锁滚动，也不禁用面板外点击", async () => {
+    mount(SelectDemo);
+    await flushPromises();
+    await nextTick();
+
+    /*
+     * 演示站会把同一个 demo 在亮/暗两栏各挂一次，组件墙再挂一次全部 demo。
+     * 只要挂载时有一个 default-open 面板，Reka 就会锁 body 滚动并禁用 body 指针事件，
+     * 组件墙还没有可见的关闭入口。打开态必须由按钮按需挂载。
+     */
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.body.style.overflow).toBe("");
+    expect(document.body.style.pointerEvents).toBe("");
   });
 });

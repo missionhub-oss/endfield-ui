@@ -123,6 +123,18 @@ function keepEnd(next: string | null) {
     </section>
 
     <section>
+      <h3>局部主题与反色</h3>
+      <div class="themes">
+        <div class="theme-block" data-theme="dark">
+          <DatePicker aria-label="暗色局部主题" :today="TODAY" default-value="2026-10-12" />
+        </div>
+        <div class="theme-block" data-theme="inverse">
+          <DatePicker aria-label="反色局部主题" :today="TODAY" default-value="2026-10-16" />
+        </div>
+      </div>
+    </section>
+
+    <section>
       <h3>默认打开</h3>
       <DatePicker
         aria-label="默认打开"
@@ -147,6 +159,9 @@ h3 {
 .field-frame { max-width: 20rem; }
 .grid { display: grid; gap: 1rem; }
 @media (min-width: 40rem) { .grid { grid-template-columns: 1fr 1fr; } }
+.themes { display: grid; gap: 1rem; }
+@media (min-width: 40rem) { .themes { grid-template-columns: 1fr 1fr; } }
+.theme-block { border: 1px solid var(--ef-line); background: var(--ef-surface); padding: 1rem; }
 .stack { display: grid; gap: 1rem; max-width: 20rem; }
 .stack--wide { max-width: 26rem; }
 .sunken { background: var(--ef-surface-sunken); padding: 1rem; }

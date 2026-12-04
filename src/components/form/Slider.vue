@@ -1,4 +1,6 @@
 <script lang="ts">
+import type { FunctionalComponent, VNodeChild } from "vue";
+
 /** 32 / 40px 高。 */
 export type SliderSize = "sm" | "md";
 
@@ -6,7 +8,7 @@ export type SliderSize = "sm" | "md";
 export type SliderMark = {
   value: number;
   /** 刻度下面的标注；不传就只有一条短线。 */
-  label?: string;
+  label?: VNodeChild;
 };
 
 type SliderCommonProps = {
@@ -72,10 +74,17 @@ export type SliderProps = SliderCommonProps & {
  *     <Slider v-model="scale" :min="0.8" :max="1.4" :step="0.05" :format="{ style: 'percent' }" show-value />
  *   </Field>
  *
- * 拖动、键盘、双滑块都由 reka-ui 的 SliderRoot 管；这里只负责外观与
- * 单值/区间的 API。每个滑块都要有名称：放进 Field，或者自己传 aria-label。
+ * 外观、单值/区间 API、指针和键盘由这里管；reka-ui 的 SliderRoot 提供
+ * 拇指的语义与位置。每个滑块都要有名称：放进 Field，或者自己传 aria-label。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import {
   SliderRange,
   SliderRoot,
@@ -108,26 +117,39 @@ const control = useFieldControl({
   describedBy: props.ariaDescribedby,
 });
 
-/* 形状在挂载时定下：传两个数就是区间；之后不再在单值与区间之间切换 */
-const isRange = Array.isArray(props.modelValue ?? props.defaultValue);
+/* 形状跟着当前值走：受控值从 number 换成 [number, number] 时也切换 */
+const isRange = computed(() =>
+  Array.isArray(props.modelValue ?? props.defaultValue),
+);
+
+function clampToRange(value: number) {
+  return Math.min(props.max, Math.max(props.min, value));
+}
 
 const fallbackRange: readonly [number, number] = [props.min, props.max];
-const startValues: number[] = isRange
-  ? [
-      ...((props.defaultValue as readonly [number, number] | undefined) ??
-        fallbackRange),
-    ]
-  : [(props.defaultValue as number | undefined) ?? props.min];
+const startValues: number[] = (
+  isRange.value
+    ? [
+        ...((props.defaultValue as readonly [number, number] | undefined) ??
+          fallbackRange),
+      ]
+    : [(props.defaultValue as number | undefined) ?? props.min]
+)
+  .map(clampToRange)
+  .sort((a, b) => a - b);
 
+/* 受控值先夹到上下限再排好，拇指、数值和读屏看到的是同一个数 */
 const controlledValues = computed<number[] | undefined>(() => {
   const next = props.modelValue;
   if (next === undefined) return undefined;
-  return Array.isArray(next) ? [...next] : [next];
+  return (Array.isArray(next) ? [...next] : [next])
+    .map(clampToRange)
+    .sort((a, b) => a - b);
 });
 
 /* 单值对外仍是 number，区间对外是 [number, number] */
 function toOutput(next: number[]): number | [number, number] {
-  if (!isRange) return next[0] ?? props.min;
+  if (!isRange.value) return next[0] ?? props.min;
   return [next[0] ?? props.min, next[1] ?? props.max];
 }
 
@@ -160,7 +182,21 @@ const describedBy = computed(() => control.describedBy.value);
 const thumbLabels = computed<readonly [string, string]>(
   () => props.thumbLabels ?? ["最小值", "最大值"],
 );
-const thumbIndexes = isRange ? [0, 1] : [0];
+const thumbIndexes = computed(() => (isRange.value ? [0, 1] : [0]));
+
+/* 数值输出用 for 指到拇指；id 每个实例独立 */
+const sliderId = useId();
+const thumbIds = computed(() =>
+  thumbIndexes.value.map((index) => `${sliderId}-thumb-${index}`),
+);
+
+const rootEl = ref<HTMLElement | null>(null);
+const controlEl = ref<HTMLElement | null>(null);
+const trackEl = ref<HTMLElement | null>(null);
+/* -1 表示没有正在操作的拇指；初始不该有谁压在谁上面 */
+const activeIndex = ref(-1);
+/* 上一次操作的拇指：active 清掉后仍保持一层，和参考的 last used 一致 */
+const lastUsedIndex = ref(-1);
 
 /* ------------------------------------------------------------------ */
 /* 数值格式与刻度                                                      */
@@ -172,13 +208,20 @@ const valueText = computed(() =>
   values.value.map((value) => formatter.value.format(value)).join(" – "),
 );
 
+/* 区间拇指要带 start / end 上下文；单值只有传了 format 才写，和参考一致 */
+function thumbValueText(index: number) {
+  const formatted = formatter.value.format(values.value[index] ?? props.min);
+  if (!isRange.value) return props.format ? formatted : undefined;
+  return `${formatted} ${index === 0 ? "start" : "end"} range`;
+}
+
 /* 数值区按最宽的那个值留宽：拖动时轨道不跟着伸缩 */
 const valueWidth = computed(() => {
   const widest = Math.max(
     formatter.value.format(props.min).length,
     formatter.value.format(props.max).length,
   );
-  return `${isRange ? widest * 2 + 3 : widest}ch`;
+  return `${isRange.value ? widest * 2 + 3 : widest}ch`;
 });
 
 /*
@@ -201,141 +244,418 @@ function markAlign(value: number) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 拖动状态：给滑块和走过的一段关掉过渡，并在滑块上亮一条细线           */
+/* 指针：轨道是唯一的坐标基准，抓住滑块时保留抓握偏移，区间不许穿过      */
 /* ------------------------------------------------------------------ */
 
 const dragging = ref(false);
 
-function stopDragging() {
-  dragging.value = false;
+type DragState = {
+  pointerId: number;
+  index: number;
+  offset: number;
+  startValue: number;
+  /* 本地已经应用的值：受控时 props 要等父组件回写，提交不能读旧的 values */
+  latest: number[];
+};
+
+let drag: DragState | null = null;
+
+function isRtl() {
+  const element = trackEl.value;
+  return element ? getComputedStyle(element).direction === "rtl" : false;
 }
 
-onMounted(() => {
-  window.addEventListener("pointerup", stopDragging);
-  window.addEventListener("pointercancel", stopDragging);
-});
-onBeforeUnmount(() => {
-  window.removeEventListener("pointerup", stopDragging);
-  window.removeEventListener("pointercancel", stopDragging);
-});
+/* 值 → 轨道上的 x；RTL 从右往左 */
+function valueToX(value: number, rect: DOMRect) {
+  const ratio =
+    props.max === props.min
+      ? 0
+      : (value - props.min) / (props.max - props.min);
+  const clamped = Math.min(1, Math.max(0, ratio));
+  return isRtl()
+    ? rect.right - clamped * rect.width
+    : rect.left + clamped * rect.width;
+}
 
-/* ------------------------------------------------------------------ */
-/* 自定义大步长：reka 固定按十步，只有 largeStep 不是 10 × step 时接管   */
-/* ------------------------------------------------------------------ */
+/* 轨道上的 x → 值；先夹在 0..1，轨道两侧的留白就自然落在两端 */
+function xToValue(clientX: number, rect: DOMRect) {
+  const ratio = rect.width === 0 ? 0 : (clientX - rect.left) / rect.width;
+  const directed = isRtl() ? 1 - ratio : ratio;
+  const clamped = Math.min(1, Math.max(0, directed));
+  return props.min + clamped * (props.max - props.min);
+}
 
+/* 指数写法（1e-7）拆成尾数和指数，精度才算得对 */
 function decimalsOf(value: number) {
-  const text = String(value);
-  const dot = text.indexOf(".");
-  return dot === -1 ? 0 : text.length - dot - 1;
+  if (!Number.isFinite(value)) return 0;
+  const [mantissa = "", exponent] = String(value).split("e");
+  const fraction = mantissa.indexOf(".");
+  const digits = fraction === -1 ? 0 : mantissa.length - fraction - 1;
+  const scale = exponent === undefined ? 0 : Number(exponent);
+  return Math.max(0, digits - scale);
 }
 
-const decimalCount = Math.max(
-  decimalsOf(props.step),
-  decimalsOf(props.min),
-  decimalsOf(props.max),
+/* 跟着 props 走：运行时换 step / min / max 后，吸附精度也立刻换 */
+const decimalCount = computed(() =>
+  Math.max(
+    decimalsOf(props.step),
+    decimalsOf(props.min),
+    decimalsOf(props.max),
+  ),
 );
 
-function onThumbKeydown(event: KeyboardEvent, index: number) {
-  // reka 的十步正好等于 largeStep 时让它自己处理
-  if (props.largeStep === props.step * 10 || disabled.value) return;
+function snapValue(value: number) {
+  const snapped =
+    Math.round((value - props.min) / props.step) * props.step + props.min;
+  return Number(snapped.toFixed(decimalCount.value));
+}
 
-  const isPage = event.key === "PageUp" || event.key === "PageDown";
-  const isShiftArrow =
-    event.shiftKey &&
-    ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key);
-  if (!isPage && !isShiftArrow) return;
-
-  const direction =
-    event.key === "ArrowDown" || event.key === "PageDown"
-      ? -1
-      : event.key === "ArrowLeft"
-        ? -1
-        : event.key === "ArrowRight"
-          ? 1
-          : 1;
-  const isRtl =
-    getComputedStyle(event.currentTarget as HTMLElement).direction === "rtl";
-
-  // RTL 下左右方向反一下，和 reka 的默认行为一致
-  const delta =
-    (event.key === "ArrowRight" || event.key === "ArrowLeft") && isRtl
-      ? -direction * props.largeStep
-      : direction * props.largeStep;
-
-  const next = [...values.value];
-  const current = next[index];
-  if (current === undefined) return;
-
+/* 相邻滑块 + minSteps 就是当前这个滑块能走的上下界 */
+function boundsFor(index: number): [number, number] {
   const gap = (props.minStepsBetweenValues ?? 0) * props.step;
-  const lower =
-    index === 0
-      ? props.min
-      : (next[index - 1] ?? props.min) + gap;
-  const upper =
-    index === next.length - 1
-      ? props.max
-      : (next[index + 1] ?? props.max) - gap;
+  const previous = values.value[index - 1];
+  const next = values.value[index + 1];
+  return [
+    previous === undefined ? props.min : previous + gap,
+    next === undefined ? props.max : next - gap,
+  ];
+}
 
-  const moved = Number(
-    Math.min(Math.max(current + delta, lower), upper).toFixed(decimalCount),
+/* 返回真正应用的值：受控时 values 还是旧 props，调用方必须用这个提交 */
+function applyValue(index: number, raw: number): number[] | null {
+  const current = values.value[index];
+  if (current === undefined) return null;
+
+  const [lower, upper] = boundsFor(index);
+  // 间隔已经大过可用范围时不许动，避免把值推到另一头
+  if (lower > upper) return null;
+
+  const next = Math.min(Math.max(snapValue(raw), lower), upper);
+  if (next === current) return null;
+
+  const nextValues = [...values.value];
+  nextValues[index] = next;
+  setValues(nextValues);
+  return nextValues;
+}
+
+function focusThumb(index: number) {
+  const thumbs = controlEl.value?.querySelectorAll<HTMLElement>(
+    '[role="slider"]',
   );
-  if (moved === current) {
-    event.preventDefault();
+  thumbs?.[index]?.focus();
+}
+
+function closestIndex(clientX: number, rect: DOMRect) {
+  const target = xToValue(clientX, rect);
+  let closest = 0;
+  let distance = Infinity;
+  values.value.forEach((value, index) => {
+    const next = Math.abs(value - target);
+    // 距离相同取后一个：等值区间点轨道右侧时，动的应该是上限
+    if (next <= distance) {
+      distance = next;
+      closest = index;
+    }
+  });
+  return closest;
+}
+
+function endDrag() {
+  const currentDrag = drag;
+  drag = null;
+  dragging.value = false;
+  if (!currentDrag) return;
+  activeIndex.value = -1;
+
+  const capture = controlEl.value;
+  try {
+    if (capture?.hasPointerCapture(currentDrag.pointerId)) {
+      capture.releasePointerCapture(currentDrag.pointerId);
+    }
+  } catch {
+    // 指针已经释放或环境不支持指针捕获
+  }
+  if (currentDrag.latest[currentDrag.index] !== currentDrag.startValue) {
+    emit("valueCommitted", toOutput(currentDrag.latest));
+  }
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (disabled.value) return;
+  // 只认主键和主指针；右键、第二根手指不要碰到滑轨
+  if (event.button !== 0 || !event.isPrimary) {
+    event.stopPropagation();
+    return;
+  }
+  if (drag) {
     event.stopPropagation();
     return;
   }
 
-  // 拦下捕获阶段的事件，reka 就不会再按它自己的十步改一次
+  const rect = trackEl.value?.getBoundingClientRect();
+  if (!rect || rect.width === 0) return;
+
+  const target = event.target as HTMLElement | null;
+  const thumb = target?.closest<HTMLElement>('[role="slider"]');
+  let index: number;
+  let onThumb = false;
+  if (thumb && controlEl.value?.contains(thumb)) {
+    onThumb = true;
+    index = Number(thumb.dataset.index ?? 0);
+    /*
+     * 拇指顶在 max 时退到同值的更早一个：两个都到顶时，拖左要动下限，
+     * 而不是让上限被自己的下界夹死。与参考的 pressedThumb 回退一致。
+     */
+    while (index > 0 && values.value[index - 1] === props.max) index -= 1;
+  } else {
+    index = closestIndex(event.clientX, rect);
+  }
+  if (!Number.isInteger(index) || index < 0 || index >= values.value.length) {
+    index = 0;
+  }
+
+  const startValue = values.value[index] ?? props.min;
+  // 抓住滑块边缘时记下指针和滑块中心的差，拖动中一直保留
+  let offset = 0;
+  if (onThumb) {
+    const thumbRect = thumb?.getBoundingClientRect();
+    offset =
+      thumbRect && thumbRect.width > 0
+        ? event.clientX - (thumbRect.left + thumbRect.width / 2)
+        : event.clientX - valueToX(startValue, rect);
+  }
+
   event.preventDefault();
   event.stopPropagation();
-  next[index] = moved;
-  setValues(next);
-  emit("valueCommitted", toOutput(next));
+  activateThumb(index);
+  focusThumb(index);
+  dragging.value = true;
+  drag = {
+    pointerId: event.pointerId,
+    index,
+    offset,
+    startValue,
+    latest: [...values.value],
+  };
+
+  // 点轨道：滑块中心立刻跟到指针
+  if (!onThumb) {
+    const applied = applyValue(index, xToValue(event.clientX, rect));
+    if (applied && drag) drag.latest = applied;
+  }
+
+  try {
+    controlEl.value?.setPointerCapture(event.pointerId);
+  } catch {
+    // 合成事件没有可捕获的指针时继续用普通拖动
+  }
 }
+
+function onPointerMove(event: PointerEvent) {
+  const currentDrag = drag;
+  if (!currentDrag || event.pointerId !== currentDrag.pointerId) return;
+  if (disabled.value) {
+    endDrag();
+    return;
+  }
+  // 按键已经在窗口外松开、pointerup 丢了：别让滑块继续跟着悬停走
+  if (event.buttons === 0) {
+    endDrag();
+    return;
+  }
+  const rect = trackEl.value?.getBoundingClientRect();
+  if (!rect) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  const applied = applyValue(
+    currentDrag.index,
+    xToValue(event.clientX - currentDrag.offset, rect),
+  );
+  if (applied) currentDrag.latest = applied;
+}
+
+function onPointerUp(event: PointerEvent) {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  event.stopPropagation();
+  endDrag();
+}
+
+/* 捕获被系统拿走（切窗口、触摸被滚动接管）时收尾，等不到 pointerup */
+function onLostPointerCapture(event: PointerEvent) {
+  if (drag && event.pointerId === drag.pointerId) endDrag();
+}
+
+onMounted(() => {
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("pointerup", endDrag);
+  window.removeEventListener("pointercancel", endDrag);
+});
+
+/* ------------------------------------------------------------------ */
+/* 键盘：方向键 / Page / Home / End 都自己算，区间才停得住              */
+/* ------------------------------------------------------------------ */
+
+function onThumbBlur(index: number) {
+  if (activeIndex.value === index) activeIndex.value = -1;
+}
+
+/* 当前操作的拇指压到最上层，并记住它；active 清掉后仍保留 last used 层级 */
+function activateThumb(index: number) {
+  activeIndex.value = index;
+  lastUsedIndex.value = index;
+}
+
+/* 鼠标聚焦过的拇指再用键盘：浏览器可能不算 focus-visible，重聚焦一次补上焦点环 */
+function restoreFocusVisible(target: EventTarget | null) {
+  const thumb = target instanceof HTMLElement ? target : null;
+  if (!thumb) return;
+  let visible = true;
+  try {
+    visible = thumb.matches(":focus-visible");
+  } catch {
+    // 旧浏览器不认识 :focus-visible 时保持原焦点，不折腾
+    return;
+  }
+  if (visible) return;
+  thumb.blur();
+  // focusVisible 还没进 TS 的 DOM 类型；支持的浏览器会显示焦点环，其他忽略
+  thumb.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+}
+
+function onThumbKeydown(event: KeyboardEvent, index: number) {
+  if (disabled.value) return;
+  const current = values.value[index];
+  if (current === undefined) return;
+
+  const rtl = isRtl();
+  const amount = event.shiftKey ? props.largeStep : props.step;
+  const previous = values.value[index - 1];
+  const next = values.value[index + 1];
+  const gap = (props.minStepsBetweenValues ?? 0) * props.step;
+
+  let target: number;
+  switch (event.key) {
+    case "Home":
+      target = previous === undefined ? props.min : previous + gap;
+      break;
+    case "End":
+      target = next === undefined ? props.max : next - gap;
+      break;
+    case "PageUp":
+      target = current + props.largeStep;
+      break;
+    case "PageDown":
+      target = current - props.largeStep;
+      break;
+    case "ArrowUp":
+      target = current + amount;
+      break;
+    case "ArrowDown":
+      target = current - amount;
+      break;
+    case "ArrowRight":
+      target = current + (rtl ? -amount : amount);
+      break;
+    case "ArrowLeft":
+      target = current + (rtl ? amount : -amount);
+      break;
+    default:
+      return;
+  }
+
+  // 拦在捕获阶段，reka 就不会再按自己的规则改一次
+  event.preventDefault();
+  event.stopPropagation();
+  // 先把焦点环补上，再改值；失焦/聚焦会把 active 重置，所以顺序放在设 active 前
+  restoreFocusVisible(event.currentTarget);
+  activateThumb(index);
+  const applied = applyValue(index, target);
+  if (applied) {
+    emit("valueCommitted", toOutput(applied));
+  }
+}
+
+/* 动态禁用时把焦点从滑块上拿走，别让焦点环留在禁用的控件上 */
+watch(disabled, (next) => {
+  if (!next || typeof document === "undefined") return;
+  activeIndex.value = -1;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && rootEl.value?.contains(active)) {
+    active.blur();
+  }
+});
+
+/* 刻度标注可以是任意节点：图标、上下标、强调片段 */
+const MarkLabel: FunctionalComponent<{ content: VNodeChild }> = ({
+  content,
+}) => content;
 </script>
 
 <template>
-  <SliderRoot
-    as="div"
+  <div
+    ref="rootEl"
     class="ef-slider"
     :class="{ 'is-disabled': disabled }"
     :data-size="size"
-    :min="min"
-    :max="max"
-    :step="step"
-    :model-value="values"
-    :disabled="disabled"
-    :min-steps-between-thumbs="minStepsBetweenValues"
-    thumb-alignment="overflow"
-    :role="isRange ? 'group' : undefined"
+    role="group"
     :aria-label="isRange ? ariaLabel : undefined"
     :aria-labelledby="isRange ? labelledBy : undefined"
-    @update:model-value="onUpdate"
-    @value-commit="onCommit"
   >
     <div class="ef-slider__body">
       <div
+        ref="controlEl"
         class="ef-slider__control"
         :class="`ef-slider__control--${size}`"
-        @pointerdown="dragging = !disabled"
+        @pointerdown.capture="onPointerDown"
+        @pointermove.capture="onPointerMove"
+        @pointerup.capture="onPointerUp"
+        @pointercancel.capture="onPointerUp"
+        @lostpointercapture="onLostPointerCapture"
       >
-        <SliderTrack class="ef-slider__track">
-          <SliderRange
-            class="ef-slider__range"
-            :data-dragging="dragging ? '' : undefined"
-          />
-          <SliderThumb
-            v-for="index in thumbIndexes"
-            :key="index"
-            class="ef-slider__thumb"
-            :data-dragging="dragging ? '' : undefined"
-            :aria-label="isRange ? thumbLabels[index] : ariaLabel"
-            :aria-labelledby="isRange ? undefined : labelledBy"
-            :aria-describedby="describedBy"
-            :aria-valuetext="formatter.format(values[index] ?? props.min)"
-            @keydown.capture="onThumbKeydown($event, index)"
-          />
-        </SliderTrack>
+        <SliderRoot
+          as="div"
+          class="ef-slider__root"
+          :min="min"
+          :max="max"
+          :step="step"
+          :model-value="values"
+          :disabled="disabled"
+          :min-steps-between-thumbs="minStepsBetweenValues"
+          thumb-alignment="overflow"
+          @update:model-value="onUpdate"
+          @value-commit="onCommit"
+        >
+          <div ref="trackEl" class="ef-slider__track-frame">
+            <SliderTrack class="ef-slider__track">
+              <SliderRange
+                class="ef-slider__range"
+                :data-dragging="dragging ? '' : undefined"
+              />
+              <SliderThumb
+                v-for="index in thumbIndexes"
+                :key="index"
+                class="ef-slider__thumb"
+                :data-index="index"
+                :data-dragging="dragging ? '' : undefined"
+                :data-active="activeIndex === index ? '' : undefined"
+                :data-last-used="lastUsedIndex === index ? '' : undefined"
+                :id="thumbIds[index]"
+                :aria-label="isRange ? thumbLabels[index] : ariaLabel"
+                :aria-labelledby="isRange ? undefined : labelledBy"
+                :aria-describedby="describedBy"
+                :aria-valuetext="thumbValueText(index)"
+                @focus="activateThumb(index)"
+                @blur="onThumbBlur(index)"
+                @keydown.capture="onThumbKeydown($event, index)"
+              />
+            </SliderTrack>
+          </div>
+        </SliderRoot>
       </div>
 
       <div v-if="marks && marks.length > 0" class="ef-slider__marks" aria-hidden="true">
@@ -346,7 +666,7 @@ function onThumbKeydown(event: KeyboardEvent, index: number) {
           :class="markAlign(mark.value)"
           :style="{ left: markLeft(mark.value) }"
         >
-          {{ mark.label }}
+          <MarkLabel :content="mark.label" />
         </span>
       </div>
     </div>
@@ -356,6 +676,8 @@ function onThumbKeydown(event: KeyboardEvent, index: number) {
       class="ef-slider__value"
       :class="`ef-slider__value--${size}`"
       :style="{ minWidth: valueWidth }"
+      :for="thumbIds.join(' ')"
+      aria-live="off"
     >
       {{ valueText }}
     </output>
@@ -370,7 +692,7 @@ function onThumbKeydown(event: KeyboardEvent, index: number) {
         :disabled="disabled"
       />
     </template>
-  </SliderRoot>
+  </div>
 </template>
 
 <style scoped lang="scss">
@@ -390,6 +712,12 @@ function onThumbKeydown(event: KeyboardEvent, index: number) {
   flex: 1;
 }
 
+/* reka 的交互根只包轨道，坐标基准就不再是整行 */
+.ef-slider__root {
+  display: block;
+  width: 100%;
+}
+
 /* 轨道外面留 6px：滑块到两端时外缘和别的字段对齐 */
 .ef-slider__control {
   display: flex;
@@ -406,6 +734,11 @@ function onThumbKeydown(event: KeyboardEvent, index: number) {
 }
 .ef-slider.is-disabled .ef-slider__control {
   cursor: not-allowed;
+}
+
+/* 指针坐标只量轨道本身，不受两侧留白和右侧数值列影响 */
+.ef-slider__track-frame {
+  width: 100%;
 }
 
 /* 轨道：4px 细线 */
@@ -441,9 +774,19 @@ function onThumbKeydown(event: KeyboardEvent, index: number) {
   background: var(--ef-surface-inverse);
   box-shadow: 0 0 0 2px var(--ef-surface);
   cursor: grab;
-  transition: left var(--ef-duration-fast) var(--ef-ease-standard),
+  /* 逻辑属性：RTL 下 reka 写到 right，也照样有过渡 */
+  transition: inset-inline-start var(--ef-duration-fast)
+      var(--ef-ease-standard),
     background-color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring;
+}
+/* 上次操作的拇指保持一层；active 清掉后它仍压在等值的另一个上面 */
+.ef-slider__thumb[data-last-used] {
+  z-index: 1;
+}
+/* 当前操作的拇指压在最上面 */
+.ef-slider__thumb[data-active] {
+  z-index: 2;
 }
 .ef-slider__thumb[data-dragging] {
   cursor: grabbing;
@@ -487,6 +830,8 @@ function onThumbKeydown(event: KeyboardEvent, index: number) {
   position: relative;
   height: 1.5rem;
   font-size: var(--ef-text-xs);
+  /* 12px × 1.25 = 15px，短线 6 + gap 2 + 15 正好装进 24px */
+  line-height: 1.25;
 }
 .ef-slider__mark {
   position: absolute;
@@ -569,7 +914,6 @@ function onThumbKeydown(event: KeyboardEvent, index: number) {
   }
   .ef-slider__thumb {
     background: ButtonText;
-    box-shadow: none;
   }
   .ef-slider__thumb[data-disabled] {
     background: GrayText;

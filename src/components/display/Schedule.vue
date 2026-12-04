@@ -12,7 +12,12 @@
  *
  * ScheduleTrack / ScheduleItem 必须在 Schedule 里面。
  */
-import { inject, type ComputedRef, type InjectionKey } from "vue";
+import {
+  inject,
+  type ComputedRef,
+  type HTMLAttributes,
+  type InjectionKey,
+} from "vue";
 
 export type ScheduleContext = {
   start: string;
@@ -32,7 +37,8 @@ export function useSchedule(part: string): ComputedRef<ScheduleContext> {
   return context;
 }
 
-export type ScheduleProps = {
+/* 组件自己的 props；运行时只声明这些，其余原生属性继续走 attrs。 */
+type ScheduleOwnProps = {
   /** 这张排期的名称。横向能滚动时，滚动的那一块用它。 */
   label: string;
   /** 第一天，`YYYY-MM-DD`。 */
@@ -50,12 +56,24 @@ export type ScheduleProps = {
   /** 读屏听到的起止日期怎么说。换了 locale 一般也要换它。 */
   describeRange?: (start: string, end: string) => string;
 };
+
+/*
+ * 公开类型：连同原生 <div> 的属性一起接受，id、data-*、aria-*、事件都有补全。
+ * aria-label 由组件根据是否横向溢出输出，所以从原生属性里去掉。
+ */
+type ScheduleNativeProps = Omit<HTMLAttributes, "aria-label"> & {
+  /** 原生 data-* 属性。 */
+  [key: `data-${string}`]: unknown;
+};
+
+export interface ScheduleProps
+  extends ScheduleOwnProps,
+    /* @vue-ignore */ ScheduleNativeProps {}
 </script>
 
 <script setup lang="ts">
 import {
   computed,
-  nextTick,
   onBeforeUnmount,
   onMounted,
   provide,
@@ -99,12 +117,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => observer?.disconnect());
 
+/* 宽度变量先落到 DOM 上再量；post 让回调排在这次渲染之后 */
 watch(
   () => [props.start, props.end, props.dayWidth],
-  async () => {
-    await nextTick(); // 新宽度落到 DOM 上再量
-    measure();
-  },
+  () => measure(),
+  { flush: "post" },
 );
 
 const dates = computed(() => eachDay(props.start, props.end));
@@ -356,6 +373,8 @@ const rootStyle = computed<Record<string, string>>(() => ({
 }
 
 @media print {
+  .ef-schedule__gap,
+  .ef-schedule__guides,
   .ef-schedule__today {
     display: none;
   }

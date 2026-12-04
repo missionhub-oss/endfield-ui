@@ -6,14 +6,16 @@
  *   <Tab value="news">新闻</Tab>
  *   <Tab value="sealed" disabled>封存</Tab>
  *
- * 必须放在 Tabs 里。选中值与键盘焦点由 Reka 的 TabsTrigger 管理；
- * 三种变体的结构不同：block 多一个右侧箭头，capsule 多一层文字，
- * wedge 直接把文字放在斜切底上。
+ * 必须放在 Tabs 里。选中只发生在 click：指针点击、Enter / Space 都汇到同一个
+ * 处理函数，使用方在 @click 里 preventDefault 可以取消。键盘焦点、tabindex 和
+ * ARIA 关联直接写在原生 button 上。三种变体的结构不同：block 多一个右侧箭头，
+ * capsule 多一层文字，wedge 直接把文字放在斜切底上。
  */
 import { computed } from "vue";
-import { TabsTrigger } from "reka-ui";
 import { TriangleRight } from "../../icons/TriangleRight";
 import { useTabsContext } from "./Tabs.vue";
+
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -29,15 +31,28 @@ const selected = computed(() => current.value === props.value);
 const tabId = computed(() => idFor("tab", props.value));
 const panelId = computed(() => idFor("panel", props.value));
 
-/*
- * Reka 在 mousedown 时已经切换了（真实鼠标点击一定先有 mousedown）。
- * 这里只补 detail === 0 的点击：键盘产生的 click 与测试里的 element.click()。
- * 这样真实点击不会重复通知，也保留程序化点击的可达性。
- */
+/* 指针和键盘都只在这里选中；@click.prevent 会先跑，defaultPrevented 时取消 */
 function handleClick(event: MouseEvent) {
   if (props.disabled || event.defaultPrevented) return;
-  if (event.detail !== 0) return;
   select(props.value);
+}
+
+/*
+ * 原生 button 在真实浏览器里会为 Enter / Space 补发 click。这里显式补一次，
+ * 让 jsdom 与真实浏览器走同一条 click 路径，使用方的 @click.prevent 对键盘
+ * 也生效；preventDefault 同时拦住浏览器自己会补发的第二次 click。
+ */
+function handleKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || props.disabled) return;
+  if (
+    event.key !== "Enter" &&
+    event.key !== " " &&
+    event.key !== "Spacebar"
+  ) {
+    return;
+  }
+  event.preventDefault();
+  (event.currentTarget as HTMLElement).click();
 }
 
 const classes = computed(() => [
@@ -49,44 +64,47 @@ const classes = computed(() => [
 
 <template>
   <!--
-    as-child：Reka 管 role / aria-selected / data-state / tabindex / 方向键，
-    id 和 aria-controls 由这里给，页签值里的特殊字符已经换掉。
+    原生 button 自己管焦点和 Enter / Space；role、aria-selected、aria-controls、
+    tabindex 由这里给，页签值里的特殊字符已经换掉。$attrs 在前，使用方的 click
+    监听器先于下面的内部处理执行，preventDefault 才能取消选中。
   -->
-  <TabsTrigger
-    as-child
-    :value="value"
+  <button
+    v-bind="$attrs"
+    type="button"
+    role="tab"
+    :id="tabId"
+    :aria-selected="selected ? 'true' : 'false'"
+    :aria-controls="panelId"
+    :tabindex="selected ? 0 : -1"
     :disabled="disabled"
     :data-selected="selected ? '' : undefined"
+    :data-state="selected ? 'active' : 'inactive'"
+    :data-disabled="disabled ? '' : undefined"
+    data-orientation="horizontal"
+    :class="classes"
+    @click="handleClick"
+    @keydown="handleKeydown"
   >
-    <button
-      type="button"
-      :id="tabId"
-      :aria-controls="panelId"
-      :class="classes"
-      :disabled="disabled"
-      @click="handleClick"
-    >
-      <!-- 胶囊：文字单独一层，压在页签栏滑动的墨底之上 -->
-      <span v-if="variant === 'capsule'" class="ef-tab__capsule-label">
+    <!-- 胶囊：文字单独一层，压在页签栏滑动的墨底之上 -->
+    <span v-if="variant === 'capsule'" class="ef-tab__capsule-label">
+      <slot />
+    </span>
+
+    <!-- 楔形：斜切底画在伪元素上，按钮本身不裁切，焦点环才完整 -->
+    <template v-else-if="variant === 'wedge'">
+      <slot />
+    </template>
+
+    <!-- 格子：激活时文字左移，右侧箭头块淡入 -->
+    <template v-else>
+      <span class="ef-tab__label">
         <slot />
       </span>
-
-      <!-- 楔形：斜切底画在伪元素上，按钮本身不裁切，焦点环才完整 -->
-      <template v-else-if="variant === 'wedge'">
-        <slot />
-      </template>
-
-      <!-- 格子：激活时文字左移，右侧箭头块淡入 -->
-      <template v-else>
-        <span class="ef-tab__label">
-          <slot />
-        </span>
-        <span class="ef-tab__arrow" aria-hidden="true">
-          <TriangleRight :size="size === 'sm' ? 10 : 12" />
-        </span>
-      </template>
-    </button>
-  </TabsTrigger>
+      <span class="ef-tab__arrow" aria-hidden="true">
+        <TriangleRight :size="size === 'sm' ? 10 : 12" />
+      </span>
+    </template>
+  </button>
 </template>
 
 <style scoped lang="scss">
@@ -152,7 +170,9 @@ const classes = computed(() => [
   font-size: var(--ef-text-lg);
 }
 
+/* 选中优先于禁用：参考先判 selected，选中的禁用项仍是墨色字 */
 .ef-tab--block[data-selected] {
+  color: var(--ef-ink);
   background: var(--ef-surface-muted);
 }
 
@@ -233,7 +253,8 @@ const classes = computed(() => [
   background: var(--ef-surface-inverse);
 }
 
-.ef-tab--capsule:disabled {
+/* 选中的禁用胶囊保留反色底；只有未选中的禁用项走灰边透明底 */
+.ef-tab--capsule:disabled:not([data-selected]) {
   border-color: var(--ef-line);
   background: transparent;
 }
@@ -327,7 +348,7 @@ const classes = computed(() => [
     background: Highlight;
   }
 
-  .ef-tab--capsule:disabled {
+  .ef-tab--capsule:disabled:not([data-selected]) {
     border-color: GrayText;
     color: GrayText;
   }
@@ -349,7 +370,7 @@ const classes = computed(() => [
     outline-color: HighlightText;
   }
 
-  .ef-tab--wedge:disabled {
+  .ef-tab--wedge:disabled:not([data-selected]) {
     color: GrayText;
   }
 }

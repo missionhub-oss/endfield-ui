@@ -4,11 +4,17 @@
  */
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { h, nextTick } from "vue";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import DatePicker from "./DatePicker.vue";
 import Field from "./Field.vue";
+import pickerSource from "./DatePicker.vue?raw";
 
 enableAutoUnmount(afterEach);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  delete document.documentElement.dataset.theme;
+});
 
 const TODAY = "2026-10-09";
 
@@ -265,5 +271,75 @@ describe("DatePicker", () => {
     await wrapper.setProps({ variant: "outline", size: "lg" });
     expect(box().getAttribute("data-variant")).toBe("outline");
     expect(box().classList.contains("ef-date-field--lg")).toBe(true);
+  });
+
+  it("根主题不写到面板上；打开期间切亮 / 暗继续跟随页面", async () => {
+    document.documentElement.dataset.theme = "dark";
+    const wrapper = Picker();
+    await open(wrapper);
+    expect(dialog()?.hasAttribute("data-theme")).toBe(false);
+
+    document.documentElement.dataset.theme = "light";
+    await flush();
+    expect(dialog()?.hasAttribute("data-theme")).toBe(false);
+  });
+
+  it("触发处的局部主题和符号方案会带到面板上", async () => {
+    const host = document.createElement("div");
+    host.dataset.theme = "dark";
+    host.dataset.choice = "diamond";
+    document.body.appendChild(host);
+
+    mount(DatePicker, {
+      props: { today: TODAY, defaultOpen: true },
+      attrs: { "aria-label": "发车日期" },
+      attachTo: host,
+    });
+    await flush();
+
+    expect(dialog()?.getAttribute("data-theme")).toBe("dark");
+    expect(dialog()?.getAttribute("data-choice")).toBe("diamond");
+
+    document.documentElement.dataset.theme = "light";
+    await flush();
+    expect(dialog()?.getAttribute("data-theme")).toBe("dark");
+    host.remove();
+  });
+
+  it("局部反色按宿主配色解析，根主题切换不覆盖它", async () => {
+    const schemeHost = document.createElement("div");
+    const inverse = document.createElement("div");
+    inverse.dataset.theme = "inverse";
+    schemeHost.appendChild(inverse);
+    document.body.appendChild(schemeHost);
+
+    const original = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) =>
+      element === schemeHost
+        ? ({ colorScheme: "dark" } as CSSStyleDeclaration)
+        : original(element, pseudo),
+    );
+
+    const wrapper = mount(DatePicker, {
+      props: { today: TODAY },
+      attrs: { "aria-label": "发车日期" },
+      attachTo: inverse,
+    });
+    await open(wrapper);
+
+    /* 宿主是暗色，inverse 解析成亮色，而不是把 inverse 原样抄过去 */
+    expect(dialog()?.getAttribute("data-theme")).toBe("light");
+
+    document.documentElement.dataset.theme = "dark";
+    await flush();
+    expect(dialog()?.getAttribute("data-theme")).toBe("light");
+    schemeHost.remove();
+  });
+
+  it("高对比模式下 sunken 不补整圈边框", () => {
+    // scoped 样式在 jsdom 里不注入，直接检查源文件里的 forced-colors 规则。
+    expect(pickerSource).toContain("@media (forced-colors: active)");
+    expect(pickerSource).not.toContain("border: 1px solid Canvas");
+    expect(pickerSource).toContain("border-bottom: 2px solid var(--ef-line-strong)");
   });
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * Sparkline 演示：三种形状（面积/折线/柱形）、四种色调、纵向范围、
+ * Sparkline 演示：两种形状（面积/折线）、四种色调、纵向范围、
  * 入场动画、放在统计块旁边、独自承担含义时给名称。
  */
 import { ref } from "vue";
@@ -29,17 +29,15 @@ function replay() {
     </section>
 
     <section>
-      <h3>三种形状、四种颜色</h3>
+      <h3>两种形状、四种颜色</h3>
       <div class="matrix">
         <span />
-        <span class="matrix__head">area</span>
-        <span class="matrix__head">line</span>
-        <span class="matrix__head">bar</span>
+        <span>area</span>
+        <span>line</span>
         <template v-for="tone in tones" :key="tone">
           <span class="matrix__tone">{{ tone }}</span>
           <Sparkline :data="rising" :tone="tone" />
           <Sparkline :data="falling" :tone="tone" variant="line" />
-          <Sparkline :data="rising" :tone="tone" variant="bar" />
         </template>
       </div>
     </section>
@@ -50,11 +48,10 @@ function replay() {
         <div :key="run" class="pair">
           <Sparkline :data="rising" />
           <Sparkline :data="falling" variant="line" tone="danger" />
-          <Sparkline :data="rising" variant="bar" tone="accent" />
         </div>
         <Button class="replay" size="sm" @click="replay">重播</Button>
         <p class="note">
-          面积、折线和柱形都从左画出一次；同一屏的几张一起画，不逐张错开。
+          面积和折线都从左画出一次；同一屏的几张一起画，不逐张错开。
         </p>
       </div>
     </section>
@@ -128,24 +125,25 @@ h3 {
 
 .matrix {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
   gap: 0.75rem 1.5rem;
-  max-width: 40rem;
+  /* 参考故事用 max-w-xs 包住整张矩阵 */
+  max-width: 20rem;
   font-size: var(--ef-text-sm);
   color: var(--ef-ink-secondary);
 }
 
-.matrix__head,
+/* 列头沿用正文的 14px；只有 tone 名用技术字体 */
 .matrix__tone {
   font-family: var(--ef-font-tech);
-  font-size: var(--ef-text-xs);
 }
 
+/* 参考故事的 decorator 把所有故事限制在 max-w-xs */
 .stack {
   display: grid;
   gap: 1rem;
-  max-width: 36rem;
+  max-width: 20rem;
 }
 
 .replay {
@@ -154,7 +152,7 @@ h3 {
 
 .pair {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.5rem;
 }
 

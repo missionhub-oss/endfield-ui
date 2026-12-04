@@ -40,6 +40,11 @@ function simulateSave() {
         <Button size="md">中号 40</Button>
         <Button size="lg">大号 56</Button>
       </div>
+      <div class="row">
+        <Button variant="text" size="sm">查看全部</Button>
+        <Button variant="text" size="md">查看全部</Button>
+        <Button variant="text" size="lg">查看全部</Button>
+      </div>
     </section>
 
     <section>
@@ -70,16 +75,21 @@ function simulateSave() {
       <h3>图标与分隔线</h3>
       <div class="row">
         <Button>
-          <template #icon-start><Plus /></template>
+          <template #icon-start><Plus :size="16" /></template>
           新建
         </Button>
         <Button variant="action">
           继续
-          <template #icon-end><ChevronRight /></template>
+          <template #icon-end><ChevronRight :size="16" /></template>
         </Button>
         <Button variant="text">
           打开档案
-          <template #icon-end><ChevronRight /></template>
+          <template #icon-end><ChevronRight :size="16" /></template>
+        </Button>
+        <Button variant="text" :show-end-icon="false">不带箭头</Button>
+        <Button variant="text">
+          <template #icon-start><Plus :size="16" /></template>
+          带开始图标
         </Button>
       </div>
     </section>
@@ -95,6 +105,13 @@ function simulateSave() {
         </Button>
         <Button disabled>不可用</Button>
         <Button variant="text" disabled>不可用的文字按钮</Button>
+      </div>
+      <div class="states">
+        <template v-for="variant in ['control', 'action', 'light', 'back', 'danger', 'text']" :key="variant">
+          <Button :variant="variant">提交申请</Button>
+          <Button :variant="variant" disabled>提交申请</Button>
+          <Button :variant="variant" loading loading-text="处理中">提交申请</Button>
+        </template>
       </div>
     </section>
 
@@ -157,5 +174,6 @@ h3 {
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .matrix { display: grid; gap: 0.75rem; justify-items: start; }
+.states { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; justify-items: start; }
 
 </style>

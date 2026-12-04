@@ -25,8 +25,16 @@ export type ButtonSize = "sm" | "md" | "lg";
  *   #icon-start / #icon-end   图标，和文字之间隔一条细竖线
  *   #default                  文字
  *   #loading-text             提交中显示的文字（比 loadingText 属性优先）
+ *
+ * text 变体默认在末尾带一个斜箭头；传 show-end-icon=false 或一个空的
+ * #icon-end 槽位都能去掉它。
  */
-import { computed, useSlots, type Component } from "vue";
+import {
+  computed,
+  getCurrentInstance,
+  useSlots,
+  type Component,
+} from "vue";
 import { ArrowCorner } from "../../icons/ArrowCorner";
 import { ChevronLeft } from "../../icons/ChevronLeft";
 import Spinner from "../feedback/Spinner.vue";
@@ -44,6 +52,8 @@ const props = withDefaults(
     loading?: boolean;
     /** 提交中显示的文字；按钮按两段文字里较宽的一段定宽。 */
     loadingText?: string;
+    /** text 变体末尾的默认斜箭头；传 false 得到纯文字下划线按钮。 */
+    showEndIcon?: boolean;
     /** 撑满容器宽度。 */
     block?: boolean;
     disabled?: boolean;
@@ -54,6 +64,7 @@ const props = withDefaults(
     variant: "control",
     size: "md",
     loading: false,
+    showEndIcon: true,
     block: false,
     disabled: false,
     type: "button",
@@ -61,6 +72,15 @@ const props = withDefaults(
 );
 
 const slots = useSlots();
+
+const emit = defineEmits<{
+  /** 点击；加载或禁用时不发，包着它的 DialogClose 也就不会提前关窗。 */
+  click: [event: MouseEvent];
+}>();
+
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const instance = getCurrentInstance() as unknown as { isCE?: boolean } | null;
+const isCustomElement = Boolean(instance?.isCE);
 
 const isText = computed(() => props.variant === "text");
 const isPlain = computed(() => ["control", "light", "danger"].includes(props.variant));
@@ -80,7 +100,18 @@ const spinnerInStart = computed(
 const spinnerInPlain = computed(
   () => isPlain.value && props.loading && !hasStart.value,
 );
-const spinnerInEnd = computed(() => isText.value && props.loading);
+/* 参考只在结尾没给图标时用加载方块占住斜箭头的位置 */
+const spinnerInEnd = computed(
+  () =>
+    isText.value &&
+    props.loading &&
+    !slots["icon-end"] &&
+    props.showEndIcon,
+);
+
+const iconSize = computed(() =>
+  props.size === "sm" ? 14 : props.size === "lg" ? 20 : 16,
+);
 
 const tag = computed(() => {
   if (props.as) return props.as;
@@ -102,11 +133,16 @@ const classes = computed(() => [
   },
 ]);
 
-/* 禁用/加载中的链接不再导航；按钮本身由 disabled 属性挡住 */
-function guardClick(event: MouseEvent) {
-  if (!isInert.value) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
+/* 禁用/加载中：拦下默认行为，也不把这次 click 交给使用方。
+ * 不 stopPropagation，父容器的委托监听照常收到。
+ * 自定义元素里原生 click 本来就会冒泡到宿主，emit 又会派发一次同名
+ * CustomEvent；那边不再发，免得宿主的 addEventListener 收到两次。 */
+function handleClick(event: MouseEvent) {
+  if (isInert.value) {
+    event.preventDefault();
+    return;
+  }
+  if (!isCustomElement) emit("click", event);
 }
 </script>
 
@@ -115,33 +151,36 @@ function guardClick(event: MouseEvent) {
     :is="tag"
     :class="classes"
     :type="tag === 'button' ? type : undefined"
-    :href="tag === 'a' ? linkHref : undefined"
+    :href="tag !== 'button' ? linkHref : undefined"
     :disabled="tag === 'button' ? disabled : undefined"
     :aria-disabled="isInert || undefined"
     :aria-busy="loading || undefined"
     :data-variant="variant"
     :data-size="size"
     :data-loading="loading ? '' : undefined"
-    :role="tag === 'a' && isInert ? 'link' : undefined"
-    @click="guardClick"
+    :role="tag !== 'button' && isInert ? 'link' : undefined"
+    @click="handleClick"
   >
     <!-- 没有图标的普通按钮：加载方块放在左侧留白的正中，不挤文字 -->
     <span v-if="spinnerInPlain" class="ef-button__spinner ef-button__spinner--plain">
       <Spinner label="" />
     </span>
 
-    <span v-if="!isText" class="ef-button__start">
-      <Spinner v-if="spinnerInStart" label="" />
-      <slot v-else name="icon-start">
-        <ChevronLeft
-          v-if="defaultBackIcon"
-          :size="size === 'sm' ? 14 : size === 'lg' ? 20 : 16"
-        />
-      </slot>
+    <!-- 加载方块占住图标的原位置，宽高与图标一致，按钮宽度不变 -->
+    <span v-if="spinnerInStart" class="ef-button__spinner-box">
+      <Spinner label="" />
     </span>
+    <slot v-else name="icon-start">
+      <ChevronLeft v-if="defaultBackIcon" :size="iconSize" />
+    </slot>
 
-    <!-- 图标与文字之间的细竖线；没有图标时由 CSS 收掉 -->
-    <span v-if="!isText" class="ef-button__divider" aria-hidden="true" />
+    <!-- 图标与文字之间的细竖线；没有图标时由 CSS 收掉，text 变体不画 -->
+    <span
+      v-if="!isText"
+      class="ef-button__divider"
+      data-button-divider=""
+      aria-hidden="true"
+    />
 
     <span v-if="loadingText !== undefined || slots['loading-text']" class="ef-button__label">
       <span :class="{ 'is-hidden': loading }" :aria-hidden="loading || undefined">
@@ -153,15 +192,17 @@ function guardClick(event: MouseEvent) {
     </span>
     <span v-else class="ef-button__label"><slot /></span>
 
-    <span v-if="isText" class="ef-button__end">
-      <Spinner v-if="spinnerInEnd" label="" />
-      <slot v-else name="icon-end">
-        <ArrowCorner class="ef-button__arrow" :size="size === 'sm' ? 14 : size === 'lg' ? 20 : 16" />
-      </slot>
+    <!-- text 变体加载时，方块占住默认斜箭头的位置 -->
+    <span v-if="spinnerInEnd" class="ef-button__spinner-box">
+      <Spinner label="" />
     </span>
-    <span v-else class="ef-button__end">
-      <slot name="icon-end" />
-    </span>
+    <slot v-else name="icon-end">
+      <ArrowCorner
+        v-if="isText && showEndIcon"
+        class="ef-button__arrow"
+        :size="iconSize"
+      />
+    </slot>
 
     <!-- action：右侧一条分隔线，把主要动作的箭头区隔出来 -->
     <span
@@ -188,6 +229,7 @@ function guardClick(event: MouseEvent) {
   justify-content: center;
   border-radius: var(--ef-radius-sm);
   font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
   user-select: none;
   /* 同一组属性、同一个时长与缓动：悬停、按压、禁用都只变色，不跳动 */
@@ -198,15 +240,18 @@ function guardClick(event: MouseEvent) {
   transition-timing-function: var(--ef-ease-standard);
   @include focus-ring;
 
+  /* text 靠下划线成形，不补整圈线；其余变体在系统色下只剩一行字 */
   @media (forced-colors: active) {
-    border: 1px solid ButtonText;
+    &:not(.ef-button--text) {
+      border: 1px solid ButtonText;
+    }
   }
 }
 
 /* 尺寸：高度、字号、图标间距 */
-.ef-button--sm { height: 2rem; gap: 0.375rem; font-size: var(--ef-text-sm); line-height: 1.4; }
-.ef-button--md { height: 2.5rem; gap: 0.5rem; font-size: var(--ef-text-base); line-height: 1.6; }
-.ef-button--lg { height: 3.5rem; gap: 0.625rem; font-size: var(--ef-text-lg); line-height: 1.2; }
+.ef-button--sm { height: 2rem; gap: 0.375rem; font-size: var(--ef-text-sm); }
+.ef-button--md { height: 2.5rem; gap: 0.5rem; font-size: var(--ef-text-base); }
+.ef-button--lg { height: 3.5rem; gap: 0.625rem; font-size: var(--ef-text-lg); }
 
 /* 左右留白：普通按钮对称；返回键左边窄一点给箭头 */
 .ef-button--control.ef-button--sm,
@@ -306,33 +351,28 @@ function guardClick(event: MouseEvent) {
 
 /* --- 内部件 -------------------------------------------------------- */
 
-.ef-button__start,
-.ef-button__end {
+.ef-button__spinner-box {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
 }
-
-/* 空槽位不占宽度，也不参与 gap；原生 Web Components 的插槽晚到时也正确 */
-.ef-button__start:empty,
-.ef-button__end:empty {
-  display: none;
-}
-
-/* 没有开始图标就没有分隔线 */
-.ef-button__start:empty + .ef-button__divider {
-  display: none;
-}
-.ef-button--sm svg { width: 14px; height: 14px; }
-.ef-button--md svg { width: 16px; height: 16px; }
-.ef-button--lg svg { width: 20px; height: 20px; }
+/* 占位盒与图标的默认尺寸一致：加载时按钮宽度不跳 */
+.ef-button--sm .ef-button__spinner-box { width: 14px; height: 14px; }
+.ef-button--md .ef-button__spinner-box { width: 16px; height: 16px; }
+.ef-button--lg .ef-button__spinner-box { width: 20px; height: 20px; }
+.ef-button__spinner-box :deep(.ef-spinner) { width: 8px; height: 8px; }
 
 .ef-button__divider {
+  display: none;
   width: 1px;
   flex-shrink: 0;
   background: currentColor;
   opacity: 0.3;
+}
+/* 前面有开始图标时才出现；加载方块占位不算图标 */
+.ef-button > :not(.ef-button__spinner--plain) + .ef-button__divider {
+  display: block;
 }
 .ef-button--sm .ef-button__divider { height: 0.75rem; }
 .ef-button--md .ef-button__divider { height: 0.875rem; }
@@ -360,27 +400,22 @@ function guardClick(event: MouseEvent) {
   translate: 2px 2px;
 }
 
-/* 加载方块：水平垂直居中 */
+/* 加载方块：水平垂直居中；盒子定尺寸，里面的方块填满盒子 */
 .ef-button__spinner {
   position: absolute;
   top: 50%;
   translate: 0 -50%;
   pointer-events: none;
 }
-.ef-button__spinner :deep(.ef-spinner) { display: block; }
-
-.ef-button__start :deep(.ef-spinner),
-.ef-button__end :deep(.ef-spinner) {
-  width: 8px;
-  height: 8px;
+.ef-button__spinner :deep(.ef-spinner) {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
-.ef-button__spinner--plain { left: 8px; }
-.ef-button--sm .ef-button__spinner--plain { left: 5px; }
-.ef-button--lg .ef-button__spinner--plain { left: 11px; }
-.ef-button--sm .ef-button__spinner--plain :deep(.ef-spinner) { width: 6px; height: 6px; }
-.ef-button--md .ef-button__spinner--plain :deep(.ef-spinner) { width: 8px; height: 8px; }
-.ef-button--lg .ef-button__spinner--plain :deep(.ef-spinner) { width: 10px; height: 10px; }
+.ef-button__spinner--plain { left: 8px; width: 8px; height: 8px; }
+.ef-button--sm .ef-button__spinner--plain { left: 5px; width: 6px; height: 6px; }
+.ef-button--lg .ef-button__spinner--plain { left: 11px; width: 10px; height: 10px; }
 
 .ef-button--action .ef-button__action-divider {
   position: absolute;
@@ -404,25 +439,43 @@ function guardClick(event: MouseEvent) {
 }
 .ef-button--action .ef-button__spinner--action { right: 3px; width: 8px; height: 8px; }
 .ef-button--action.ef-button--sm .ef-button__spinner--action { right: 3px; }
-.ef-button--action.ef-button--md .ef-button__spinner--action { right: 5px; width: 8px; height: 8px; }
+.ef-button--action.ef-button--md .ef-button__spinner--action { right: 5px; }
 .ef-button--action.ef-button--lg .ef-button__spinner--action { right: 6px; width: 12px; height: 12px; }
 
 .ef-button--block { display: flex; width: 100%; }
 
-/* 高对比模式：底色的变化系统不画，悬停时给一条下划线作为反馈 */
+/* 高对比模式：底色的变化系统不画，悬停时给一条下划线作为反馈；text 本来就有下划线 */
 @media (forced-colors: active) {
-  .ef-button:hover:not(.is-disabled) {
+  .ef-button:not(.ef-button--text):not(.is-disabled):hover {
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  /* 加载中不是禁用：线和字仍用按钮色，链接形态也一样 */
+  .ef-button.is-loading:not(.is-disabled) {
+    color: ButtonText;
   }
   .ef-button.is-disabled {
     border-color: GrayText;
     color: GrayText;
   }
+  /* 底色画的记号改成实色；分隔线不再半透明 */
   .ef-button__divider,
-  .ef-button__spinner :deep(.ef-spinner__box) {
+  .ef-button__spinner :deep(.ef-spinner__box),
+  .ef-button__spinner-box :deep(.ef-spinner__box),
+  .ef-button__action-divider {
     background: ButtonText;
   }
-  .ef-button__action-divider { background: ButtonText; }
+  .ef-button__divider { opacity: 1; }
+  .ef-button--action:hover .ef-button__action-divider,
+  .ef-button--action:active .ef-button__action-divider {
+    background: ButtonText;
+  }
+  /* 禁用按钮的竖线、分隔条、加载方块和字一样变灰 */
+  .ef-button.is-disabled .ef-button__divider,
+  .ef-button.is-disabled .ef-button__spinner :deep(.ef-spinner__box),
+  .ef-button.is-disabled .ef-button__spinner-box :deep(.ef-spinner__box),
+  .ef-button.is-disabled .ef-button__action-divider {
+    background: GrayText;
+  }
 }
 </style>

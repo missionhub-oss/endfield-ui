@@ -1,8 +1,17 @@
 <script lang="ts">
-/* 公开类型：使用方 import 的就是这两个名字。 */
+/* 公开类型：使用方 import 的就是这几个名字。 */
 export type RoundedButtonVariant = "primary" | "default";
 export type RoundedButtonIconPosition = "left" | "right";
 export type RoundedButtonType = "button" | "submit" | "reset";
+/** 单个槽位的追加类名；函数形式按 primary / default 返回不同类。 */
+export type RoundedButtonSlotClass =
+  | string
+  | ((isPrimary: boolean) => string | undefined);
+export type RoundedButtonClassNames = {
+  button?: RoundedButtonSlotClass;
+  text?: RoundedButtonSlotClass;
+  icon?: RoundedButtonSlotClass;
+};
 </script>
 
 <script setup lang="ts">
@@ -14,6 +23,7 @@ export type RoundedButtonType = "button" | "submit" | "reset";
  *   <RoundedButton variant="default" :show-icon="false">取消</RoundedButton>
  *   <RoundedButton loading>提交中</RoundedButton>
  *   <RoundedButton type="submit">保存</RoundedButton>
+ *   <RoundedButton :class-names="{ text: 'font-bold' }">确认</RoundedButton>
  *
  * 槽位：
  *   #icon        圆形图标片里的内容；loading 时换成旋转指示
@@ -23,6 +33,10 @@ export type RoundedButtonType = "button" | "submit" | "reset";
  * 触屏、减少动态效果、禁用和加载中都不闪；样式里仍保留静态悬停色。
  */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useReducedMotion } from "../../composables/useReducedMotion";
+
+/* aria-* 要和调用方传的值合并后单独绑定，属性不再自动落到根上 */
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -39,6 +53,12 @@ const props = withDefaults(
     disabled?: boolean;
     /** 原生按钮类型，默认 button。 */
     type?: RoundedButtonType;
+    /** 调用方传入的 aria-busy；loading 时强制为 true。 */
+    ariaBusy?: string | boolean;
+    /** 调用方传入的 aria-disabled；loading 时强制为 true。 */
+    ariaDisabled?: string | boolean;
+    /** 按槽位追加类名；函数形式按 primary / default 返回不同类。 */
+    classNames?: RoundedButtonClassNames;
   }>(),
   {
     variant: "primary",
@@ -57,7 +77,38 @@ const emit = defineEmits<{
 }>();
 
 const button = ref<HTMLButtonElement>();
+const reducedMotion = useReducedMotion();
 let animation: Animation | null = null;
+
+const isPrimary = computed(() => props.variant === "primary");
+
+/* 参考的 classNames 可以是字符串，也可以是按变体返回类的函数 */
+function resolveSlotClass(slot: RoundedButtonSlotClass | undefined) {
+  return typeof slot === "function" ? slot(isPrimary.value) : slot;
+}
+
+const buttonClass = computed(() => resolveSlotClass(props.classNames?.button));
+const textClass = computed(() => resolveSlotClass(props.classNames?.text));
+const iconClass = computed(() => resolveSlotClass(props.classNames?.icon));
+
+type AriaBooleanish = boolean | "true" | "false";
+
+/* aria-* 布尔属性只收布尔或 "true"/"false"，其余真值归一成 true */
+function toAriaBooleanish(
+  value: string | boolean | undefined,
+): AriaBooleanish | undefined {
+  if (!value) return undefined;
+  if (value === "false") return "false";
+  return true;
+}
+
+/* loading 优先：调用方同时传 aria-busy="false" 也不能把忙碌状态盖掉 */
+const ariaBusy = computed<AriaBooleanish | undefined>(() =>
+  props.loading ? true : toAriaBooleanish(props.ariaBusy),
+);
+const ariaDisabled = computed<AriaBooleanish | undefined>(() =>
+  props.loading ? true : toAriaBooleanish(props.ariaDisabled),
+);
 
 type HoverFrames = {
   enter: readonly string[];
@@ -89,12 +140,12 @@ function cancelHover() {
   animation = null;
 }
 
-/* 触屏不闪；只认真正的鼠标悬停设备 */
+/* 触屏不闪；只认真正的鼠标悬停设备；调用方 preventDefault 也取消闪动 */
 function canFlash(event: PointerEvent) {
-  if (props.disabled || props.loading) return false;
+  if (props.disabled || props.loading || reducedMotion.value) return false;
+  if (event.defaultPrevented) return false;
   if (event.pointerType !== "mouse") return false;
   if (typeof window.matchMedia !== "function") return false;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
   return window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 }
 
@@ -126,16 +177,16 @@ function flashHover(event: PointerEvent, entering: boolean) {
 
 function handleClick(event: MouseEvent) {
   if (isBusy.value) {
+    /* 只拦默认行为；事件继续冒泡，父级委托监听仍能收到 */
     event.preventDefault();
-    event.stopImmediatePropagation();
     return;
   }
   emit("click", event);
 }
 
-/* 状态一变就停掉正在跑的闪动，避免禁用后还在闪 */
+/* 状态一变就停掉正在跑的闪动，避免禁用或切换减少动态效果后还在闪 */
 watch(
-  () => [props.disabled, props.loading, props.variant],
+  () => [props.disabled, props.loading, reducedMotion.value, props.variant],
   cancelHover,
 );
 
@@ -145,11 +196,13 @@ onBeforeUnmount(cancelHover);
 <template>
   <button
     ref="button"
+    v-bind="$attrs"
     class="ef-rounded-button"
+    :class="buttonClass"
     :type="type"
     :disabled="disabled"
-    :aria-busy="loading || undefined"
-    :aria-disabled="loading || undefined"
+    :aria-busy="ariaBusy"
+    :aria-disabled="ariaDisabled"
     :data-variant="variant"
     :data-icon-position="iconPosition"
     :data-loading="loading ? '' : undefined"
@@ -159,21 +212,34 @@ onBeforeUnmount(cancelHover);
   >
     <span
       v-if="showIcon && iconPosition === 'left'"
-      class="ef-rounded-button__icon"
+      class="ef-rounded-button__icon ef-rounded-button-icon"
+      :class="iconClass"
       aria-hidden="true"
     >
-      <span v-if="loading" class="ef-rounded-button__spinner" />
+      <span
+        v-if="loading"
+        class="ef-rounded-button__spinner ef-rounded-button-spinner"
+      />
       <slot v-else name="icon" />
     </span>
 
-    <span class="ef-rounded-button__text"><slot>{{ text }}</slot></span>
+    <span
+      class="ef-rounded-button__text ef-rounded-button-text"
+      :class="textClass"
+    >
+      <slot>{{ text }}</slot>
+    </span>
 
     <span
       v-if="showIcon && iconPosition === 'right'"
-      class="ef-rounded-button__icon"
+      class="ef-rounded-button__icon ef-rounded-button-icon"
+      :class="iconClass"
       aria-hidden="true"
     >
-      <span v-if="loading" class="ef-rounded-button__spinner" />
+      <span
+        v-if="loading"
+        class="ef-rounded-button__spinner ef-rounded-button-spinner"
+      />
       <slot v-else name="icon" />
     </span>
   </button>
@@ -187,7 +253,6 @@ onBeforeUnmount(cancelHover);
 
   display: inline-flex;
   box-sizing: border-box;
-  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   min-width: 7rem;
@@ -203,7 +268,12 @@ onBeforeUnmount(cancelHover);
   box-shadow:
     0 0 0 0.1em var(--ef-game-ink),
     0 0 0 0.1em var(--ef-game-line) inset;
-  @include game-focus-ring(3px);
+
+  /* 焦点环跟随主题：暗色下用亮黄，和参考的 --ef-focus 一致 */
+  &:focus-visible {
+    outline: 2px solid var(--ef-focus, #373537);
+    outline-offset: 3px;
+  }
 }
 
 .ef-rounded-button[data-variant="default"] {
@@ -230,7 +300,6 @@ onBeforeUnmount(cancelHover);
 
 .ef-rounded-button__text {
   flex: 1;
-  min-width: 0;
   text-align: center;
 }
 
@@ -251,9 +320,14 @@ onBeforeUnmount(cancelHover);
     color 300ms ease;
 }
 
+/*
+ * 参考只给 svg 设 font-size：1em 的图标按 1.3em 算，固定 16px 的保持 16px。
+ * 这里再加最大宽高，把项目里默认 24px 的图标收进圆片，不放大调用方给的小图标。
+ */
 .ef-rounded-button__icon :deep(svg) {
-  width: 1em;
-  height: 1em;
+  max-width: 1em;
+  max-height: 1em;
+  font-size: 1.3em;
 }
 
 .ef-rounded-button[data-variant="default"] .ef-rounded-button__icon {
@@ -262,8 +336,9 @@ onBeforeUnmount(cancelHover);
 }
 
 .ef-rounded-button[data-variant="default"] .ef-rounded-button__icon :deep(svg) {
-  width: 0.9em;
-  height: 0.9em;
+  max-width: 1em;
+  max-height: 1em;
+  font-size: 1em;
 }
 
 /* 加载方块：黄圈白顶，方片里也能看清 */

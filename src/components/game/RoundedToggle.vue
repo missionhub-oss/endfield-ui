@@ -19,6 +19,8 @@ export type RoundedToggleProps = {
   ariaLabel?: string;
   /** 带 name 时，选中的值随表单提交。 */
   name?: string;
+  /** 把控件关联到外部 form 的 id。 */
+  form?: string;
   required?: boolean;
   disabled?: boolean;
 };
@@ -43,18 +45,32 @@ export type RoundedToggleProps = {
  *   #option-label  自定义选项文字；优先于 option.label
  *
  * 一组 role=radio 的原生按钮；方向键移动即选中，Home / End 到两端。
+ * 在 Field 里自动接 label / help / error / disabled / required；
+ * 传 name / form 时由隐藏的原生 radio 负责表单提交与必填校验。
  * 选中片是单独的圆角块，切换时按设计规范的弹簧走 650ms。
  */
 import { computed, ref, type ComponentPublicInstance } from "vue";
 import { useControllableState } from "../../composables/useControllableState";
+import { useFieldContext } from "../../composables/useField";
 import { useSpringHighlight } from "./useSpringHighlight";
 import { roundedGroupTarget } from "./roundedGroupKeyboard";
 
 const props = withDefaults(defineProps<RoundedToggleProps>(), {
   defaultValue: null,
-  required: false,
-  disabled: false,
 });
+
+/* Field 里没显式传值就继承；显式 false 也要能压过 Field 的 true */
+const fieldRef = useFieldContext();
+const field = computed(() => fieldRef?.value);
+const isDisabled = computed(
+  () => props.disabled ?? field.value?.disabled ?? false,
+);
+const isRequired = computed(
+  () => props.required ?? field.value?.required ?? false,
+);
+const labelledBy = computed(() =>
+  field.value && !field.value.group ? field.value.labelId : undefined,
+);
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
@@ -94,7 +110,7 @@ const highlightStyle = computed(() => ({
 
 /* Tab 只进当前项；没有选中或当前项禁用时，进第一个可用项 */
 const activeIndex = computed(() => {
-  if (props.disabled) return -1;
+  if (isDisabled.value) return -1;
   const index = currentIndex.value;
   const option = index >= 0 ? props.options[index] : undefined;
   if (option && !option.disabled) return index;
@@ -107,7 +123,7 @@ function tabIndexFor(index: number) {
 
 function isEnabled(index: number) {
   const option = props.options[index];
-  return !props.disabled && Boolean(option) && !option?.disabled;
+  return !isDisabled.value && Boolean(option) && !option?.disabled;
 }
 
 function selectAt(index: number, focus = false) {
@@ -133,8 +149,12 @@ function onKeydown(event: KeyboardEvent, index: number) {
     class="ef-rounded-toggle"
     role="radiogroup"
     :aria-label="ariaLabel ?? label"
-    :aria-required="required || undefined"
-    :data-disabled="disabled ? '' : undefined"
+    :aria-labelledby="labelledBy"
+    :aria-describedby="field?.describedBy"
+    :aria-invalid="field?.invalid || undefined"
+    :aria-required="isRequired || undefined"
+    :aria-disabled="isDisabled || undefined"
+    :data-disabled="isDisabled ? '' : undefined"
   >
     <span
       ref="highlight"
@@ -151,7 +171,8 @@ function onKeydown(event: KeyboardEvent, index: number) {
       type="button"
       role="radio"
       class="ef-rounded-toggle__option"
-      :disabled="disabled || option.disabled"
+      data-rounded-option=""
+      :disabled="isDisabled || option.disabled"
       :tabindex="tabIndexFor(index)"
       :aria-checked="current === option.value"
       :aria-label="option['aria-label']"
@@ -181,7 +202,23 @@ function onKeydown(event: KeyboardEvent, index: number) {
       </span>
     </button>
 
-    <input v-if="name" type="hidden" :name="name" :value="current ?? ''" />
+    <!-- 原生 radio 只负责表单值、必填校验和 form 关联；键盘与可见状态走上面的按钮 -->
+    <template v-if="name">
+      <input
+        v-for="option in options"
+        :key="`input-${option.value}`"
+        class="ef-rounded-toggle__input"
+        type="radio"
+        :name="name"
+        :form="form || undefined"
+        :value="option.value"
+        :checked="current === option.value"
+        :disabled="isDisabled || option.disabled"
+        :required="isRequired"
+        tabindex="-1"
+        aria-hidden="true"
+      />
+    </template>
   </div>
 </template>
 
@@ -271,7 +308,11 @@ function onKeydown(event: KeyboardEvent, index: number) {
   height: 1.5rem;
   border-radius: 50%;
   background: var(--ef-game-ink-soft);
-  color: var(--ef-game-paper);
+}
+
+/* 原生 radio 只供表单与校验，视觉上完全让位给按钮 */
+.ef-rounded-toggle__input {
+  @include game-sr-only;
 }
 
 @media (forced-colors: active) {

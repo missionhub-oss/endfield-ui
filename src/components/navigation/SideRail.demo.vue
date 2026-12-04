@@ -1,26 +1,39 @@
 <script setup lang="ts">
 /*
- * SideRail 演示：展开、收起、分组、二级展开、当前项与窄屏换顶栏。
+ * SideRail 演示：受控展开/收起、分组、二级展开、当前项、路由链接与窄屏换顶栏。
  * 演示页会自动发现这个文件，不需要登记。
  */
-import { ref } from "vue";
-import Button from "../action/Button.vue";
+import { defineComponent, h, ref } from "vue";
 import IconButton from "../action/IconButton.vue";
+import NavAction from "./NavAction.vue";
 import SideRail from "./SideRail.vue";
 import SideRailGroup from "./SideRailGroup.vue";
 import SideRailItem from "./SideRailItem.vue";
 import SideRailSub from "./SideRailSub.vue";
 import SideRailSubItem from "./SideRailSubItem.vue";
 import TopBar from "./TopBar.vue";
-import { ArrowRight } from "../../icons/ArrowRight";
 import { CalendarIcon } from "../../icons/CalendarIcon";
+import { ChevronLeft } from "../../icons/ChevronLeft";
 import { Crosshair } from "../../icons/Crosshair";
 import { Lock } from "../../icons/Lock";
 import { Menu } from "../../icons/Menu";
 import { StatusInfo } from "../../icons/StatusInfo";
 import { Upload } from "../../icons/Upload";
 
+const railCollapsed = ref(false);
 const current = ref("people");
+
+/*
+ * 演示用的路由链接：真实项目里换成 vue-router 的 RouterLink。
+ * SideRailItem / NavAction 会把 href 交给它，其余属性照常落到根节点。
+ */
+const DemoLink = defineComponent({
+  name: "DemoLink",
+  props: { href: { type: String, default: "#" } },
+  setup(props, { slots }) {
+    return () => h("a", { href: props.href }, slots.default?.());
+  },
+});
 </script>
 
 <template>
@@ -28,15 +41,21 @@ const current = ref("people");
     <section>
       <h3>展开与收起</h3>
       <div class="rails">
-        <div class="rail-frame">
+        <div class="rail-frame" :class="{ 'rail-frame--narrow': railCollapsed }">
           <SideRail
-            aria-label="主导航（展开）"
-            style="height: 100%; position: relative"
+            class="h-full"
+            aria-label="主导航（可切换）"
+            :collapsed="railCollapsed"
           >
             <template #brand>
-              <a class="brand" href="#home">
+              <a
+                class="brand"
+                :class="{ 'brand--compact': railCollapsed }"
+                href="#home"
+                :aria-label="railCollapsed ? '第七勘探队' : undefined"
+              >
                 <span class="brand__mark" aria-hidden="true">▛</span>
-                <span class="brand__text">第七勘探队</span>
+                <span v-if="!railCollapsed" class="brand__text">第七勘探队</span>
               </a>
             </template>
 
@@ -67,13 +86,27 @@ const current = ref("people");
               </SideRailSub>
             </SideRailGroup>
 
+            <SideRailGroup label="系统">
+              <SideRailItem href="#settings">
+                <template #icon><StatusInfo /></template>
+                设置
+              </SideRailItem>
+            </SideRailGroup>
+
             <template #tools>
+              <IconButton
+                :aria-label="railCollapsed ? '展开侧轨' : '收起侧轨'"
+                :aria-expanded="!railCollapsed"
+                @click="railCollapsed = !railCollapsed"
+              >
+                <ChevronLeft :class="{ 'is-flipped': railCollapsed }" />
+              </IconButton>
               <IconButton aria-label="查看状态"><StatusInfo /></IconButton>
               <IconButton aria-label="上传档案"><Upload /></IconButton>
             </template>
 
             <template #action>
-              <Button variant="action" block>前往控制台</Button>
+              <NavAction href="#console">前往控制台</NavAction>
             </template>
 
             <template #footer>
@@ -83,29 +116,12 @@ const current = ref("people");
         </div>
 
         <div class="rail-frame rail-frame--narrow">
-          <SideRail
-            aria-label="主导航（收起）"
-            collapsed
-            style="height: 100%; position: relative"
-          >
+          <SideRail class="h-full" aria-label="主导航（收起）" collapsed>
             <template #brand>
               <a class="brand brand--compact" href="#home" aria-label="第七勘探队">
                 <span class="brand__mark" aria-hidden="true">▛</span>
               </a>
             </template>
-
-            <SideRailItem href="#overview">
-              <template #icon><Crosshair /></template>
-              总览
-            </SideRailItem>
-            <SideRailItem href="#dispatch" current>
-              <template #icon><CalendarIcon /></template>
-              调度
-            </SideRailItem>
-            <SideRailItem href="#depot">
-              <template #icon><Upload /></template>
-              仓库
-            </SideRailItem>
 
             <SideRailGroup label="作业">
               <SideRailItem href="#archive">
@@ -120,13 +136,33 @@ const current = ref("people");
               </SideRailSub>
             </SideRailGroup>
 
+            <SideRailGroup label="系统">
+              <SideRailItem href="#settings">
+                <template #icon><StatusInfo /></template>
+                设置
+              </SideRailItem>
+            </SideRailGroup>
+
+            <SideRailItem href="#overview">
+              <template #icon><Crosshair /></template>
+              总览
+            </SideRailItem>
+            <SideRailItem href="#dispatch" current>
+              <template #icon><CalendarIcon /></template>
+              调度
+            </SideRailItem>
+            <SideRailItem href="#depot">
+              <template #icon><Upload /></template>
+              仓库
+            </SideRailItem>
+
             <template #tools>
               <IconButton aria-label="查看状态"><StatusInfo /></IconButton>
               <IconButton aria-label="上传档案"><Upload /></IconButton>
             </template>
 
             <template #action>
-              <IconButton variant="inverse" aria-label="前往控制台"><ArrowRight /></IconButton>
+              <NavAction href="#console">前往控制台</NavAction>
             </template>
 
             <template #footer>
@@ -135,7 +171,42 @@ const current = ref("people");
           </SideRail>
         </div>
       </div>
-      <p class="hint">收起时悬停或键盘聚焦到一项，栏目名从侧轨右侧浮出来；二级变成弹出的菜单。</p>
+      <p class="hint">
+        工具组的第一个按钮切换展开与收起，带 aria-expanded；收起时悬停或键盘聚焦到一项，
+        栏目名从侧轨右侧浮出来，二级变成弹出的菜单。展开态的父项保持默认行样式，
+        只有收起菜单打开时触发项才变底。
+      </p>
+    </section>
+
+    <section>
+      <h3>套路由库的链接</h3>
+      <div class="rail-frame rail-frame--short">
+        <SideRail class="h-full" aria-label="主导航（路由链接）">
+          <template #brand>
+            <a class="brand" href="#home">
+              <span class="brand__mark" aria-hidden="true">▛</span>
+              <span class="brand__text">第七勘探队</span>
+            </a>
+          </template>
+
+          <SideRailItem :as="DemoLink" href="#/overview" current>
+            <template #icon><Crosshair /></template>
+            总览
+          </SideRailItem>
+          <SideRailItem :as="DemoLink" href="#/archive">
+            <template #icon><Lock /></template>
+            档案
+          </SideRailItem>
+
+          <template #action>
+            <NavAction :as="DemoLink" href="#/console">前往控制台</NavAction>
+          </template>
+        </SideRail>
+      </div>
+      <p class="hint">
+        SideRailItem 和 NavAction 的 as 换成路由库的链接组件，href 交给它，
+        其余属性照常落到根节点。
+      </p>
     </section>
 
     <section>
@@ -181,8 +252,16 @@ h3 {
   height: 36rem;
   overflow: hidden;
   border: 1px solid var(--ef-line);
+  transition: width var(--ef-duration-base) var(--ef-ease-standard);
 }
 .rail-frame--narrow { width: 4rem; }
+.rail-frame--short { height: 22rem; }
+/* 演示使用方 class 覆盖侧轨默认的占满视口高 */
+.h-full { height: 100%; }
+.is-flipped {
+  transform: rotate(180deg);
+  transition: transform var(--ef-duration-fast) var(--ef-ease-standard);
+}
 .brand {
   display: inline-flex;
   align-items: center;

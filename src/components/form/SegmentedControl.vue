@@ -166,8 +166,13 @@ function placeIndicator() {
   const laid = Number.parseFloat(getComputedStyle(node).width);
   const scale = laid > 0 ? box.width / laid : 1;
   const round = (value: number) => `${Math.round(value * 100) / 100}px`;
-  const x = round((rect.left - box.left) / scale - node.clientLeft);
-  const y = round((rect.top - box.top) / scale - node.clientTop);
+  // 轨道自己滚动过时，矩形跟着内容走，变量要的是内容坐标：把滚动量加回来
+  const x = round(
+    (rect.left - box.left) / scale - node.clientLeft + node.scrollLeft,
+  );
+  const y = round(
+    (rect.top - box.top) / scale - node.clientTop + node.scrollTop,
+  );
   const w = round(rect.width / scale);
   const h = round(rect.height / scale);
 
@@ -209,6 +214,11 @@ function watchSizes() {
 }
 
 onMounted(() => {
+  // 精简运行时可能没有 ResizeObserver：量一次就够，别让整组挂不上
+  if (typeof ResizeObserver === "undefined") {
+    placeIndicator();
+    return;
+  }
   observer = new ResizeObserver(() => placeIndicator());
   watchSizes();
   placeIndicator();
@@ -225,6 +235,9 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   observer = null;
 });
+
+/* 外部拿轨道 DOM：量尺寸、读滚动、滚动到某一段都用它 */
+defineExpose({ track: trackEl });
 </script>
 
 <template>
@@ -256,7 +269,7 @@ onBeforeUnmount(() => {
   position: relative;
   display: inline-grid;
   max-width: 100%;
-  grid-auto-columns: 1fr;
+  grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   padding: 0.125rem;
   color: var(--ef-ink);
@@ -377,17 +390,12 @@ onBeforeUnmount(() => {
   transition-timing-function: var(--ef-ease-exit);
 }
 
-/* 悬停只在没有聚焦时生效 */
-.ef-segmented--sunken:hover:not(:focus-within):not(.is-invalid):not(.is-disabled) {
-  border-bottom-color: var(--ef-ink-secondary);
-}
-.ef-segmented--outline:hover:not(:focus-within):not(.is-invalid):not(.is-disabled) {
-  border-color: var(--ef-ink-secondary);
-}
-
-/* 错误：边线变红；聚焦线仍是墨色 */
+/* 错误：边线变红；参考在错误态不接聚焦墨线，红边要一直看得见 */
 .ef-segmented.is-invalid {
   border-color: var(--ef-danger);
+}
+.ef-segmented.is-invalid::before {
+  display: none;
 }
 
 /* 禁用：边线退到普通分隔线 */

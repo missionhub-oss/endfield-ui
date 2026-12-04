@@ -48,7 +48,7 @@ export function useTabsContext(component: string): TabsContext {
  *
  *   <Tabs default-value="news" variant="capsule" size="sm">…</Tabs>
  *
- * 面板默认不卸载：未选中时保留一个空的、hidden 的容器，页签的 aria-controls 一直有目标。
+ * 面板容器默认不卸载：未选中时保留一个空的、hidden 的容器，页签的 aria-controls 一直有目标。
  */
 import { computed, provide, ref, toRef, useId, watch } from "vue";
 import { TabsRoot } from "reka-ui";
@@ -77,7 +77,11 @@ const [current, setCurrent] = useControllableState({
   onChange: (next) => emit("update:modelValue", next),
 });
 
-/* 再次选中同一个页签不重复发事件，和设计规范的受控语义一致 */
+/*
+ * 再次选中同一个页签不重复发事件，和设计规范的受控语义一致。
+ * Tab 的指针点击与 Enter / Space 都只走 click，最后统一经过这里；
+ * 同一个值不会重复触发父组件的 update:modelValue 监听器。
+ */
 function select(next: string) {
   if (next === current.value) return;
   setCurrent(next);
@@ -113,13 +117,18 @@ const rootAttrs = computed(() => ({
 </script>
 
 <template>
+  <!--
+    activation-mode="manual"：选中只由 Tab 的 click 决定，焦点移动不切面板。
+    方向键在 TabList 里显式 focus + click，和指针、键盘激活走同一条路径。
+  -->
   <TabsRoot
     :model-value="current"
     :unmount-on-hide="false"
     orientation="horizontal"
+    activation-mode="manual"
     class="ef-tabs"
     v-bind="rootAttrs"
-    @update:model-value="setCurrent"
+    @update:model-value="select"
   >
     <slot />
   </TabsRoot>

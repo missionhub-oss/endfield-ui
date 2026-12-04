@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /*
- * ResourceChip 演示：尺寸、有无图标、读屏说明。
- * 资源图标由使用方提供；这里用原创的几何占位。
+ * ResourceChip 演示：尺寸、有无图标、字符图标、空槽、读屏说明。
+ * 资源图标由使用方提供；这里用原创的几何占位与字符。
  */
 import ResourceChip from "./ResourceChip.vue";
 
@@ -49,6 +49,24 @@ const resources = [
       <div class="row">
         <ResourceChip>12,480</ResourceChip>
         <ResourceChip size="sm">8,060</ResourceChip>
+      </div>
+    </section>
+
+    <section>
+      <h3>字符图标与空槽</h3>
+      <div class="row">
+        <ResourceChip label="样本 42">
+          <template #icon>◆</template>
+          42
+        </ResourceChip>
+        <ResourceChip size="sm" label="样本 9">
+          <template #icon>◇</template>
+          9
+        </ResourceChip>
+        <ResourceChip label="补给 3,600">
+          <template #icon> </template>
+          3,600
+        </ResourceChip>
       </div>
     </section>
 

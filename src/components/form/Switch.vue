@@ -71,6 +71,25 @@ const inputAttrs = computed(() => {
   return rest;
 });
 
+/* aria-invalid 只认布尔和两个拼写提示；其余字符串按未传处理 */
+type AriaInvalid = boolean | "true" | "false" | "grammar" | "spelling";
+
+function toAriaInvalid(value: unknown): AriaInvalid | undefined {
+  return value === true ||
+    value === false ||
+    value === "true" ||
+    value === "false" ||
+    value === "grammar" ||
+    value === "spelling"
+    ? value
+    : undefined;
+}
+
+/* 调用方直接给的 aria-invalid 不能被组件自己的 invalid 判断清掉 */
+const ariaInvalid = computed<AriaInvalid | undefined>(() =>
+  control.invalid.value ? "true" : toAriaInvalid(attrs["aria-invalid"]),
+);
+
 /* 两个值都要有才画双标签；插槽只换内容，不负责开启双标签 */
 const dual = computed(
   () => props.offLabel !== undefined && props.onLabel !== undefined,
@@ -108,7 +127,7 @@ function onChange(event: Event) {
           :checked="model"
           :disabled="control.disabled.value"
           :required="control.required.value"
-          :aria-invalid="control.invalid.value || undefined"
+          :aria-invalid="ariaInvalid"
           :aria-describedby="control.describedBy.value"
           @change="onChange"
         />
@@ -197,10 +216,15 @@ function onChange(event: Event) {
   border-radius: 9999px;
   background: var(--ef-line-strong);
   cursor: pointer;
-  transition: background-color var(--ef-duration-fast) var(--ef-ease-standard);
+  transition:
+    background-color var(--ef-duration-fast) var(--ef-ease-standard),
+    border-color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring;
 }
-.ef-switch:hover .ef-switch__input:not(:disabled):not(:checked) {
+/* 普通开关：悬停整行时提亮一档；双标签走自己的反转块悬停 */
+.ef-switch:hover
+  .ef-switch__track:not(.ef-switch__track--dual)
+  .ef-switch__input:not(:disabled):not(:checked) {
   background: var(--ef-ink-tertiary);
 }
 .ef-switch__input:checked {
@@ -219,7 +243,7 @@ function onChange(event: Event) {
     transparent
   );
 }
-.ef-switch__track--dual:hover .ef-switch__input:not(:disabled) {
+.ef-switch:hover .ef-switch__track--dual .ef-switch__input:not(:disabled) {
   background: var(--ef-surface-inverse);
 }
 .ef-switch__track--dual .ef-switch__input:disabled {
@@ -255,6 +279,8 @@ function onChange(event: Event) {
   width: calc(50% - 0.25rem);
   height: auto;
   background: var(--ef-surface-muted);
+  /* 参考里双标签旋钮只过渡位移，禁用时底色应立即切换 */
+  transition: translate var(--ef-duration-fast) var(--ef-ease-standard);
 }
 .ef-switch__track--dual .ef-switch__input:checked ~ .ef-switch__knob {
   translate: 100% 0;

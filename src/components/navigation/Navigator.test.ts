@@ -2,15 +2,17 @@
  * Navigator 的行为测试：计数、当前名称、前后切换、循环、边界与受控位置。
  */
 import { mount } from "@vue/test-utils";
+import { h } from "vue";
 import { describe, expect, it } from "vitest";
 import Navigator from "./Navigator.vue";
 
 const zones = ["谷地", "第七勘探区", "荒原", "旧输料口"];
 
+/* 按可访问名称取按钮，等于每次都顺带验证 aria-label 没丢 */
 const prev = (wrapper: ReturnType<typeof mount>) =>
-  wrapper.get(".ef-navigator__prev");
+  wrapper.get('button[aria-label="上一项"]');
 const next = (wrapper: ReturnType<typeof mount>) =>
-  wrapper.get(".ef-navigator__next");
+  wrapper.get('button[aria-label="下一项"]');
 
 function currentName(wrapper: ReturnType<typeof mount>) {
   return wrapper.get("[data-current]");
@@ -26,6 +28,25 @@ describe("Navigator", () => {
     expect(wrapper.attributes("aria-label")).toBe("勘探区");
     expect(wrapper.text()).toContain("1/4");
     expect(currentName(wrapper).text()).toBe("谷地");
+  });
+
+  it("两个圆钮用可访问名称区分", () => {
+    const wrapper = mount(Navigator, {
+      props: { items: zones },
+      attrs: { "aria-label": "勘探区" },
+    });
+    expect(prev(wrapper).attributes("aria-label")).toBe("上一项");
+    expect(next(wrapper).attributes("aria-label")).toBe("下一项");
+  });
+
+  it("条目可以是节点，不只是字符串", () => {
+    const wrapper = mount(Navigator, {
+      props: {
+        items: [h("strong", { class: "zone" }, "谷地"), "荒原"],
+      },
+    });
+    expect(currentName(wrapper).get("strong.zone").text()).toBe("谷地");
+    expect(wrapper.findAll(".ef-navigator__name")[1]!.text()).toBe("荒原");
   });
 
   it("看得见的计数对读屏隐藏，换成一句完整的话", () => {

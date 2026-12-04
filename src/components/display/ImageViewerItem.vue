@@ -1,5 +1,7 @@
 <script lang="ts">
-export type ImageViewerItemProps = {
+import type { LiHTMLAttributes } from "vue";
+
+type ImageViewerItemOwnProps = {
   /** 这一张的标题，显示在大图下面；也用来给缩略图按钮起名。 */
   title?: string | number;
   /** 标题下面的一段说明。 */
@@ -8,9 +10,22 @@ export type ImageViewerItemProps = {
   src?: string;
   /** src 的替代文字。 */
   alt?: string;
-  /** 缩略图按钮的可访问名称。默认“查看大图：标题”，没有标题时报第几张。 */
+  /** 缩略图按钮的可访问名称。默认“查看大图：字符串标题”，没有字符串标题时报第几张。 */
   "aria-label"?: string;
 };
+
+/* 原生 data-* 不在 LiHTMLAttributes 里，单独补上。 */
+type DataAttributes = {
+  [key: `data-${string}`]: string | number | boolean | undefined;
+};
+
+/*
+ * 公开类型：连同根 <li> 的原生属性一起接受，id / style / data-* / aria-* / 事件都有补全。
+ * 运行时只声明自己的 props，其余继续走 attrs 落到根 <li>。
+ */
+export type ImageViewerItemProps = ImageViewerItemOwnProps &
+  Omit<LiHTMLAttributes, "title" | "aria-label"> &
+  DataAttributes;
 </script>
 
 <script setup lang="ts">
@@ -26,6 +41,8 @@ export type ImageViewerItemProps = {
  *     <template #thumbnail><img :src="small" alt="" /></template>
  *     <img :src="large" alt="测绘图第十四幅" />
  *   </ImageViewerItem>
+ *
+ * 另给小图用 #thumbnail 槽（参考里是 thumbnail prop，Vue 这边对应槽位）。
  */
 import {
   computed,
@@ -34,7 +51,9 @@ import {
   inject,
   markRaw,
   onBeforeUnmount,
+  onUpdated,
   reactive,
+  shallowRef,
   useSlots,
   type ComponentPublicInstance,
   type VNode,
@@ -44,7 +63,7 @@ import {
   type ImageViewerItemHandle,
 } from "./ImageViewer.vue";
 
-const props = defineProps<ImageViewerItemProps>();
+const props = defineProps<ImageViewerItemOwnProps>();
 
 const context = inject(imageViewerKey);
 if (!context) {
@@ -52,6 +71,25 @@ if (!context) {
 }
 
 const slots = useSlots();
+
+/*
+ * 挂载后才加的富文本槽也要跟上：记住最新的槽函数，只在“有/没有”翻转时通知父级。
+ * 槽函数每次更新都会换引用，逐个同步会让父级反复重渲染。
+ */
+const hasTitleSlot = shallowRef(slots.title !== undefined);
+const hasDescriptionSlot = shallowRef(slots.description !== undefined);
+let liveTitleSlot = slots.title;
+let liveDescriptionSlot = slots.description;
+onUpdated(() => {
+  liveTitleSlot = slots.title;
+  liveDescriptionSlot = slots.description;
+  const titlePresent = slots.title !== undefined;
+  const descriptionPresent = slots.description !== undefined;
+  if (titlePresent !== hasTitleSlot.value) hasTitleSlot.value = titlePresent;
+  if (descriptionPresent !== hasDescriptionSlot.value) {
+    hasDescriptionSlot.value = descriptionPresent;
+  }
+});
 
 /* 缩略图和大图都渲染同一份内容：src 优先，其次默认插槽 */
 function renderContent(): VNode[] {
@@ -72,13 +110,18 @@ const Content = markRaw(
 
 const handle = reactive<ImageViewerItemHandle>({
   get title() {
-    return props.title;
+    // 参考只把真值当标题；0 不显示，免得大图层下面孤零零挂一个“0”
+    return props.title === 0 ? undefined : props.title;
   },
   get description() {
     return props.description;
   },
-  titleSlot: slots.title,
-  descriptionSlot: slots.description,
+  get titleSlot() {
+    return hasTitleSlot.value ? liveTitleSlot : undefined;
+  },
+  get descriptionSlot() {
+    return hasDescriptionSlot.value ? liveDescriptionSlot : undefined;
+  },
   render: Content,
   thumbEl: null,
 });
@@ -100,8 +143,9 @@ const name = computed(() => {
   const explicit = ariaLabel.value;
   if (explicit !== undefined) return explicit;
   const title = props.title;
+  // 参考只拿字符串标题命名；数字标题照样显示，但读屏报第几张
   const label =
-    title !== undefined && title !== ""
+    typeof title === "string" && title !== ""
       ? title
       : `第 ${position.value + 1} 张，共 ${total.value} 张`;
   return `${viewLabel.value}：${label}`;
@@ -150,7 +194,6 @@ function open() {
   border: 0;
   border-radius: var(--ef-radius-md);
   background: var(--ef-surface-muted);
-  cursor: pointer;
   @include focus-ring;
 
   :deep(img),
@@ -173,16 +216,16 @@ function open() {
   inset-inline: 0;
   bottom: 0;
   height: 0.25rem;
-  transform: scaleX(0);
+  scale: 0 1;
   transform-origin: left;
   background: var(--ef-action);
-  transition: transform var(--ef-duration-base) var(--ef-ease-standard);
+  transition: scale var(--ef-duration-base) var(--ef-ease-standard);
   pointer-events: none;
 }
 
 .ef-image-viewer-item__thumb:hover .ef-image-viewer-item__line,
 .ef-image-viewer-item__thumb:focus-visible .ef-image-viewer-item__line {
-  transform: scaleX(1);
+  scale: 1 1;
 }
 
 @media (forced-colors: active) {

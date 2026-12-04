@@ -137,7 +137,7 @@ const pageChapters = ref(chapterRows.value.slice(0, 4));
               <p v-if="index < pageChapters.length - 1">{{ filler }}</p>
             </section>
           </div>
-          <Toc title="// 本页" :offset="64" class="toc toc--sticky">
+          <Toc title="// 本页" :offset="80" class="toc toc--sticky">
             <TocItem v-for="chapter in pageChapters" :key="chapter[0]" :href="`#${id(`page-${chapter[0]}`)}`">
               {{ chapter[1] }}
             </TocItem>
@@ -218,8 +218,13 @@ p { color: var(--ef-ink-secondary); }
 .page__anchor { scroll-margin-block-start: 5rem; }
 .toc--sticky {
   position: sticky;
-  top: 4.5rem;
+  top: 5rem;
   inline-size: 10rem;
   flex-shrink: 0;
+}
+
+/* 窄屏放不下这一列：和参考 story 一样收起来 */
+@media (max-width: 40rem) {
+  .toc--sticky { display: none; }
 }
 </style>

@@ -1,16 +1,24 @@
 <script setup lang="ts">
 /*
- * Slider 演示：单值、区间、刻度、尺寸/禁用、百分比格式、菱形方案。
+ * Slider 演示：单值、区间、刻度、动态步长、尺寸/禁用、百分比格式、菱形方案。
  * 区间要传两个数；单值传一个数。
  */
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import Field from "./Field.vue";
+import Segment from "./Segment.vue";
+import SegmentedControl from "./SegmentedControl.vue";
 import Slider, { type SliderMark } from "./Slider.vue";
 
 const volume = ref(40);
 const range = ref<[number, number]>([20, 60]);
 const minutes = ref(30);
 const scale = ref(1);
+
+/* 动态步长：0.1 / 0.5 / 1 随时切换，滑块立刻按新精度吸附 */
+const stepKey = ref("0.5");
+const step = computed(() => Number(stepKey.value));
+const precise = ref(12.5);
+const committed = ref<number | null>(null);
 
 const marks: SliderMark[] = [
   { value: 0, label: "关" },
@@ -32,6 +40,12 @@ function setMinutes(value: number | [number, number]) {
 }
 function setScale(value: number | [number, number]) {
   if (typeof value === "number") scale.value = value;
+}
+function setPrecise(value: number | [number, number]) {
+  if (typeof value === "number") precise.value = value;
+}
+function onCommitted(value: number | [number, number]) {
+  if (typeof value === "number") committed.value = value;
 }
 </script>
 
@@ -80,7 +94,7 @@ function setScale(value: number | [number, number]) {
 
     <section>
       <h3>放进字段：百分比</h3>
-      <Field label="界面缩放" help="只影响这台设备。拖的时候下面字跟着变。">
+      <Field label="界面缩放" help="只影响这台设备。拖的时候下面的字跟着变。">
         <Slider
           :model-value="scale"
           :min="0.8"
@@ -94,6 +108,25 @@ function setScale(value: number | [number, number]) {
           北区七号站 · 到站 12 批
         </p>
       </Field>
+    </section>
+
+    <section>
+      <h3>动态步长与提交</h3>
+      <SegmentedControl v-model="stepKey" size="sm" aria-label="步长">
+        <Segment value="0.1">0.1</Segment>
+        <Segment value="0.5">0.5</Segment>
+        <Segment value="1">1</Segment>
+      </SegmentedControl>
+      <Slider
+        :model-value="precise"
+        :max="20"
+        :step="step"
+        aria-label="精确值"
+        show-value
+        @value-change="setPrecise"
+        @value-committed="onCommitted"
+      />
+      <output class="readout">// 提交 {{ committed ?? "—" }}</output>
     </section>
 
     <section>
@@ -113,7 +146,7 @@ function setScale(value: number | [number, number]) {
 
     <section>
       <h3>菱形方案</h3>
-      <div data-choice="diamond" class="column diamond">
+      <div data-choice="diamond" class="column">
         <Slider aria-label="音量" :default-value="40" show-value />
         <Slider aria-label="范围" :default-value="[25, 75]" show-value />
       </div>
@@ -122,7 +155,7 @@ function setScale(value: number | [number, number]) {
 </template>
 
 <style scoped>
-.demo { display: grid; gap: 2rem; max-width: 36rem; }
+.demo { display: grid; gap: 2rem; max-width: 24rem; }
 section { display: grid; gap: 0.75rem; }
 h3 {
   font-family: var(--ef-font-tech);
@@ -143,5 +176,4 @@ h3 {
   padding-left: 0.75rem;
   color: var(--ef-ink-secondary);
 }
-.diamond { padding: 1rem; border: 1px dashed var(--ef-line-strong); }
 </style>

@@ -21,7 +21,7 @@ export type DropdownMenuRadioGroupProps = {
 </script>
 
 <script setup lang="ts">
-import { computed, provide } from "vue";
+import { computed, provide, useAttrs } from "vue";
 import {
   DropdownMenuGroup as RekaDropdownMenuGroup,
   DropdownMenuLabel as RekaDropdownMenuLabel,
@@ -40,13 +40,22 @@ const emit = defineEmits<{
   "update:modelValue": [value: string];
 }>();
 
+const attrs = useAttrs();
+
+/* 内层 RadioGroup 也是 Reka 的 MenuGroup，没有自己的 Label 时会留一个悬空 id；
+   消费者传了 aria-labelledby 就照用，否则显式置空，去掉这个引用 */
+const ariaLabelledBy = computed(() => {
+  const provided = attrs["aria-labelledby"];
+  return typeof provided === "string" ? provided : undefined;
+});
+
 const [value, setValue] = useControllableState({
   value: () => props.modelValue,
   defaultValue: props.defaultValue ?? "",
   onChange: (next) => emit("update:modelValue", next),
 });
 
-/* Reka 的单选组本身没有 disabled；由组把状态注入给每一项 */
+/* Reka 的单选组本身没有 disabled；组根带上状态，子项由注入拿到禁用 */
 provide(MENU_RADIO_DISABLED_KEY, computed(() => props.disabled));
 
 function onValueChange(next: unknown) {
@@ -55,17 +64,32 @@ function onValueChange(next: unknown) {
 </script>
 
 <template>
-  <RekaDropdownMenuGroup v-bind="$attrs">
-    <RekaDropdownMenuLabel v-if="label !== undefined || $slots.label" class="ef-menu-group__label">
+  <RekaDropdownMenuGroup v-if="label || $slots.label" v-bind="$attrs">
+    <RekaDropdownMenuLabel class="ef-menu-group__label">
       <slot name="label">{{ label }}</slot>
     </RekaDropdownMenuLabel>
     <RekaDropdownMenuRadioGroup
       :model-value="value"
+      :aria-labelledby="ariaLabelledBy"
+      :aria-disabled="disabled || undefined"
+      :data-disabled="disabled ? '' : undefined"
       @update:model-value="onValueChange"
     >
       <slot />
     </RekaDropdownMenuRadioGroup>
   </RekaDropdownMenuGroup>
+
+  <RekaDropdownMenuRadioGroup
+    v-else
+    v-bind="$attrs"
+    :model-value="value"
+    :aria-labelledby="ariaLabelledBy"
+    :aria-disabled="disabled || undefined"
+    :data-disabled="disabled ? '' : undefined"
+    @update:model-value="onValueChange"
+  >
+    <slot />
+  </RekaDropdownMenuRadioGroup>
 </template>
 
 <style scoped lang="scss">
@@ -74,6 +98,11 @@ function onValueChange(next: unknown) {
   color: var(--ef-ink-tertiary);
   font-size: var(--ef-text-xs);
   line-height: 1.25;
+
+  /* 标题插槽没有留下内容时，不要撑出一块空白 */
+  &:empty {
+    display: none;
+  }
 }
 
 @media (forced-colors: active) {

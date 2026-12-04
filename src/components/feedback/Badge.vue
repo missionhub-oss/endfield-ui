@@ -1,3 +1,35 @@
+<script lang="ts">
+/*
+ * Badge 的公开类型：自定义项之外，原生 span 属性（aria-label、id、data-*、
+ * style、事件等）也在类型里；运行时它们经 $attrs 直接落到根节点。
+ */
+import type { HTMLAttributes } from "vue";
+
+/** 组件自己的 props；原生属性不声明成 prop，避免被从 $attrs 里摘掉。 */
+type BadgeOwnProps = {
+  /** 数量；为 0 且没开 showZero 时不显示。 */
+  count?: number;
+  /** 超过后显示为 max+，默认 99。 */
+  max?: number;
+  /** count 为 0 时是否仍然显示。 */
+  showZero?: boolean;
+  /** 不带数字的提醒：一个橙色菱形。 */
+  dot?: boolean;
+  /**
+   * 给读屏的完整说明，如“12 条未读”。
+   * 提供后数字/菱形本身对辅助技术隐藏，只播报这句说明。
+   */
+  label?: string;
+  /**
+   * 强制把角标压在右上角。Vue 里传了默认插槽会自动这样；
+   * 原生 Web Components 里插槽检测不到时，用它显式打开。
+   */
+  wrapped?: boolean;
+};
+
+export type BadgeProps = BadgeOwnProps & Omit<HTMLAttributes, "children">;
+</script>
+
 <script setup lang="ts">
 /*
  * 通知角标：提醒与数量归橙色，不用来表示危险。
@@ -11,26 +43,11 @@
  */
 import { computed, useSlots } from "vue";
 
-const props = withDefaults(
-  defineProps<{
-    /** 数量；为 0 且没开 showZero 时不显示。 */
-    count?: number;
-    /** 超过后显示为 max+，默认 99。 */
-    max?: number;
-    /** count 为 0 时是否仍然显示。 */
-    showZero?: boolean;
-    /** 不带数字的提醒：一个橙色菱形。 */
-    dot?: boolean;
-    /** 给读屏的完整说明，如“12 条未读”。 */
-    label?: string;
-    /**
-     * 强制把角标压在右上角。Vue 里传了默认插槽会自动这样；
-     * 原生 Web Components 里插槽检测不到时，用它显式打开。
-     */
-    wrapped?: boolean;
-  }>(),
-  { max: 99, showZero: false, dot: false },
-);
+const props = withDefaults(defineProps<BadgeOwnProps>(), {
+  max: 99,
+  showZero: false,
+  dot: false,
+});
 
 const slots = useSlots();
 const wrapped = computed(() => props.wrapped || !!slots.default);
@@ -73,10 +90,13 @@ const text = computed(() =>
   align-items: center;
 }
 
-/* 有被标记的元素时，角标压在它的右上角，向外偏移半个自身 */
+/* 有被标记的元素时，角标压在它的右上角，向外偏移半个自身。
+ * 参考的附挂根只写 `relative inline-flex`，交叉轴保持默认 stretch；
+ * 这里复位掉独立模式的居中，多子项时高度与基线才和参考一致。 */
 .ef-badge--wrapped {
   position: relative;
   display: inline-flex;
+  align-items: stretch;
 }
 
 .ef-badge__corner {

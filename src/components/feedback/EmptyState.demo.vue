@@ -32,19 +32,21 @@ const run = ref(0);
 
     <section>
       <h3>不同的空，文案分开写</h3>
-      <div class="grid">
-        <EmptyState
-          title="没有匹配的记录"
-          description="换一个关键词，或者清除筛选条件再试。"
-        >
-          <template #action><Button variant="light">清除筛选</Button></template>
-        </EmptyState>
-        <EmptyState
-          title="无法读取档案"
-          description="网络连接已断开。恢复后会自动重试。"
-        >
-          <template #action><Button>立即重试</Button></template>
-        </EmptyState>
+      <div class="cases">
+        <div class="grid">
+          <EmptyState
+            title="没有匹配的记录"
+            description="换一个关键词，或者清除筛选条件再试。"
+          >
+            <template #action><Button variant="light">清除筛选</Button></template>
+          </EmptyState>
+          <EmptyState
+            title="无法读取档案"
+            description="网络连接已断开。恢复后会自动重试。"
+          >
+            <template #action><Button>立即重试</Button></template>
+          </EmptyState>
+        </div>
       </div>
     </section>
 
@@ -90,6 +92,11 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .box { max-width: 30rem; }
-.grid { display: grid; gap: 1rem; max-width: 44rem; }
+/* 参考故事：@container + gap-6，@2xl（42rem）后并排两列 */
+.cases { max-width: 44rem; container-type: inline-size; }
+.grid { display: grid; gap: 1.5rem; }
+@container (min-width: 42rem) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .full { width: 100%; }
 </style>

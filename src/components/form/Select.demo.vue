@@ -1,14 +1,27 @@
 <script setup lang="ts">
 /*
- * Select 演示：尺寸与外框、字段、分组、多选、长列表、深色面板、错误与禁用。
+ * Select 演示：尺寸与外框、字段、分组、多选、长列表、深色面板、打开态、错误与禁用。
  * 只搭我们自己的组件；演示页需要的按钮用普通 HTML。
  */
-import { ref } from "vue";
+import { h, ref } from "vue";
 import Select from "./Select.vue";
 import SelectGroup from "./SelectGroup.vue";
 import SelectItem from "./SelectItem.vue";
 import SelectSeparator from "./SelectSeparator.vue";
 import Field from "./Field.vue";
+
+/* 标签也可以是组件：图标、双语名都按原样进触发器 */
+const RidgeLabel = () =>
+  h("span", { class: "rich-label" }, [
+    "北岭 ",
+    h("small", { class: "rich-label__code" }, "RIDGE"),
+  ]);
+
+const richRegions = [
+  { value: "valley", label: "四号谷地" },
+  { value: "ridge", label: RidgeLabel },
+  { value: "basin", label: "盐湖盆地" },
+];
 
 const regions = [
   { value: "valley", label: "四号谷地" },
@@ -33,6 +46,23 @@ const batches = Array.from({ length: 30 }, (_, index) => ({
 const region = ref<string | null>(null);
 const picked = ref<string[]>(["site", "mail"]);
 const onlyCount = ref<string[]>(["site", "mail", "sms"]);
+
+/*
+ * 打开态一次只挂一个：三个 default-open 并排会在演示站（亮/暗各一份）
+ * 和组件墙自动挂载时就锁 body、禁用面板外点击。改成点按钮再挂载，
+ * 墙上不点就永远没有面板，也就没有滚动锁。
+ */
+type PreviewKind = "plain" | "strong" | "multiple";
+
+const previewKind = ref<PreviewKind>("plain");
+const previewMounted = ref(false);
+const previewRun = ref(0);
+
+function openPreview(kind: PreviewKind) {
+  previewKind.value = kind;
+  previewRun.value += 1;
+  previewMounted.value = true;
+}
 </script>
 
 <template>
@@ -46,6 +76,7 @@ const onlyCount = ref<string[]>(["site", "mail", "sms"]);
         <div class="sunken">
           <Select :items="regions" variant="outline" aria-label="描边" placeholder="outline" />
         </div>
+        <Select :items="richRegions" aria-label="富标签" default-value="ridge" />
       </div>
     </section>
 
@@ -141,6 +172,45 @@ const onlyCount = ref<string[]>(["site", "mail", "sms"]);
         </div>
       </div>
     </section>
+    <section>
+      <h3>打开的样子（逐个查看）</h3>
+      <div class="open-actions">
+        <button type="button" @click="openPreview('plain')">普通面板</button>
+        <button type="button" @click="openPreview('strong')">深色面板</button>
+        <button type="button" @click="openPreview('multiple')">多选面板</button>
+      </div>
+      <p class="open-note">
+        一次只挂一个；面板打开时页面会被锁住，按 Esc 或点面板外收起。
+      </p>
+      <div class="open-stage">
+        <Select
+          v-if="previewMounted && previewKind === 'plain'"
+          :key="`plain-${previewRun}`"
+          :items="regions"
+          aria-label="打开的样子"
+          default-value="ridge"
+          default-open
+        />
+        <Select
+          v-else-if="previewMounted && previewKind === 'strong'"
+          :key="`strong-${previewRun}`"
+          :items="regions"
+          aria-label="打开的样子（深色面板）"
+          panel-variant="strong"
+          default-value="ridge"
+          default-open
+        />
+        <Select
+          v-else-if="previewMounted && previewKind === 'multiple'"
+          :key="`multiple-${previewRun}`"
+          multiple
+          :items="channels"
+          aria-label="打开的样子（多选）"
+          :default-value="['site', 'mail']"
+          default-open
+        />
+      </div>
+    </section>
   </div>
 </template>
 
@@ -157,4 +227,26 @@ h3 {
 .stack { display: grid; gap: 1rem; }
 .sunken { background: var(--ef-surface-sunken); padding: 0.75rem; }
 .narrow { width: 10rem; border: 1px dashed var(--ef-line-strong); padding: 0.75rem; }
+.rich-label__code {
+  font-family: var(--ef-font-tech);
+  font-size: var(--ef-text-xs);
+  color: var(--ef-ink-secondary);
+  letter-spacing: 0.05em;
+}
+.open-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.open-actions button {
+  border: 1px solid var(--ef-line-strong);
+  background: var(--ef-surface);
+  padding: 0.375rem 0.75rem;
+  color: var(--ef-ink);
+  font: inherit;
+  font-size: var(--ef-text-sm);
+  cursor: pointer;
+}
+.open-actions button:hover { background: var(--ef-surface-muted); }
+.open-note {
+  color: var(--ef-ink-secondary);
+  font-size: var(--ef-text-sm);
+}
+.open-stage { min-height: 18rem; }
 </style>

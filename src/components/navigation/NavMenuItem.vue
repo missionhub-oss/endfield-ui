@@ -4,7 +4,28 @@
  */
 import type { Component } from "vue";
 
+/* 这些 DOM 属性属于列表项本身；换成 as 链接组件时仍留在 <li> 上 */
+const ROOT_ATTRS = new Set<string>([
+  "accesskey", "autocapitalize", "autofocus", "contenteditable", "dir",
+  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
+  "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype",
+  "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "tabindex",
+  "title", "translate", "writingsuggestions",
+]);
+
+const isRootAttr = (name: string) =>
+  // RouterLink 的 aria-current-value 也是 aria- 开头，但它属于链接组件
+  name !== "aria-current-value" &&
+  (name === "class" ||
+    name === "style" ||
+    name.startsWith("data-") ||
+    name.startsWith("aria-") ||
+    name.startsWith("on") ||
+    ROOT_ATTRS.has(name));
+
 export type NavMenuItemProps = {
+  /** 图标组件；也可以用 #icon 插槽。 */
+  icon?: Component | null;
   /** 当前所在的栏目：整条变信号黄，输出 aria-current="page"。 */
   current?: boolean;
   disabled?: boolean;
@@ -12,7 +33,7 @@ export type NavMenuItemProps = {
   closeOnClick?: boolean;
   /** 传了就渲染成链接。 */
   href?: string;
-  /** 用这个元素代替 <a>（路由库的链接组件）。传了就按链接处理。 */
+  /** 用这个元素代替 <a>（路由库的链接组件）。传了就按链接处理；to 等路由参数会转给它。 */
   as?: string | Component;
   target?: string;
   rel?: string;
@@ -28,11 +49,16 @@ export type NavMenuItemProps = {
  *     <template #icon><Grid /></template>
  *     总览
  *   </NavMenuItem>
+ *   <NavMenuItem href="/archive" :icon="Archive">档案</NavMenuItem>
+ *   <NavMenuItem :as="RouterLink" to="/archive">档案</NavMenuItem>
  *   <NavMenuItem @click="switchLanguage" :close-on-click="false">切换语言</NavMenuItem>
  *   <NavMenuItem disabled>设置</NavMenuItem>
  *
+ * as 换成路由链接组件时，to、replace、prefetch 等参数转给链接；
+ * id、class、data-*、aria-* 留在外层 <li>。
+ *
  * 槽位：
- *   #icon      图标，后面跟一条竖向分隔线
+ *   #icon      图标，后面跟一条竖向分隔线；也可以用 icon 属性
  *   #default   栏目名
  */
 import { computed, inject, useAttrs } from "vue";
@@ -48,16 +74,8 @@ const props = withDefaults(defineProps<NavMenuItemProps>(), {
 });
 
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
-const attrs = useAttrs();
 const close = inject(navMenuCloseKey, () => {});
-
-/* class / style 留在 <li> 上（设计规范把整项当容器）；其余属性交给真正可点的那个元素 */
-const rootClass = computed(() => attrs.class);
-const rootStyle = computed(() => attrs.style);
-const controlAttrs = computed(() => {
-  const { class: _class, style: _style, ...rest } = attrs;
-  return rest;
-});
+const attrs = useAttrs();
 
 const isLink = computed(
   () => props.href !== undefined || props.as !== undefined,
@@ -68,6 +86,27 @@ const tag = computed(() => props.as ?? (isLink.value ? "a" : "button"));
 const linkHref = computed(() =>
   props.href !== undefined && !props.disabled ? props.href : undefined,
 );
+
+/*
+ * 没换元素时，<li> 像普通元素一样收下全部属性（和参考的 <li {...props}> 一致）。
+ * 换成 as 链接组件时，只有 id / data-* / aria-* 等根属性留在 <li>。
+ * class / style 始终由模板单独合并到 <li>。
+ */
+function rootAttrs() {
+  const { class: _class, style: _style, ...rest } = attrs;
+  if (props.as === undefined) return rest;
+  return Object.fromEntries(
+    Object.entries(rest).filter(([name]) => isRootAttr(name)),
+  );
+}
+
+/* 其余属性是链接组件的参数（to、replace、prefetch、activeClass…），全部交给链接 */
+function linkAttrs() {
+  if (props.as === undefined) return {};
+  return Object.fromEntries(
+    Object.entries(attrs).filter(([name]) => !isRootAttr(name)),
+  );
+}
 
 function handleClick(event: MouseEvent) {
   if (props.disabled) {
@@ -82,29 +121,38 @@ function handleClick(event: MouseEvent) {
  * 只把当前形态真正用得上的属性交给链接/按钮。
  * 显式绑 undefined 会覆盖自定义链接组件自己的 href，所以按条件拼对象。
  */
-const controlProps = computed(() => ({
-  ...controlAttrs.value,
-  ...(tag.value === "button"
-    ? { type: "button", disabled: props.disabled }
-    : {}),
-  ...(isLink.value && props.href !== undefined ? { href: linkHref.value } : {}),
-  ...(isLink.value && props.target !== undefined
-    ? { target: props.target }
-    : {}),
-  ...(isLink.value && props.rel !== undefined ? { rel: props.rel } : {}),
-  ...(isLink.value && props.disabled
-    ? { role: "link", "aria-disabled": "true" }
-    : {}),
-  ...(props.current ? { "aria-current": "page" } : {}),
-  onClick: handleClick,
-}));
+function controlProps() {
+  return {
+    ...linkAttrs(),
+    ...(tag.value === "button"
+      ? { type: "button", disabled: props.disabled }
+      : {}),
+    ...(isLink.value && props.href !== undefined
+      ? { href: linkHref.value }
+      : {}),
+    ...(isLink.value && props.target !== undefined
+      ? { target: props.target }
+      : {}),
+    ...(isLink.value && props.rel !== undefined ? { rel: props.rel } : {}),
+    ...(isLink.value && props.disabled
+      ? { role: "link", "aria-disabled": "true" }
+      : {}),
+    ...(props.current ? { "aria-current": "page" } : {}),
+    onClick: handleClick,
+  };
+}
 </script>
 
+<!-- 附加属性落在列表项上，和参考的 <li {...props}> 一致；可点元素只收自身状态和路由参数 -->
 <template>
-  <li :class="['ef-nav-menu-item', rootClass]" :style="rootStyle">
+  <li
+    v-bind="rootAttrs()"
+    :class="['ef-nav-menu-item', $attrs.class]"
+    :style="$attrs.style"
+  >
     <component
       :is="tag"
-      v-bind="controlProps"
+      v-bind="controlProps()"
       :class="[
         'ef-nav-menu-item__control',
         {
@@ -114,7 +162,9 @@ const controlProps = computed(() => ({
       ]"
     >
       <span class="ef-nav-menu-item__icon" aria-hidden="true">
-        <slot name="icon" />
+        <slot name="icon">
+          <component :is="icon" v-if="icon" />
+        </slot>
       </span>
       <span class="ef-nav-menu-item__divider" aria-hidden="true" />
 
@@ -171,6 +221,8 @@ const controlProps = computed(() => ({
   padding-inline: 1rem;
   text-align: left;
   font-size: var(--ef-text-base);
+  /* 参考 text-base 带 1.6 行高；独立于 NavMenu 使用时也保持一致 */
+  line-height: 1.6;
   font-weight: 500;
   background: var(--ef-surface-sunken);
   color: var(--ef-ink);
@@ -215,6 +267,8 @@ const controlProps = computed(() => ({
   cursor: not-allowed;
   background: var(--ef-surface-sunken);
   color: var(--ef-ink-disabled);
+  /* 状态优先级 disabled > current：禁用项保持常规字重，不继承 current 的 700 */
+  font-weight: 500;
 
   &::before {
     display: none;

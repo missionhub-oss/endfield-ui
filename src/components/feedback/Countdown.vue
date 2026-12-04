@@ -1,8 +1,37 @@
 <script lang="ts">
+import type { HTMLAttributes } from "vue";
+
 /* 两档尺寸：sm 20px 高，md 28px 高。 */
 export type CountdownSize = "sm" | "md";
 /* 充裕、紧迫、已结束。 */
 export type CountdownState = "ample" | "urgent" | "expired";
+
+/*
+ * 业务 prop 单独成一层，原生 span 属性放在被忽略的基类型里：
+ * 编译后只有业务 prop 会生成运行时声明，title、aria-* 等仍走 attrs 透传。
+ */
+export interface CountdownOwnProps {
+  /** 截止时间：Date、时间戳或能被 new Date() 解析的字符串。 */
+  to: Date | number | string;
+  /** 剩余时间不多于这个毫秒数时进入紧迫态，默认 24 小时。 */
+  urgentWithin?: number;
+  /** 到期后显示的文字；富内容用 `expired` 插槽。 */
+  expiredLabel?: string | null;
+  /** 超过一天时“天”的写法，如 `3天 04:12:09`。 */
+  dayUnit?: string;
+  /** 给读屏的静态截止时间。默认是“截止 + 本地格式的日期时间”；富内容用 `deadline` 插槽。 */
+  deadlineLabel?: string | null;
+  size?: CountdownSize;
+}
+
+export interface CountdownAttrs extends HTMLAttributes {
+  /** 原生 data-* 属性透传到根节点。 */
+  [key: `data-${string}`]: unknown;
+}
+
+export interface CountdownProps
+  extends CountdownOwnProps,
+    /* @vue-ignore */ CountdownAttrs {}
 </script>
 
 <script setup lang="ts">
@@ -14,67 +43,64 @@ export type CountdownState = "ample" | "urgent" | "expired";
  *   <Countdown :to="deadline" urgent-within="3600000" /> 1 小时内算紧迫
  *   <Countdown :to="deadline" day-unit="d" expired-label="已截止" @expire="..." />
  *   <Countdown :to="deadline" size="sm" />
+ *   <Countdown :to="deadline">
+ *     <template #expired><strong>已归档</strong></template>
+ *     <template #deadline>UTC 交付窗口前有效</template>
+ *   </Countdown>
  *
  * 不会每秒播报——读屏拿到的是静态的截止时间，走到这里时才读当前剩余。
  */
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-const DAY = 86_400_000;
-
-const props = withDefaults(
-  defineProps<{
-    /** 截止时间：Date、时间戳或能被 new Date() 解析的字符串。 */
-    to: Date | number | string;
-    /** 剩余时间不多于这个毫秒数时进入紧迫态，默认 24 小时。 */
-    urgentWithin?: number;
-    /** 到期后显示的文字。 */
-    expiredLabel?: string;
-    /** 超过一天时“天”的写法，如 `3天 04:12:09`。 */
-    dayUnit?: string;
-    /** 给读屏的静态截止时间。默认是“截止 + 本地格式的日期时间”。 */
-    deadlineLabel?: string;
-    size?: CountdownSize;
-  }>(),
-  {
-    urgentWithin: 86_400_000,
-    expiredLabel: "已结束",
-    dayUnit: "天",
-    size: "md",
-  },
-);
+const props = withDefaults(defineProps<CountdownProps>(), {
+  urgentWithin: 86_400_000,
+  expiredLabel: "已结束",
+  dayUnit: "天",
+  size: "md",
+});
 
 const emit = defineEmits<{
   /** 到期的那一刻调用一次；挂载时就已过期则不调用。 */
   expire: [];
 }>();
 
+defineSlots<{
+  /** 替换到期文字：可放图标、强调标记或组合节点。 */
+  expired?: () => unknown;
+  /** 替换读屏的静态截止说明。 */
+  deadline?: () => unknown;
+}>();
+
 const target = computed(() => new Date(props.to).getTime());
 const now = ref(Date.now());
-let timer: number | undefined;
+let timer: ReturnType<typeof setInterval> | undefined;
 
 function stopTimer() {
   if (timer !== undefined) {
-    window.clearInterval(timer);
+    clearInterval(timer);
     timer = undefined;
   }
 }
 
-/* 每秒走一格；到点就停表 */
-watch(
-  target,
-  (next) => {
-    now.value = Date.now();
-    stopTimer();
-    if (!(next > Date.now())) return;
-    timer = window.setInterval(() => {
-      const current = Date.now();
-      now.value = current;
-      if (current >= next) stopTimer();
-    }, 1000);
-  },
-  { immediate: true },
-);
+/*
+ * 每秒走一格；到点就停表。
+ * 只在挂载后或截止时间变化时启动：SSR 的 setup 里没有 window，服务端不跑秒表。
+ */
+function startTimer() {
+  if (typeof window === "undefined") return;
+  const deadline = target.value;
+  now.value = Date.now();
+  stopTimer();
+  if (!(deadline > Date.now())) return;
+  timer = setInterval(() => {
+    const current = Date.now();
+    now.value = current;
+    if (current >= deadline) stopTimer();
+  }, 1000);
+}
 
+onMounted(startTimer);
+watch(target, startTimer);
 onBeforeUnmount(stopTimer);
 
 const valid = computed(() => !Number.isNaN(target.value));
@@ -105,7 +131,6 @@ const pad = (value: number) => String(value).padStart(2, "0");
 
 /* 超过一天时带天数；不到一天只给 时:分:秒 */
 const display = computed(() => {
-  if (state.value === "expired") return props.expiredLabel;
   const seconds = Math.ceil(remaining.value / 1000);
   const days = Math.floor(seconds / 86_400);
   const clock = [
@@ -129,12 +154,24 @@ const localDeadline = computed(() => new Date(target.value).toLocaleString());
   >
     <span v-if="state === 'urgent'" aria-hidden="true">!</span>
 
-    <!-- 本地时间在服务端和浏览器里可能不同，这一处不做水合校验 -->
-    <span role="timer" aria-live="off">{{ display }}</span>
+    <!-- 本地时间在服务端和浏览器里可能不同，这两处不做水合校验；Vue 用 data-allow-mismatch 等价于 suppressHydrationWarning -->
+    <span
+      role="timer"
+      aria-live="off"
+      data-allow-mismatch="text"
+    >
+      <slot v-if="state === 'expired'" name="expired">{{ expiredLabel }}</slot>
+      <template v-else>{{ display }}</template>
+    </span>
 
-    <span v-if="valid" class="ef-countdown__deadline">
+    <span
+      v-if="valid"
+      class="ef-countdown__deadline"
+      data-allow-mismatch="text"
+    >
       <slot name="deadline">
-        <template v-if="deadlineLabel !== undefined">{{ deadlineLabel }}</template>
+        <!-- null 也回退到默认截止说明，和参考的 `deadlineLabel ?? ...` 一致 -->
+        <template v-if="deadlineLabel != null">{{ deadlineLabel }}</template>
         <template v-else>
           截止
           <time :datetime="iso">{{ localDeadline }}</time>

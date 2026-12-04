@@ -1,17 +1,20 @@
 <script setup lang="ts">
 /*
- * Toolbar 演示：默认、两档尺寸、描边、开关钮、禁用状态、竖排、链接、窄容器换行。
+ * Toolbar 演示：默认、两档尺寸、描边、开关钮、菜单与文字提示、禁用状态、竖排、链接、窄容器换行。
  * 图标全部来自库里的基础图标，文案全部虚构。
  */
 import { computed, ref } from "vue";
-import { ArrowRight } from "../../icons/ArrowRight";
-import { Check } from "../../icons/Check";
+import { ArrowCorner } from "../../icons/ArrowCorner";
+import { ChevronDown } from "../../icons/ChevronDown";
 import { Crosshair } from "../../icons/Crosshair";
-import { Lock } from "../../icons/Lock";
-import { Menu } from "../../icons/Menu";
 import { Minus } from "../../icons/Minus";
 import { Plus } from "../../icons/Plus";
+import { StatusInfo } from "../../icons/StatusInfo";
 import { Upload } from "../../icons/Upload";
+import DropdownMenu from "../overlay/DropdownMenu.vue";
+import DropdownMenuItem from "../overlay/DropdownMenuItem.vue";
+import DropdownMenuSeparator from "../overlay/DropdownMenuSeparator.vue";
+import Tooltip from "../overlay/Tooltip.vue";
 import Toolbar from "./Toolbar.vue";
 import ToolbarButton from "./ToolbarButton.vue";
 import ToolbarGroup from "./ToolbarGroup.vue";
@@ -36,67 +39,50 @@ const status = computed(
   <div class="demo">
     <section>
       <h3>默认</h3>
-      <Toolbar aria-label="表格工具">
+      <Toolbar ariaLabel="表格工具">
         <ToolbarToggleGroup aria-label="行高" :default-value="['md']">
-          <ToolbarToggle value="md">
-            <template #icon><Menu /></template>
-            标准
-          </ToolbarToggle>
-          <ToolbarToggle value="sm">
-            <template #icon><Menu /></template>
-            紧凑
-          </ToolbarToggle>
+          <ToolbarToggle value="md">标准</ToolbarToggle>
+          <ToolbarToggle value="sm">紧凑</ToolbarToggle>
         </ToolbarToggleGroup>
         <ToolbarSeparator />
         <ToolbarToggle aria-label="每五行加重一条线">
           <template #icon><Crosshair /></template>
         </ToolbarToggle>
-        <ToolbarButton aria-label="全部展开">
-          <template #icon><ArrowRight /></template>
+        <ToolbarButton ariaLabel="全部展开">
+          <template #icon><ChevronDown /></template>
         </ToolbarButton>
         <ToolbarSeparator />
-        <ToolbarButton @click="last = '打印'">
-          <template #icon><Upload /></template>
-          打印
-        </ToolbarButton>
+        <ToolbarButton @click="last = '打印'">打印</ToolbarButton>
       </Toolbar>
     </section>
 
     <section>
       <h3>两档尺寸</h3>
       <div class="stack">
-        <Toolbar aria-label="单据工具（sm）" size="sm">
-          <ToolbarButton aria-label="复制链接">
-            <template #icon><ArrowRight /></template>
-          </ToolbarButton>
-          <ToolbarButton aria-label="打印单据">
-            <template #icon><Upload /></template>
-          </ToolbarButton>
+        <Toolbar ariaLabel="单据工具（sm）" size="sm">
+          <ToolbarButton>复制链接</ToolbarButton>
+          <ToolbarButton>打印单据</ToolbarButton>
           <ToolbarSeparator />
           <ToolbarToggle default-pressed>
             <template #icon><Crosshair /></template>
             加重线
           </ToolbarToggle>
           <ToolbarButton>
-            <template #icon><Check /></template>
+            <template #icon><Upload /></template>
             导出
           </ToolbarButton>
         </Toolbar>
 
-        <Toolbar aria-label="单据工具（md）">
-          <ToolbarButton aria-label="复制链接">
-            <template #icon><ArrowRight /></template>
-          </ToolbarButton>
-          <ToolbarButton aria-label="打印单据">
-            <template #icon><Upload /></template>
-          </ToolbarButton>
+        <Toolbar ariaLabel="单据工具（md）">
+          <ToolbarButton>复制链接</ToolbarButton>
+          <ToolbarButton>打印单据</ToolbarButton>
           <ToolbarSeparator />
           <ToolbarToggle default-pressed>
             <template #icon><Crosshair /></template>
             加重线
           </ToolbarToggle>
           <ToolbarButton>
-            <template #icon><Check /></template>
+            <template #icon><Upload /></template>
             导出
           </ToolbarButton>
         </Toolbar>
@@ -106,13 +92,13 @@ const status = computed(
     <section>
       <h3>描边（放在凹陷底色的区域里）</h3>
       <div class="sunken">
-        <Toolbar aria-label="表格工具" variant="outline">
+        <Toolbar ariaLabel="表格工具" variant="outline">
           <ToolbarToggleGroup aria-label="行高" :default-value="['md']">
             <ToolbarToggle value="md">标准</ToolbarToggle>
             <ToolbarToggle value="sm">紧凑</ToolbarToggle>
           </ToolbarToggleGroup>
           <ToolbarSeparator />
-          <ToolbarButton aria-label="导出">
+          <ToolbarButton ariaLabel="导出">
             <template #icon><Upload /></template>
           </ToolbarButton>
         </Toolbar>
@@ -121,7 +107,7 @@ const status = computed(
 
     <section>
       <h3>开关钮：单个、一组只按一个、一组按几个</h3>
-      <Toolbar aria-label="显示">
+      <Toolbar ariaLabel="显示">
         <!-- 默认同时只按下一个；再点一次弹起来，可以一个都不按 -->
         <ToolbarToggleGroup v-model="density" aria-label="行高">
           <ToolbarToggle value="md">标准</ToolbarToggle>
@@ -131,13 +117,13 @@ const status = computed(
         <!-- multiple：可以同时按下几个 -->
         <ToolbarToggleGroup v-model="layers" aria-label="图层" multiple>
           <ToolbarToggle value="route" aria-label="路线">
-            <template #icon><ArrowRight /></template>
+            <template #icon><ArrowCorner /></template>
           </ToolbarToggle>
           <ToolbarToggle value="beacon" aria-label="信标">
             <template #icon><Crosshair /></template>
           </ToolbarToggle>
           <ToolbarToggle value="contour" aria-label="等高线">
-            <template #icon><Menu /></template>
+            <template #icon><Minus /></template>
           </ToolbarToggle>
         </ToolbarToggleGroup>
         <ToolbarSeparator />
@@ -150,19 +136,48 @@ const status = computed(
           加重线
         </ToolbarToggle>
       </Toolbar>
-      <p class="status">{{ status }}</p>
+      <p class="status" role="status">{{ status }}</p>
+    </section>
+
+    <section>
+      <h3>和菜单、文字提示一起用</h3>
+      <Toolbar ariaLabel="单据工具">
+        <Tooltip content="添加一行">
+          <ToolbarButton ariaLabel="添加一行" @click="last = '添加一行'">
+            <template #icon><Plus /></template>
+          </ToolbarButton>
+        </Tooltip>
+        <ToolbarButton @click="last = '打印'">打印</ToolbarButton>
+        <ToolbarSeparator />
+        <!-- 菜单的触发钮也是工具栏里的一项：方向键走得到，开着的时候保持按下的样子 -->
+        <DropdownMenu>
+          <template #trigger>
+            <ToolbarButton>
+              <template #icon><Upload /></template>
+              导出
+            </ToolbarButton>
+          </template>
+          <DropdownMenuItem @click="last = '导出为表格'">
+            导出为表格
+          </DropdownMenuItem>
+          <DropdownMenuItem @click="last = '导出为文本'">
+            导出为文本
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem @click="last = '只导出选中的'">
+            只导出选中的
+          </DropdownMenuItem>
+        </DropdownMenu>
+      </Toolbar>
     </section>
 
     <section>
       <h3>状态：禁用一个、禁用一组、整条禁用</h3>
       <div class="stack">
-        <Toolbar aria-label="禁用一个">
-          <ToolbarButton>
-            <template #icon><Upload /></template>
-            打印
-          </ToolbarButton>
+        <Toolbar ariaLabel="禁用一个">
+          <ToolbarButton>打印</ToolbarButton>
           <ToolbarButton disabled>
-            <template #icon><Check /></template>
+            <template #icon><Upload /></template>
             导出
           </ToolbarButton>
           <ToolbarToggle aria-label="加重线" default-pressed>
@@ -170,14 +185,11 @@ const status = computed(
           </ToolbarToggle>
         </Toolbar>
 
-        <Toolbar aria-label="禁用一组">
+        <Toolbar ariaLabel="禁用一组">
           <ToolbarGroup aria-label="单据" disabled>
+            <ToolbarButton>打印</ToolbarButton>
             <ToolbarButton>
               <template #icon><Upload /></template>
-              打印
-            </ToolbarButton>
-            <ToolbarButton>
-              <template #icon><Check /></template>
               导出
             </ToolbarButton>
           </ToolbarGroup>
@@ -187,39 +199,36 @@ const status = computed(
           </ToolbarToggle>
         </Toolbar>
 
-        <Toolbar aria-label="整条禁用" disabled>
+        <Toolbar ariaLabel="整条禁用" disabled>
           <ToolbarToggleGroup aria-label="行高" :default-value="['md']">
             <ToolbarToggle value="md">标准</ToolbarToggle>
             <ToolbarToggle value="sm">紧凑</ToolbarToggle>
           </ToolbarToggleGroup>
           <ToolbarSeparator />
-          <ToolbarButton>
-            <template #icon><Upload /></template>
-            打印
-          </ToolbarButton>
+          <ToolbarButton>打印</ToolbarButton>
         </Toolbar>
       </div>
     </section>
 
     <section>
       <h3>竖排</h3>
-      <Toolbar aria-label="地图工具" orientation="vertical">
-        <ToolbarButton aria-label="放大">
+      <Toolbar ariaLabel="地图工具" orientation="vertical">
+        <ToolbarButton ariaLabel="放大">
           <template #icon><Plus /></template>
         </ToolbarButton>
-        <ToolbarButton aria-label="缩小">
+        <ToolbarButton ariaLabel="缩小">
           <template #icon><Minus /></template>
         </ToolbarButton>
         <ToolbarSeparator />
         <ToolbarToggleGroup aria-label="图层" multiple :default-value="['route']">
           <ToolbarToggle value="route" aria-label="路线">
-            <template #icon><ArrowRight /></template>
+            <template #icon><ArrowCorner /></template>
           </ToolbarToggle>
           <ToolbarToggle value="beacon" aria-label="信标">
             <template #icon><Crosshair /></template>
           </ToolbarToggle>
           <ToolbarToggle value="contour" aria-label="等高线">
-            <template #icon><Menu /></template>
+            <template #icon><Minus /></template>
           </ToolbarToggle>
         </ToolbarToggleGroup>
       </Toolbar>
@@ -227,17 +236,14 @@ const status = computed(
 
     <section>
       <h3>链接形态</h3>
-      <Toolbar aria-label="单据工具">
-        <ToolbarButton>
-          <template #icon><Upload /></template>
-          打印
-        </ToolbarButton>
+      <Toolbar ariaLabel="单据工具">
+        <ToolbarButton>打印</ToolbarButton>
         <ToolbarSeparator />
         <ToolbarButton href="#toolbar-archive" @click="last = '去档案'">
           去档案
         </ToolbarButton>
-        <ToolbarButton href="#toolbar-help" aria-label="帮助">
-          <template #icon><ArrowRight /></template>
+        <ToolbarButton href="#toolbar-help" ariaLabel="帮助">
+          <template #icon><StatusInfo /></template>
         </ToolbarButton>
         <ToolbarButton href="#toolbar-closed" disabled>
           旧版入口
@@ -248,29 +254,23 @@ const status = computed(
     <section>
       <h3>窄容器里换行</h3>
       <div class="narrow">
-        <Toolbar aria-label="表格工具">
+        <Toolbar ariaLabel="表格工具">
           <ToolbarToggleGroup aria-label="行高" :default-value="['md']">
             <ToolbarToggle value="md">标准</ToolbarToggle>
             <ToolbarToggle value="sm">紧凑</ToolbarToggle>
           </ToolbarToggleGroup>
           <ToolbarSeparator />
+          <ToolbarButton>打印</ToolbarButton>
           <ToolbarButton>
             <template #icon><Upload /></template>
-            打印
-          </ToolbarButton>
-          <ToolbarButton>
-            <template #icon><Check /></template>
             导出
           </ToolbarButton>
-          <ToolbarButton>
-            <template #icon><Lock /></template>
-            复制链接
-          </ToolbarButton>
+          <ToolbarButton>复制链接</ToolbarButton>
         </Toolbar>
       </div>
     </section>
 
-    <p class="status">{{ `// 最近动作：${last}` }}</p>
+    <p class="status" role="status">{{ `// 最近动作：${last}` }}</p>
   </div>
 </template>
 

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /*
  * ItemCard 演示：六档稀有度、三种底纹、库存、选择/禁用、链接、缺失图片、
- * 长名称窄卡、名称/数量插槽，以及局部亮暗/反转主题。
+ * 长名称窄卡、名称/数量插槽、路由链接、自定义纹理与关图，以及局部亮暗/反转主题。
  */
-import { ref } from "vue";
-import ItemCard from "./ItemCard.vue";
+import { defineComponent, h, ref } from "vue";
+import ItemCard, { type ItemCardLinkProps } from "./ItemCard.vue";
 import {
   bottle,
   bottleContent,
@@ -26,6 +26,25 @@ const items = [
   },
   { kind: "item", name: "折金票", imageUrl: goldTicket, rarity: 4, count: 50000 },
 ] as const;
+
+/* 演示路由链接：真实项目里换成 vue-router 的 RouterLink */
+const DemoRouterLink = defineComponent({
+  name: "DemoRouterLink",
+  props: { to: { type: String, required: true } },
+  setup(props, { slots }) {
+    return () =>
+      h("a", { href: props.to, "data-demo-router": "" }, slots.default?.());
+  },
+});
+
+/* 自定义链接：使用方自己映射 href，并补自己的属性 */
+function renderLink({ href, className, children, ...rest }: ItemCardLinkProps) {
+  return h(
+    "a",
+    { href, class: className, ...rest, "data-demo-render-link": "" },
+    children,
+  );
+}
 
 const selected = ref(true);
 const showImage = ref(false);
@@ -134,6 +153,51 @@ const longName = "协议技术特制高级晶体棱柱组";
           :rarity="4"
           href="#item-details"
         />
+      </div>
+    </section>
+
+    <section>
+      <h3>路由链接与自定义链接</h3>
+      <div class="row">
+        <ItemCard
+          kind="item"
+          name="路由链接"
+          :image-url="prism"
+          :rarity="4"
+          item-id="prism"
+          :as="DemoRouterLink"
+          to="#routed-item"
+        />
+        <ItemCard
+          kind="item"
+          name="自定义渲染器"
+          :image-url="prism"
+          :rarity="4"
+          href="#rendered-item"
+          :render-link="renderLink"
+        />
+      </div>
+    </section>
+
+    <section>
+      <h3>自定义纹理与关图</h3>
+      <div class="row">
+        <div class="texture-sample">
+          <ItemCard
+            kind="item"
+            name="自定义纹理"
+            :image-url="prism"
+            :rarity="4"
+          />
+        </div>
+        <div class="texture-sample" data-ef-game-images="off">
+          <ItemCard
+            kind="item"
+            name="关图回退"
+            :image-url="prism"
+            :rarity="4"
+          />
+        </div>
       </div>
     </section>
 
@@ -254,6 +318,19 @@ h3 {
   cursor: pointer;
 }
 .narrow { width: 5rem; }
+/* 自定义背景/底边变量：右侧同款在 off 开关下应退回默认底色与 3px 色带 */
+.texture-sample {
+  --ef-game-itemcard-bg-item: repeating-linear-gradient(
+    135deg,
+    #24343a 0 0.25rem,
+    #37505a 0.25rem 0.5rem
+  );
+  --ef-game-itemcard-edge-4: linear-gradient(
+    to top,
+    #9452fa 0 0.75rem,
+    transparent 0.75rem
+  );
+}
 .badge {
   padding: 0 0.25rem;
   background: var(--ef-action);

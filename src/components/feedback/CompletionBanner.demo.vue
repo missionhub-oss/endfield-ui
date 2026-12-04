@@ -4,6 +4,8 @@
  */
 import { ref } from "vue";
 import Button from "../action/Button.vue";
+import List from "../display/List.vue";
+import ListRow from "../display/ListRow.vue";
 import CompletionBanner from "./CompletionBanner.vue";
 
 const run = ref(0);
@@ -40,11 +42,11 @@ const run = ref(0);
         <CompletionBanner title="例行检修已完成" description="3 项全部通过">
           <template #action><Button size="sm">查看报告</Button></template>
         </CompletionBanner>
-        <ul class="list">
-          <li><span>校准传感器</span><span>2026.10.05</span></li>
-          <li><span>更换滤芯</span><span>2026.10.06</span></li>
-          <li><span>复核采样记录</span><span>2026.10.07</span></li>
-        </ul>
+        <List>
+          <ListRow completed end="2026.10.05">校准传感器</ListRow>
+          <ListRow completed end="2026.10.06">更换滤芯</ListRow>
+          <ListRow completed end="2026.10.07">复核采样记录</ListRow>
+        </List>
       </div>
     </section>
 
@@ -85,23 +87,4 @@ h3 {
 }
 .box { max-width: 36rem; }
 .narrow { width: 15rem; }
-.list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--ef-line);
-  border-top: 0;
-}
-.list li {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.75rem;
-  border-top: 1px solid var(--ef-line);
-  font-size: var(--ef-text-sm);
-}
-.list li span:last-child {
-  font-family: var(--ef-font-tech);
-  color: var(--ef-ink-secondary);
-}
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * Stepper 演示：三档尺寸、上下限、小数步长、Field、禁用/只读、撑满宽度。
+ * Stepper 演示：三档尺寸、上下限、小数步长、Field、禁用/只读、受控、动态步长、撑满宽度。
  */
 import { ref } from "vue";
 import Field from "./Field.vue";
@@ -10,6 +10,12 @@ const sizes = ["sm", "md", "lg"] as const;
 const qty = ref(72);
 const stock = 64;
 const dose = ref(0.3);
+/* 受控值 + 运行中切换步长：检验小数精度和 inputmode 会跟着重算 */
+const live = ref(1);
+const liveStep = ref(1);
+function toggleStep() {
+  liveStep.value = liveStep.value === 1 ? 0.1 : 1;
+}
 </script>
 
 <template>
@@ -27,6 +33,7 @@ const dose = ref(0.3);
         <Stepper :default-value="1" :min="1" :max="8" aria-label="已在下限" />
         <Stepper :default-value="4" :min="1" :max="8" aria-label="中间" />
         <Stepper :default-value="8" :min="1" :max="8" aria-label="已在上限" />
+        <Stepper :default-value="3" :min="3" :max="9" :step="3" aria-label="每档三人" />
       </div>
     </section>
 
@@ -58,6 +65,17 @@ const dose = ref(0.3);
     </section>
 
     <section>
+      <h3>受控与动态步长</h3>
+      <div class="row">
+        <Stepper v-model="live" :step="liveStep" :min="0" :max="4" aria-label="受控浓度" />
+        <button type="button" class="demo-action" @click="toggleStep">
+          step = {{ liveStep }}
+        </button>
+      </div>
+      <p class="hint">受控值 {{ live }}；切换步长后再按 +，小数精度跟着变。</p>
+    </section>
+
+    <section>
       <h3>撑满宽度</h3>
       <div class="stretch">
         <Stepper :default-value="128" aria-label="数量" class="stretch-control" />
@@ -77,6 +95,21 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .column { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; }
+.row { display: flex; align-items: center; gap: 0.75rem; }
+.hint { color: var(--ef-ink-secondary); font-size: var(--ef-text-sm); }
+/* 和参考的 flex w-full 一样：外框从 inline-flex 切成块级 flex 并撑满 */
 .stretch { width: 16rem; }
-.stretch-control { width: 100%; }
+.stretch-control { display: flex; width: 100%; }
+.demo-action {
+  border: 1px solid var(--ef-line-strong);
+  background: transparent;
+  padding: 0.375rem 0.75rem;
+  color: var(--ef-ink);
+  font-family: var(--ef-font-tech);
+  font-size: var(--ef-text-xs);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.demo-action:hover { background: var(--ef-surface-sunken); }
 </style>

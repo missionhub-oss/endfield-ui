@@ -31,6 +31,7 @@ export const TableRowContextKey: InjectionKey<
 import {
   Fragment,
   computed,
+  defineComponent,
   inject,
   nextTick,
   onBeforeUnmount,
@@ -54,14 +55,14 @@ const props = withDefaults(
   defineProps<{
     /** 选中：浅灰底 + 左缘黄条，输出 aria-selected。 */
     selected?: boolean;
-    /** 明细文字；要放组件用 #detail 槽。 */
-    detail?: string;
+    /** 明细文字；要放组件用 #detail 槽。null / false 视作没有明细。 */
+    detail?: string | null | false;
     /** 受控的展开状态。 */
     expanded?: boolean;
     /** 非受控时一开始是否展开。 */
     defaultExpanded?: boolean;
   }>(),
-  { selected: false, defaultExpanded: false, expanded: undefined },
+  { selected: undefined, defaultExpanded: false, expanded: undefined },
 );
 
 const emit = defineEmits<{ expandedChange: [expanded: boolean] }>();
@@ -79,19 +80,39 @@ const [expanded, setExpanded] = useControllableState({
   onChange: (next) => emit("expandedChange", next),
 });
 
-const hasDetail = computed(
-  () => props.detail !== undefined || !!slots.detail,
-);
+const hasDetail = computed(() => {
+  const detail = props.detail;
+  return (
+    (detail !== undefined && detail !== null && detail !== false) ||
+    !!slots.detail
+  );
+});
 const open = computed(() => hasDetail.value && expanded.value);
 
 /* 收起时明细先留着走完收起，走完才卸载 */
 const detailMounted = ref(open.value);
 const leaving = ref(false);
 const entering = ref(false);
-let leaveTimer: number | undefined;
-let enterTimer: number | undefined;
+let cancelWait: (() => void) | undefined;
 
-/* 这一行占几列：先按 TableCell 的 colSpan 估，挂上后再按 DOM 校正 */
+/*
+ * 这一行占几列：先按 TableCell 的 colSpan 估，挂上后再按 DOM 校正。
+ * SFC 模板的 :col-span 编译成 "col-span"，小写 colspan 是原生 attr，三个键都要读。
+ */
+type CellSpanProps = {
+  colSpan?: number | string;
+  "col-span"?: number | string;
+  colspan?: number | string;
+};
+
+function spanOf(node: VNode): number {
+  const props = node.props as CellSpanProps | null;
+  const span = Number(
+    props?.colSpan ?? props?.["col-span"] ?? props?.colspan ?? 1,
+  );
+  return Number.isFinite(span) ? span : 1;
+}
+
 function countFromNodes(nodes: VNode[]): number {
   let total = 0;
   for (const node of nodes) {
@@ -100,10 +121,7 @@ function countFromNodes(nodes: VNode[]): number {
       continue;
     }
     if (node.type !== TableCell) continue;
-    const span = Number(
-      (node.props as { colSpan?: number | string } | null)?.colSpan ?? 1,
-    );
-    total += Number.isFinite(span) ? span : 1;
+    total += spanOf(node);
   }
   return Math.max(total, 1);
 }
@@ -124,65 +142,85 @@ onUpdated(() => {
   if (open.value || detailMounted.value) measureCols();
 });
 
-function finishLeave() {
-  window.clearTimeout(leaveTimer);
-  leaveTimer = undefined;
-  if (leaving.value) {
-    detailMounted.value = false;
-    leaving.value = false;
+/* 循环动画等不到头，不等 */
+const ends = (animation: Animation) =>
+  animation.effect?.getComputedTiming().iterations !== Infinity;
+
+/*
+ * 等这一格上正在跑的、有尽头的过渡和动画走完再卸载；一个都没有就当场收掉。
+ * 旧浏览器没有 getAnimations：按收起时长兜底，别让明细一直留着。
+ */
+function afterMotion(node: Element | null, done: () => void): () => void {
+  let live = true;
+  let timer: number | undefined;
+  const finish = () => {
+    if (live) done();
+  };
+  const animations =
+    typeof node?.getAnimations === "function" ? node.getAnimations() : null;
+  const running = animations ? animations.filter(ends) : [];
+  if (running.length > 0) {
+    void Promise.allSettled(
+      running.map((animation) => animation.finished),
+    ).then(finish);
+  } else if (animations) {
+    finish();
+  } else {
+    timer = window.setTimeout(finish, 200);
   }
+  return () => {
+    live = false;
+    window.clearTimeout(timer);
+  };
 }
 
-function readLeaveMs(): number {
-  const node = gridEl.value;
-  if (!node || typeof getComputedStyle !== "function") return 200;
-  const raw = getComputedStyle(node).transitionDuration.split(",")[0]?.trim();
-  if (!raw) return 200;
-  const amount = Number.parseFloat(raw);
-  if (!Number.isFinite(amount)) return 200;
-  const ms = raw.endsWith("ms") ? amount : amount * 1000;
-  return Math.max(ms, 0) || 200;
-}
-
-function scheduleLeave() {
-  window.clearTimeout(leaveTimer);
-  leaveTimer = window.setTimeout(finishLeave, readLeaveMs() + 20);
-}
-
-function onTransitionEnd(event: TransitionEvent) {
-  if (event.target !== gridEl.value) return;
-  if (event.propertyName !== "grid-template-rows") return;
-  if (leaving.value) finishLeave();
+function finishLeave() {
+  cancelWait = undefined;
+  if (!leaving.value) return;
+  detailMounted.value = false;
+  leaving.value = false;
 }
 
 let mounted = false;
 
-watch(open, (next) => {
+watch(open, async (next) => {
   if (next) {
-    window.clearTimeout(leaveTimer);
-    leaveTimer = undefined;
-    if (mounted) {
-      entering.value = true;
-      window.clearTimeout(enterTimer);
-      enterTimer = window.setTimeout(() => (entering.value = false), 340);
-    }
-    detailMounted.value = true;
+    cancelWait?.();
+    cancelWait = undefined;
     leaving.value = false;
-    void nextTick(measureCols);
+    // 后来才展开的才有起点；一开始就开着的，载入时静止
+    if (mounted) entering.value = true;
+    detailMounted.value = true;
+    await nextTick();
+    measureCols();
     return;
   }
 
   if (!detailMounted.value) return;
   entering.value = false;
-  window.clearTimeout(enterTimer);
   leaving.value = true;
-  scheduleLeave();
+
+  // 旧浏览器没有 getAnimations：不用等样式落地，按收起时长兜底
+  if (typeof gridEl.value?.getAnimations !== "function") {
+    cancelWait = afterMotion(null, finishLeave);
+    return;
+  }
+
+  // 等 is-leaving 落到 DOM 上，再去看真正在跑的过渡和动画
+  await nextTick();
+  if (!leaving.value) return; // 等这一拍的时候又打开了
+  const node = gridEl.value;
+  if (!node || typeof node.getAnimations !== "function") {
+    finishLeave();
+    return;
+  }
+  cancelWait = afterMotion(node, finishLeave);
 });
 
 onMounted(() => (mounted = true));
 onBeforeUnmount(() => {
-  window.clearTimeout(leaveTimer);
-  window.clearTimeout(enterTimer);
+  cancelWait?.();
+  cancelWait = undefined;
 });
 
 const rowContext = computed<TableRowContext | null>(() =>
@@ -194,7 +232,23 @@ const rowContext = computed<TableRowContext | null>(() =>
       }
     : null,
 );
-provide(TableRowContextKey, rowContext);
+
+/* 只在主行的插槽里提供展开上下文；表头行和明细内容都注入不到 */
+const RowContextProvider = defineComponent({
+  name: "TableRowContextProvider",
+  setup(_, { slots: rowSlots }) {
+    provide(TableRowContextKey, rowContext);
+    return () => rowSlots.default?.();
+  },
+});
+
+/* Vue 的模板 ref 拿到的是组件实例，把主行 DOM 单独露出来 */
+defineExpose({
+  row: rowEl,
+  focus: () => rowEl.value?.focus(),
+  scrollIntoView: (options?: boolean | ScrollIntoViewOptions) =>
+    rowEl.value?.scrollIntoView(options),
+});
 
 const ownClass = computed(
   () => attrs.class as string | string[] | Record<string, boolean> | undefined,
@@ -227,26 +281,23 @@ const rowAttrs = computed(() => {
           'ef-table__row--joined': detailMounted,
         },
       ]"
-      :aria-selected="selected || undefined"
-      :aria-expanded="hasDetail ? open : undefined"
+      :aria-selected="selected"
       :data-selected="selected ? '' : undefined"
       :data-expanded="open ? '' : undefined"
     >
-      <slot />
+      <RowContextProvider>
+        <slot />
+      </RowContextProvider>
     </tr>
 
     <!-- 正在收起的明细：点不到、Tab 不进去，收完再卸载 -->
     <tr
-      v-if="hasDetail && detailMounted"
+      v-if="detailMounted"
       :id="detailId"
       data-detail
       :inert="leaving ? true : undefined"
     >
-      <td
-        :colspan="detailCols"
-        class="ef-table__detail-cell"
-        @transitionend="onTransitionEnd"
-      >
+      <td :colspan="detailCols" class="ef-table__detail-cell">
         <div
           ref="gridEl"
           class="ef-table__detail"
@@ -299,7 +350,9 @@ const rowAttrs = computed(() => {
   --row-bg: var(--ef-surface-muted);
   background: var(--ef-surface-muted);
 
+  /* 悬停时冻结的首格也拿同一个底，不能跟行身脱开 */
   &:hover {
+    --row-bg: var(--ef-surface-muted);
     background: var(--ef-surface-muted);
   }
 

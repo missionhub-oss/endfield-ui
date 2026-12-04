@@ -1,12 +1,11 @@
 /*
  * ToastProvider / useToast 的行为测试：队列、语气、操作、自动消失、悬停暂停、
- * 关闭与无障碍标记。视觉由演示页与像素审查负责。
+ * 关闭、F6 焦点链、Escape、划走与无障碍标记。视觉由演示页与像素审查负责。
  */
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import ToastProvider from "./ToastProvider.vue";
-import { useToast, type ToastInput } from "./useToast";
+import ToastProvider, { useToast, type ToastInput } from "./ToastProvider.vue";
 
 const wrappers: VueWrapper[] = [];
 
@@ -94,6 +93,8 @@ describe("ToastProvider", () => {
     const toast = toastNode();
     expect(toast).not.toBeNull();
     expect(toast?.textContent).toContain("已保存");
+    // 静止的单条不写 transform：根节点不建立层叠上下文
+    expect(toast?.style.transform).toBe("none");
     // 黑底白字不随主题变
     expect(toast?.getAttribute("data-theme")).toBe("dark");
     expect(toast?.getAttribute("role")).toBe("dialog");
@@ -115,7 +116,11 @@ describe("ToastProvider", () => {
     const dangerToast = toastNode("danger");
     expect(dangerToast).not.toBeNull();
     expect(dangerToast?.getAttribute("role")).toBe("alertdialog");
-    expect(dangerToast?.getAttribute("aria-live")).toBe("assertive");
+    // 未聚焦时根节点从可访问树里藏起来，另用隐藏的 role=alert 播报
+    expect(dangerToast?.getAttribute("aria-hidden")).toBe("true");
+    expect(
+      document.querySelector(".ef-toast__announcer [role=alert]")?.textContent,
+    ).toContain("保存失败");
     expect(dangerToast?.querySelector(".ef-toast__icon--danger")).not.toBeNull();
 
     const neutral = setup("已保存");
@@ -144,6 +149,74 @@ describe("ToastProvider", () => {
     expect(toastNode()).toBeNull();
   });
 
+  it("正文和操作标签可以放节点；警告的隐藏副本仍读得出文字", async () => {
+    const rich = setup({
+      message: h("span", { class: "rich-message" }, [
+        "已归档 ",
+        h("strong", null, "3 份报告"),
+      ]),
+      tone: "success",
+    });
+    await rich.click();
+
+    const message = document.querySelector(".ef-toast__message .rich-message");
+    expect(message?.textContent).toContain("已归档 3 份报告");
+    expect(message?.querySelector("strong")?.textContent).toBe("3 份报告");
+
+    const label = setup({
+      message: "已销毁 1 件物资",
+      action: { label: h("em", null, "撤销"), onClick: () => {} },
+    });
+    await label.click();
+    expect(document.querySelector(".ef-toast__action em")?.textContent).toBe("撤销");
+
+    // 直接给节点，不套选项对象
+    const bare = setup(h("strong", { class: "bare-message" }, "直接节点"));
+    await bare.click();
+    const bareNode = [...document.querySelectorAll(".ef-toast__message .bare-message")].at(-1);
+    expect(bareNode?.textContent).toBe("直接节点");
+
+    const danger = setup({ message: h("strong", null, "保存失败"), tone: "danger" });
+    await danger.click();
+    const alerts = [...document.querySelectorAll(".ef-toast__announcer [role=alert]")];
+    expect(alerts.some((node) => node.textContent?.includes("保存失败"))).toBe(true);
+  });
+
+  it("自定义操作节点拿到 close，自己决定什么时候关", async () => {
+    vi.useFakeTimers();
+    const onAction = vi.fn();
+    const { click } = setup({
+      message: "已销毁 1 件物资",
+      action: {
+        label: (close) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: "custom-action",
+              onClick: () => {
+                onAction();
+                close();
+              },
+            },
+            "处理",
+          ),
+      },
+    });
+
+    await click();
+    const action = document.querySelector<HTMLButtonElement>(".custom-action");
+    expect(action?.textContent).toBe("处理");
+    // 自定义节点不再套一层内置按钮
+    expect(action?.closest(".ef-toast__action")).toBeNull();
+
+    action?.click();
+    await nextTick();
+    expect(onAction).toHaveBeenCalledTimes(1);
+    await settleLeave();
+    expect(toastNode()).toBeNull();
+  });
+
   it("到时间自己消失；指针停上去暂停计时", async () => {
     vi.useFakeTimers();
     const { click } = setup("已保存", { duration: 2000 });
@@ -153,15 +226,37 @@ describe("ToastProvider", () => {
     await nextTick();
     expect(toastNode()).not.toBeNull();
 
-    const toast = toastNode();
-    toast?.dispatchEvent(new MouseEvent("mouseenter"));
+    const viewport = document.querySelector(".ef-toast__viewport");
+    viewport?.dispatchEvent(new MouseEvent("mouseenter"));
     vi.advanceTimersByTime(5000);
     await nextTick();
     expect(toastNode()).not.toBeNull();
 
-    toast?.dispatchEvent(new MouseEvent("mouseleave"));
+    viewport?.dispatchEvent(new MouseEvent("mouseleave"));
     vi.advanceTimersByTime(600);
     await nextTick();
+    await settleLeave();
+    expect(toastNode()).toBeNull();
+  });
+
+  it("悬停时替换旧条，新的仍从暂停开始；离开后继续计时", async () => {
+    vi.useFakeTimers();
+    const { click } = setupMany(["第一条", "第二条"], { duration: 2000 });
+    await click(0);
+
+    const viewport = document.querySelector(".ef-toast__viewport");
+    viewport?.dispatchEvent(new MouseEvent("mouseenter"));
+    vi.advanceTimersByTime(500);
+
+    // 新条替换旧条时，旧的移除会清一次区域状态；暂停要跟着新条走
+    await click(1);
+    vi.advanceTimersByTime(5000);
+    await nextTick();
+    const current = [...document.querySelectorAll<HTMLElement>(".ef-toast")].at(-1);
+    expect(current?.textContent).toContain("第二条");
+
+    viewport?.dispatchEvent(new MouseEvent("mouseleave"));
+    vi.advanceTimersByTime(2000);
     await settleLeave();
     expect(toastNode()).toBeNull();
   });
@@ -176,7 +271,14 @@ describe("ToastProvider", () => {
     await nextTick();
     expect(toastNode()).not.toBeNull();
 
-    document.querySelector<HTMLButtonElement>(".ef-toast__close")?.click();
+    // 没有悬停/聚焦时，关闭按钮先不给读屏
+    const close = document.querySelector<HTMLButtonElement>(".ef-toast__close");
+    expect(close?.getAttribute("aria-hidden")).toBe("true");
+    document.querySelector(".ef-toast__viewport")?.dispatchEvent(new MouseEvent("mouseenter"));
+    await nextTick();
+    expect(close?.getAttribute("aria-hidden")).toBeNull();
+
+    close?.click();
     await settleLeave();
     expect(toastNode()).toBeNull();
   });
@@ -190,7 +292,10 @@ describe("ToastProvider", () => {
     await click(1);
     await nextTick();
 
-    expect(toastNode("neutral")?.textContent).toContain("第二条");
+    const current = [
+      ...document.querySelectorAll<HTMLElement>('.ef-toast[data-type="neutral"]'),
+    ].at(-1);
+    expect(current?.textContent).toContain("第二条");
     await settleLeave();
     expect(document.querySelectorAll(".ef-toast")).toHaveLength(1);
   });
@@ -207,26 +312,131 @@ describe("ToastProvider", () => {
     await click(2);
     await settleLeave();
 
-    const toasts = [...document.querySelectorAll(".ef-toast")];
+    const toasts = [...document.querySelectorAll<HTMLElement>(".ef-toast")];
     expect(toasts).toHaveLength(2);
     expect(toasts.map((node) => node.textContent)).toEqual(["第二条", "第三条"]);
+
+    const [older, newer] = toasts;
+    if (!older || !newer) throw new Error("两条提示没有排好");
+    // 两条不再叠在同一个点上：旧的往上让出一整条的高度
+    expect(older.style.transform).toContain("100%");
+    expect(older.style.transform).toContain("0.5rem");
+    expect(newer.style.transform).not.toContain("100%");
   });
 
-  it("F6 把焦点送到最新一条提示上", async () => {
+  it("F6 把焦点送到通知区域，提示本身在 Tab 顺序里", async () => {
     vi.useFakeTimers();
     const { click } = setupMany(["第一条", "第二条"], { duration: 0 });
     await click(0);
     await click(1);
     await settleLeave();
 
+    const viewport = document.querySelector<HTMLElement>(".ef-toast__viewport");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "F6" }));
     await nextTick();
-    expect(document.activeElement).toBe(toastNode("neutral"));
+    expect(document.activeElement).toBe(viewport);
 
-    // 焦点落在提示上时暂停计时，操作和关闭都还来得及按
+    const toast = toastNode();
+    expect(toast?.getAttribute("tabindex")).toBe("0");
+    expect(toast?.getAttribute("aria-modal")).toBe("false");
+
+    // 焦点在区域里时暂停计时，操作和关闭都还来得及按
     vi.advanceTimersByTime(10000);
     await nextTick();
     expect(toastNode()).not.toBeNull();
+  });
+
+  it("窗口切走时暂停计时，回来继续", async () => {
+    vi.useFakeTimers();
+    const { click } = setup("已保存", { duration: 2000 });
+    await click();
+
+    vi.advanceTimersByTime(1000);
+    window.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(5000);
+    await nextTick();
+    expect(toastNode()).not.toBeNull();
+
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(1200);
+    await nextTick();
+    await settleLeave();
+    expect(toastNode()).toBeNull();
+  });
+
+  it("焦点在提示里时按 Escape 收起", async () => {
+    vi.useFakeTimers();
+    const { click } = setup({ message: "连接已断开", tone: "warning", duration: 0 });
+    await click();
+
+    const toast = toastNode();
+    toast?.focus();
+    toast?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settleLeave();
+    expect(toastNode()).toBeNull();
+  });
+
+  it("关掉焦点所在的提示，焦点回到 F6 之前的元素", async () => {
+    vi.useFakeTimers();
+    const { wrapper, click } = setup({ message: "连接已断开", tone: "warning", duration: 0 });
+    const trigger = wrapper.findAll("button")[0];
+    if (!trigger) throw new Error("没有触发按钮");
+    trigger.element.focus();
+    await click();
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F6" }));
+    await nextTick();
+    const viewport = document.querySelector<HTMLElement>(".ef-toast__viewport");
+    expect(document.activeElement).toBe(viewport);
+
+    const close = document.querySelector<HTMLButtonElement>(".ef-toast__close");
+    close?.focus();
+    close?.click();
+    await settleLeave();
+
+    expect(toastNode()).toBeNull();
+    expect(document.activeElement).toBe(trigger.element);
+  });
+
+  it("划走：跟手、没划够回原位、划够了收起", async () => {
+    vi.useFakeTimers();
+    const { click } = setup({ message: "连接已断开", tone: "warning", duration: 0 });
+    await click();
+
+    const toast = toastNode();
+    if (!toast) throw new Error("提示没有渲染出来");
+    const pointer = (type: string, x: number) =>
+      toast.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: 100,
+          button: 0,
+        }),
+      );
+
+    pointer("pointerdown", 100);
+    pointer("pointermove", 104); // 第一次移动重新起算
+    pointer("pointermove", 114);
+    pointer("pointermove", 124); // 指针走了 20px
+    await nextTick();
+    expect(toast.style.transform).toContain("20px");
+    expect(toast.hasAttribute("data-swiping")).toBe(true);
+
+    pointer("pointerup", 124);
+    await nextTick();
+    // 回到原位后 transform 收掉，根节点不继续留一个层叠上下文
+    expect(toast.style.transform).toBe("none");
+    expect(toast.hasAttribute("data-swiping")).toBe(false);
+    expect(toastNode()).not.toBeNull();
+
+    pointer("pointerdown", 100);
+    pointer("pointermove", 104);
+    pointer("pointermove", 160); // 划够 40px 阈值
+    pointer("pointerup", 160);
+    await settleLeave();
+    expect(toastNode()).toBeNull();
   });
 
   it("在 ToastProvider 外面用 useToast 会直接报错", () => {

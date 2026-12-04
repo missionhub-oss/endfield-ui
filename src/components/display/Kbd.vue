@@ -1,3 +1,10 @@
+<script lang="ts">
+/*
+ * Kbd 的公开类型。
+ */
+export type KbdSize = "sm" | "md";
+</script>
+
 <script setup lang="ts">
 /*
  * 键位提示：一颗小键帽，贴在对应的控件旁。
@@ -10,7 +17,7 @@
  */
 import { computed } from "vue";
 
-const props = withDefaults(defineProps<{ size?: "sm" | "md" }>(), {
+const props = withDefaults(defineProps<{ size?: KbdSize }>(), {
   size: "sm",
 });
 
@@ -22,7 +29,11 @@ const classes = computed(() => ["ef-kbd", `ef-kbd--${props.size}`]);
 </template>
 
 <style scoped lang="scss">
-.ef-kbd {
+/*
+ * 默认样式放在 :where 里（零特异性）：使用方要用 class 改高度、字号或底色时，
+ * 自己的类总能盖过来，不用提高选择器权重。
+ */
+:where(.ef-kbd) {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -32,10 +43,10 @@ const classes = computed(() => ["ef-kbd", `ef-kbd--${props.size}`]);
   font-family: var(--ef-font-tech);
   font-weight: 500;
   font-feature-settings: "tnum" 1;
-  line-height: 1.25;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.ef-kbd--sm { height: 1.25rem; min-width: 1.25rem; padding-inline: 0.25rem; font-size: var(--ef-text-xs); }
-.ef-kbd--md { height: 1.5rem; min-width: 1.5rem; padding-inline: 0.375rem; font-size: var(--ef-text-sm); }
+:where(.ef-kbd--sm) { height: 1.25rem; min-width: 1.25rem; padding-inline: 0.25rem; font-size: var(--ef-text-xs); }
+:where(.ef-kbd--md) { height: 1.5rem; min-width: 1.5rem; padding-inline: 0.375rem; font-size: var(--ef-text-sm); }
 </style>

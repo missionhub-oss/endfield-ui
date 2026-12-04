@@ -45,7 +45,17 @@ export type FileUploadLabels = {
  * 每个文件上传都要有标签：放进 Field，或者自己传 aria-label。
  * 校验只在边界做一次：类型、大小、个数不合格的文件不进列表，原因写在下面一行。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, watch } from "vue";
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useAttrs,
+  watch,
+  type VNode,
+} from "vue";
 import { StatusDanger } from "../../icons/StatusDanger";
 import { Upload } from "../../icons/Upload";
 import { formatFileSize, matchesAccept, sameFile } from "../../lib/file";
@@ -54,6 +64,19 @@ import { useFieldControl } from "../../composables/useField";
 import FileItem from "./FileItem.vue";
 
 defineOptions({ inheritAttrs: false });
+
+/* 收起中的行画最后一次的内容：外部插槽不再调用，进度和状态不会在退场时跳变。 */
+const FileRowContent = defineComponent({
+  name: "FileUploadRowContent",
+  props: { leaving: { type: Boolean, default: false } },
+  setup(props, { slots }) {
+    let last: VNode[] = [];
+    return () => {
+      if (!props.leaving) last = slots.default?.() ?? [];
+      return last;
+    };
+  },
+});
 
 const props = withDefaults(
   defineProps<{
@@ -518,7 +541,7 @@ defineExpose({ input: inputRef });
       </span>
 
       <!-- 拖到上面时的取景角：正在瞄准 -->
-      <span v-if="dragging" aria-hidden="true" class="ef-file-upload__brackets" />
+      <span v-if="dragging" aria-hidden="true" data-brackets="" class="ef-file-upload__brackets" />
 
       <!-- 真的文件输入框，看不见，铺满投放区：点哪儿都是它 -->
       <input
@@ -569,21 +592,23 @@ defineExpose({ input: inputRef });
         :inert="entry.leaving || undefined"
       >
         <div class="ef-file-upload__row-inner">
-          <slot
-            name="file"
-            :file="entry.file"
-            :index="indexOf(entry)"
-            :remove="() => remove(indexOf(entry))"
-          >
-            <FileItem
-              :name="entry.file.name"
-              :size="entry.file.size"
-              :disabled="inputDisabled"
-              :remove-label="removeLabelText(entry.file.name)"
-              removable
-              @remove="remove(indexOf(entry))"
-            />
-          </slot>
+          <FileRowContent :leaving="entry.leaving">
+            <slot
+              name="file"
+              :file="entry.file"
+              :index="indexOf(entry)"
+              :remove="() => remove(indexOf(entry))"
+            >
+              <FileItem
+                :name="entry.file.name"
+                :size="entry.file.size"
+                :disabled="inputDisabled"
+                :remove-label="removeLabelText(entry.file.name)"
+                removable
+                @remove="remove(indexOf(entry))"
+              />
+            </slot>
+          </FileRowContent>
         </div>
       </li>
     </ul>
@@ -633,22 +658,23 @@ defineExpose({ input: inputRef });
   font-size: var(--ef-text-base);
 }
 
-/* 文件拖到上面：虚线变实线 */
-.ef-file-upload__zone.is-dragging {
-  border-style: solid;
-  border-color: var(--ef-ink);
-}
-
 .ef-file-upload__zone:hover:not(.is-dragging, .is-disabled, .is-invalid) {
   border-color: var(--ef-ink-secondary);
 }
 
+/* 错误线仍是虚线；拖入时由下面的实线 ink 盖过去 */
 .ef-file-upload__zone.is-invalid { border-color: var(--ef-danger); }
 
 .ef-file-upload__zone.is-disabled {
   cursor: not-allowed;
   border-color: var(--ef-line);
   color: var(--ef-ink-disabled);
+}
+
+/* 文件拖到上面：虚线变实线，优先级高过错误态和禁用态 */
+.ef-file-upload__zone.is-dragging {
+  border-style: solid;
+  border-color: var(--ef-ink);
 }
 
 .ef-file-upload__icon {
@@ -706,6 +732,10 @@ defineExpose({ input: inputRef });
   @media (forced-colors: active) {
     display: none;
   }
+
+  @media print {
+    display: none;
+  }
 }
 
 /* 禁用时让开：拖放事件要落到投放区上，由它拦下 */
@@ -756,7 +786,10 @@ defineExpose({ input: inputRef });
 .ef-file-upload__row {
   display: grid;
   grid-template-rows: 1fr;
-  transition: grid-template-rows var(--ef-duration-base) var(--ef-ease-standard);
+  transition:
+    grid-template-rows var(--ef-duration-fast) var(--ef-ease-standard),
+    margin var(--ef-duration-fast) var(--ef-ease-standard),
+    opacity var(--ef-duration-fast) var(--ef-ease-standard);
 }
 
 .ef-file-upload__row-inner {
@@ -774,10 +807,6 @@ defineExpose({ input: inputRef });
   grid-template-rows: 0fr;
   margin-bottom: -0.25rem;
   opacity: 0;
-  transition:
-    grid-template-rows var(--ef-duration-fast) var(--ef-ease-standard),
-    margin var(--ef-duration-fast) var(--ef-ease-standard),
-    opacity var(--ef-duration-fast) var(--ef-ease-standard);
 }
 
 .ef-file-upload__row[data-leaving] .ef-file-upload__row-inner {

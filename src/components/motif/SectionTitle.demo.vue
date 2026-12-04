@@ -1,9 +1,14 @@
 <script setup lang="ts">
 /*
- * SectionTitle 演示：standard / plain / band / side，加上窄容器对照。
+ * SectionTitle 演示：standard / plain / band / side，加上窄容器对照和入场重播。
  * 演示页会自动发现这个文件，不需要登记。
  */
+import { ref } from "vue";
+import Button from "../action/Button.vue";
 import SectionTitle from "./SectionTitle.vue";
+
+const run = ref(0);
+const animateEnabled = ref(true);
 </script>
 
 <template>
@@ -15,6 +20,21 @@ import SectionTitle from "./SectionTitle.vue";
           勘探日志
         </SectionTitle>
         <SectionTitle latin="Equipment" :animate="false">装备清单</SectionTitle>
+      </div>
+    </section>
+
+    <section>
+      <h3>入场动画</h3>
+      <div class="stack stack--wide">
+        <SectionTitle :key="run" latin="Field Log">勘探日志</SectionTitle>
+        <div class="actions">
+          <Button size="sm" @click="run += 1">重播</Button>
+          <Button size="sm" variant="text" @click="animateEnabled = !animateEnabled">
+            {{ animateEnabled ? "关闭动态" : "开启动态" }}
+          </Button>
+        </div>
+        <p class="note">滑块滑入 → 箭头转正 → 文字淡入，进入视口时只播一次。</p>
+        <SectionTitle :animate="animateEnabled" latin="Equipment">装备清单</SectionTitle>
       </div>
     </section>
 
@@ -84,6 +104,8 @@ h3 {
 }
 .stack { display: grid; gap: 1.5rem; }
 .stack--wide { gap: 2.5rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.note { margin: 0; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
 .cube { display: block; }
 .narrow { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.5rem; }
 .narrow__col { display: flex; flex-direction: column; gap: 1.5rem; outline: 1px dashed var(--ef-line); padding-bottom: 1.5rem; }

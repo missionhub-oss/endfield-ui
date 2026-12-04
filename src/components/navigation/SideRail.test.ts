@@ -4,11 +4,13 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, h, nextTick, type PropType } from "vue";
 import { describe, expect, it, vi } from "vitest";
+import NavAction from "./NavAction.vue";
 import SideRail from "./SideRail.vue";
 import SideRailGroup from "./SideRailGroup.vue";
 import SideRailItem from "./SideRailItem.vue";
 import SideRailSub from "./SideRailSub.vue";
 import SideRailSubItem from "./SideRailSubItem.vue";
+import sideRailSubSource from "./SideRailSub.vue?raw";
 
 const icon = () => h("svg", { "data-test": "icon" });
 
@@ -160,16 +162,39 @@ describe("SideRail", () => {
     expect(collapsed.get('a[href="#overview"]').text()).toBe("总览");
   });
 
-  it("分组：一个有名称的子列表；展开时有一行小标题", async () => {
+  it("行动块听侧轨的：展开时通栏，收起时竖排", async () => {
+    const wrapper = mount(SideRail, {
+      props: { "aria-label": "主导航" },
+      slots: {
+        action: () => h(NavAction, { href: "#console" }, () => "前往控制台"),
+      },
+    });
+    expect(wrapper.get("[data-layout]").attributes("data-layout")).toBe("block");
+
+    await wrapper.setProps({ collapsed: true });
+    expect(wrapper.get("[data-layout]").attributes("data-layout")).toBe(
+      "stacked",
+    );
+  });
+
+  it("分组：一个有名称的子列表；展开时有一行小标题，收起时标题消失", async () => {
     const wrapper = mount(Harness, { props: { current: "people" } });
     await nextTick();
     await flushPromises();
+    const group = wrapper.get('ul[aria-label="作业"]');
+    /* 禁用项按约定去掉 href，仍是可读到的链接；这里只验证分组里还是这条栏目 */
+    expect(group.get(".ef-rail-item--disabled").text()).toBe("设置");
     const list = wrapper.get('ul[aria-label="档案"]');
     expect(list.findAll("li").length).toBe(3);
     expect(wrapper.get(".ef-side-rail-group__label").text()).toBe("// 作业");
     expect(wrapper.get(".ef-side-rail-group__label").attributes("aria-hidden")).toBe(
       "true",
     );
+
+    const collapsed = mount(Harness, { props: { collapsed: true } });
+    expect(collapsed.find(".ef-side-rail-group__label").exists()).toBe(false);
+    expect(collapsed.find(".ef-side-rail-group__rule").exists()).toBe(true);
+    expect(collapsed.find('ul[aria-label="作业"]').exists()).toBe(true);
   });
 
   it("二级：当前项在里面时默认展开，点父项收起后父项替它显示当前", async () => {
@@ -232,6 +257,32 @@ describe("SideRail", () => {
     expect(items[2]!.getAttribute("href")).toBeNull();
 
     wrapper.unmount();
+  });
+
+  it("展开态的父项不进入打开态着色；只有收起菜单的触发项带 data-popup-open", async () => {
+    /* 当前项在二级里：父项首帧即展开，reka 会给它 data-state="open" */
+    const expanded = mount(Harness, { props: { current: "people" } });
+    const parent = expanded.get('button[aria-expanded="true"]');
+    expect(parent.attributes("data-state")).toBe("open");
+    expect(parent.attributes("data-popup-open")).toBeUndefined();
+
+    const collapsed = mount(Harness, {
+      props: { collapsed: true },
+      attachTo: document.body,
+    });
+    const trigger = collapsed.get('button[aria-haspopup="menu"]');
+    expect(trigger.attributes("data-popup-open")).toBeUndefined();
+
+    await trigger.trigger("click");
+    await flushPromises();
+    expect(trigger.attributes("data-popup-open")).toBe("");
+
+    collapsed.unmount();
+  });
+
+  it("打开态底色的选择器只认 data-popup-open，不认 data-state", () => {
+    expect(sideRailSubSource).toContain(".ef-rail-item[data-popup-open]");
+    expect(sideRailSubSource).not.toContain('.ef-rail-item[data-state="open"]');
   });
 
   it("没有地址的栏目传 onClick，是按钮", async () => {

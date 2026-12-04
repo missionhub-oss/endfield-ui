@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * RadioGroup 演示：竖排、横排、禁用、Field 包裹与受控值。
+ * RadioGroup 演示：竖排、横排、禁用、Field 包裹、菱形方案与受控值。
  * 子项用 Radio。
  */
 import { ref } from "vue";
@@ -10,6 +10,7 @@ import RadioGroup from "./RadioGroup.vue";
 
 const precision = ref("standard");
 const scope = ref("all");
+const diamondPrecision = ref("standard");
 </script>
 
 <template>
@@ -66,6 +67,31 @@ const scope = ref("all");
             <Radio value="a">甲班</Radio>
             <Radio value="b">乙班</Radio>
             <Radio value="c">丙班</Radio>
+          </RadioGroup>
+        </Field>
+
+        <Field
+          group
+          label="归档范围"
+          help="归档后不能修改。"
+          disabled
+        >
+          <RadioGroup default-value="all" orientation="horizontal">
+            <Radio value="all">全部</Radio>
+            <Radio value="mine">仅本班</Radio>
+          </RadioGroup>
+        </Field>
+      </div>
+    </section>
+
+    <section>
+      <h3>菱形方案</h3>
+      <div data-choice="diamond">
+        <Field group label="测绘精度（单选）">
+          <RadioGroup v-model="diamondPrecision">
+            <Radio value="draft">草图</Radio>
+            <Radio value="standard">标准</Radio>
+            <Radio value="fine">精细</Radio>
           </RadioGroup>
         </Field>
       </div>

@@ -59,8 +59,7 @@ const mounted = ref(props.open);
 const leaving = ref(false);
 const revealed = ref(false);
 
-let revealTimer: number | undefined;
-let finishTimer: number | undefined;
+let cancelWait: (() => void) | undefined;
 
 /* 测试环境和系统开了“减少动态效果”时都等不到过渡：直接走终态 */
 function prefersReducedMotion() {
@@ -71,11 +70,25 @@ function prefersReducedMotion() {
   );
 }
 
-function clearExitTimers() {
-  if (revealTimer !== undefined) window.clearTimeout(revealTimer);
-  if (finishTimer !== undefined) window.clearTimeout(finishTimer);
-  revealTimer = undefined;
-  finishTimer = undefined;
+const ends = (animation: Animation) =>
+  animation.effect?.getComputedTiming().iterations !== Infinity; // 循环动画等不到头，不等
+
+/** 等元素上正在跑的、有尽头的过渡与动画走完；没有就当场调。 */
+function afterMotion(node: Element | null, done: () => void): () => void {
+  let live = true;
+  const finish = () => {
+    if (live) done();
+  };
+  const running =
+    typeof node?.getAnimations === "function" ? node.getAnimations().filter(ends) : [];
+  if (running.length === 0) {
+    finish();
+  } else {
+    void Promise.allSettled(running.map((animation) => animation.finished)).then(finish);
+  }
+  return () => {
+    live = false;
+  };
 }
 
 function reveal() {
@@ -85,7 +98,8 @@ function reveal() {
 }
 
 function finishExit() {
-  clearExitTimers();
+  cancelWait?.();
+  cancelWait = undefined;
   if (!mounted.value) return;
   reveal(); // 没有过渡可等的环境里，卸载之前补上
   mounted.value = false;
@@ -96,9 +110,10 @@ function finishExit() {
 /* 打开：挂回来、回到打开的样子；关闭：先走三段退场，再卸载 */
 watch(
   () => props.open,
-  (open) => {
+  async (open) => {
     if (open) {
-      clearExitTimers();
+      cancelWait?.();
+      cancelWait = undefined;
       mounted.value = true;
       leaving.value = false;
       revealed.value = false;
@@ -116,9 +131,10 @@ watch(
       return;
     }
 
-    // transitionstart / transitionend 等不到时的兜底：1.5s 放开页面，2.6s 卸载
-    revealTimer = window.setTimeout(reveal, 1500);
-    finishTimer = window.setTimeout(finishExit, 2600);
+    // 等这一拍把退场的样式落下去，再等它身上真实的过渡和动画走完
+    await nextTick();
+    if (!leaving.value) return; // 等的时候又打开了
+    cancelWait = afterMotion(rootRef.value, finishExit);
   },
   { immediate: true },
 );
@@ -185,7 +201,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 onBeforeUnmount(() => {
-  clearExitTimers();
+  cancelWait?.();
   unlockPage();
 });
 
@@ -240,7 +256,7 @@ const dotCells = [0, 11].flatMap((y) =>
     <div class="ef-splash__stage">
       <div
         v-if="$slots.backdrop"
-        class="ef-splash__backdrop ef-splash__enter ef-splash__enter--backdrop"
+        class="ef-splash__backdrop"
         aria-hidden="true"
       >
         <slot name="backdrop" />
@@ -249,12 +265,12 @@ const dotCells = [0, 11].flatMap((y) =>
       <!-- 纵向位置和官网一样按宽度定，放不下时往上收 -->
       <div
         v-if="$slots.logo"
-        class="ef-splash__logo ef-splash__enter ef-splash__enter--logo"
+        class="ef-splash__logo"
       >
         <slot name="logo" />
       </div>
 
-      <div class="ef-splash__cluster ef-splash__enter ef-splash__enter--cluster">
+      <div class="ef-splash__cluster">
         <!-- 三角标：三个朝下的小三角拼成一个倒三角 -->
         <svg
           v-if="decor && !$slots.decor"
@@ -312,7 +328,7 @@ const dotCells = [0, 11].flatMap((y) =>
       </div>
 
       <div
-        class="ef-splash__bar ef-splash__enter ef-splash__enter--bar"
+        class="ef-splash__bar"
         role="progressbar"
         :aria-label="label"
         aria-valuemin="0"
@@ -762,44 +778,9 @@ const dotCells = [0, 11].flatMap((y) =>
     calc(var(--ef-duration-fast) + var(--ef-duration-base)) both;
 }
 
-/* --- 分段入场：底图、标志、微标组、进度条依次出现 ------------------ */
+/* --- 减少动态效果：不铺满、不淡出，直接终态 ------------------------ */
 
-.ef-splash__enter {
-  animation: ef-splash-enter
-    calc(var(--ef-duration-fast) + var(--ef-duration-base))
-    var(--ef-ease-exit) both;
-}
-
-/* 底图和进度条只淡入，不做位移 */
-.ef-splash__enter--backdrop,
-.ef-splash__enter--bar {
-  animation-name: ef-splash-fade;
-}
-
-.ef-splash__enter--backdrop { animation-duration: var(--ef-duration-slower); }
-.ef-splash__enter--logo { animation-delay: 60ms; }
-.ef-splash__enter--cluster { animation-delay: 140ms; }
-.ef-splash__enter--bar { animation-delay: 220ms; }
-
-@keyframes ef-splash-enter {
-  from {
-    opacity: 0;
-    translate: 0 var(--ef-motion-shift-lg);
-  }
-}
-
-@keyframes ef-splash-fade {
-  from { opacity: 0; }
-}
-
-/* 减少动态效果：直接终态，不做位移动画 */
 @media (prefers-reduced-motion: reduce) {
-  .ef-splash__enter {
-    animation: none;
-    opacity: 1;
-    translate: none;
-  }
-
   .ef-splash__cover { display: none; }
 
   .ef-splash.is-leaving {

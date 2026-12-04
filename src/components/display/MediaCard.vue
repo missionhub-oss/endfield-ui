@@ -3,6 +3,29 @@
 import type { Component } from "vue";
 
 export type MediaCardRatio = "16/9" | "4/3" | "1/1" | "3/4";
+
+/* 这些 DOM 属性属于卡片本身；as 换成路由链接时也留在 <article> 上 */
+const ROOT_ATTRS = new Set<string>([
+  "accesskey", "autocapitalize", "autofocus", "contenteditable", "dir",
+  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
+  "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype",
+  "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "tabindex",
+  "title", "translate", "writingsuggestions",
+]);
+
+const isRootAttr = (name: string) => {
+  // RouterLink 的 ariaCurrentValue 也是 aria- 开头，但它属于链接
+  if (name === "aria-current-value") return false;
+  const lower = name.toLowerCase();
+  return (
+    lower === "class" ||
+    lower === "style" ||
+    lower.startsWith("data-") ||
+    lower.startsWith("aria-") ||
+    name.startsWith("on") ||
+    ROOT_ATTRS.has(lower)
+  );
+};
 </script>
 
 <script setup lang="ts">
@@ -22,9 +45,16 @@ export type MediaCardRatio = "16/9" | "4/3" | "1/1" | "3/4";
  *
  * 整卡只有一个可点击元素：标题是链接，点击范围铺满整张卡。
  * 不要在卡里再放按钮或链接。
+ *
+ * 用路由库的链接组件时，把路由参数直接写在卡上：
+ *   <MediaCard :as="RouterLink" :to="'/news/7'" title="…" />
+ * `to` 这类链接组件自己的参数会落到内层链接；class/id/aria/data/事件和
+ * hidden/lang/dir/tabindex 等 DOM 属性仍归整张卡。
  */
-import { computed, useSlots } from "vue";
+import { computed, getCurrentInstance, useAttrs, useSlots } from "vue";
 import PlayMark from "./PlayMark.vue";
+
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -32,10 +62,10 @@ const props = withDefaults(
     ratio?: MediaCardRatio;
     /** 标题；#title 优先。 */
     title?: string | number;
-    /** 微标行里的类目，组件在前面加 //；#category 优先。 */
-    category?: string | number;
-    /** 微标行里的日期；#date 优先。 */
-    date?: string | number;
+    /** 微标行里的类目，组件在前面加 //；#category 优先。传 null 等于没传。 */
+    category?: string | number | null;
+    /** 微标行里的日期；#date 优先。传 null 等于没传。 */
+    date?: string | number | null;
     /** 类型标签（如 PV）；#tag 优先。 */
     tag?: string | number;
     /** 这张卡是一段影像：媒体区左下角多一个播放记号。 */
@@ -59,25 +89,82 @@ const props = withDefaults(
 );
 
 const slots = useSlots();
+const attrs = useAttrs();
 
 const isLink = computed(() => props.href !== undefined || props.as !== undefined);
 const headingTag = computed(() => `h${props.level}`);
 const linkTag = computed(() => props.as ?? "a");
 
-const hasTag = computed(() => props.tag !== undefined || slots.tag !== undefined);
-const hasCategory = computed(
-  () => props.category !== undefined || slots.category !== undefined,
+/*
+ * 自定义链接组件（RouterLink 等）自己的参数要从 attrs 里拿走；
+ * class/id/aria/data/事件和 DOM 属性是整张卡的，留在 article 上，别落到内层 <a>。
+ */
+const isCustomLink = computed(
+  () => props.as !== undefined && typeof props.as !== "string",
 );
-const hasDate = computed(
-  () => props.date !== undefined || slots.date !== undefined,
+/* attrs 不是响应式对象：每次渲染现读，别放进 computed 缓存 */
+function linkAttrs() {
+  if (!isCustomLink.value) return {};
+  return Object.fromEntries(
+    Object.entries(attrs).filter(([key]) => !isRootAttr(key)),
+  );
+}
+function cardAttrs() {
+  if (!isCustomLink.value) return attrs;
+  return Object.fromEntries(
+    Object.entries(attrs).filter(([key]) => isRootAttr(key)),
+  );
+}
+/* 静态卡连 target/rel 都不该有绑定；只传 defined 的值，别盖掉 RouterLink 的 href */
+function linkBind() {
+  if (!isLink.value) return {};
+  return {
+    ...linkAttrs(),
+    ...(props.href !== undefined ? { href: props.href } : {}),
+    ...(props.target !== undefined ? { target: props.target } : {}),
+    ...(props.rel !== undefined ? { rel: props.rel } : {}),
+  };
+}
+
+/*
+ * slots 不是响应式代理，别在 computed 里读：computed 没有可失效的依赖。
+ * 每次渲染都算一遍，插槽增删后微标行才会跟着出现/消失。
+ */
+function hasSlot(name: "tag" | "category" | "date") {
+  return slots[name] !== undefined;
+}
+function hasTag() {
+  return props.tag !== undefined || hasSlot("tag");
+}
+function hasCategory() {
+  return props.category != null || hasSlot("category");
+}
+function hasDate() {
+  return props.date != null || hasSlot("date");
+}
+function hasMeta() {
+  return hasCategory() || hasDate();
+}
+
+/* 原生自定义元素把插槽编译成 <slot> 占位，$slots 读不到内容；那边先保留容器，交给 :empty / :has 收口 */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
 );
-const hasMeta = computed(() => hasCategory.value || hasDate.value);
+
+/* 空字符串也是“有值”：给原生元素一个标记，别把它和真正缺失的插槽一起收掉 */
+function presentAttr(present: boolean) {
+  return isCustomElement && present ? "" : undefined;
+}
 </script>
 
 <template>
   <article
+    v-bind="cardAttrs()"
     class="ef-media-card"
-    :class="{ 'ef-media-card--link': isLink }"
+    :class="{
+      'ef-media-card--link': isLink,
+      'ef-media-card--custom-element': isCustomElement,
+    }"
     :data-ratio="ratio"
   >
     <div class="ef-media-card__media" :data-ratio="ratio">
@@ -91,13 +178,43 @@ const hasMeta = computed(() => hasCategory.value || hasDate.value);
       <span v-if="isLink" class="ef-media-card__line" aria-hidden="true" />
     </div>
 
-    <p v-if="hasTag || hasMeta" class="ef-media-card__meta">
-      <slot name="tag">{{ tag }}</slot>
-      <span v-if="hasMeta" class="ef-media-card__meta-tech">
+    <p
+      v-if="hasTag() || hasMeta() || isCustomElement"
+      class="ef-media-card__meta"
+      :data-has-tag="presentAttr(hasTag())"
+      :data-has-meta="presentAttr(hasMeta())"
+    >
+      <span
+        class="ef-media-card__meta-tag"
+        :data-filled="presentAttr(tag !== undefined)"
+      >
+        <slot name="tag">
+          <template v-if="tag !== undefined">{{ tag }}</template>
+        </slot>
+      </span>
+      <span
+        v-if="hasMeta() || isCustomElement"
+        class="ef-media-card__meta-tech"
+        :data-filled="presentAttr(hasMeta())"
+      >
         <span aria-hidden="true">// </span>
-        <slot name="category">{{ category }}</slot>
-        <template v-if="hasCategory && hasDate">　</template>
-        <slot name="date">{{ date }}</slot>
+        <span
+          class="ef-media-card__meta-category"
+          :data-filled="presentAttr(category != null)"
+        >
+          <slot name="category">
+            <template v-if="category != null">{{ category }}</template>
+          </slot>
+        </span>
+        <template v-if="hasCategory() && hasDate()">　</template>
+        <span
+          class="ef-media-card__meta-date"
+          :data-filled="presentAttr(date != null)"
+        >
+          <slot name="date">
+            <template v-if="date != null">{{ date }}</template>
+          </slot>
+        </span>
       </span>
     </p>
 
@@ -105,9 +222,7 @@ const hasMeta = computed(() => hasCategory.value || hasDate.value);
       <component
         :is="isLink ? linkTag : 'span'"
         :class="isLink ? 'ef-media-card__link' : undefined"
-        :href="isLink ? href : undefined"
-        :target="isLink ? target : undefined"
-        :rel="isLink ? rel : undefined"
+        v-bind="linkBind()"
       >
         <span v-if="video" class="ef-media-card__spoken">{{ videoLabel }}：</span>
         <slot name="title">{{ title }}</slot>
@@ -138,12 +253,17 @@ const hasMeta = computed(() => hasCategory.value || hasDate.value);
   border-radius: var(--ef-radius-md);
   background: var(--ef-surface-muted);
 
-  :deep(img),
-  :deep(svg),
-  :deep(video) {
+  /* 只铺满媒体槽的直接子元素；包一层 <picture>/<figure> 时交给调用方 */
+  > :deep(img),
+  > :deep(svg),
+  > :deep(video) {
     display: block;
     width: 100%;
     height: 100%;
+  }
+
+  > :deep(img),
+  > :deep(video) {
     object-fit: cover;
   }
 }
@@ -194,6 +314,42 @@ const hasMeta = computed(() => hasCategory.value || hasDate.value);
 
 .ef-media-card__meta-tech {
   font-family: var(--ef-font-tech);
+  @include tabular;
+}
+
+/* 插槽外层的壳不占位 */
+.ef-media-card__meta-tag,
+.ef-media-card__meta-category,
+.ef-media-card__meta-date {
+  display: contents;
+}
+
+/*
+ * 原生自定义元素：light DOM 的空插槽在 Vue 侧读不到，交给 :empty / :has 收口。
+ * Vue 用法里空字符串是“有内容”，不能被这些规则收掉。
+ */
+.ef-media-card--custom-element {
+  .ef-media-card__meta-tag:empty:not([data-filled]),
+  .ef-media-card__meta-category:empty:not([data-filled]),
+  .ef-media-card__meta-date:empty:not([data-filled]) {
+    display: none;
+  }
+
+  /* 只剩装饰性的 // 时，整块 tech 收掉；带值的空字符串由 data-filled 保住 */
+  .ef-media-card__meta-tech:not([data-filled]):not(
+      :has(.ef-media-card__meta-category:not(:empty))
+    ):not(:has(.ef-media-card__meta-date:not(:empty))) {
+    display: none;
+  }
+
+  /* 行里既没有标签也没有类目/日期时，整行收掉 */
+  .ef-media-card__meta:not([data-has-tag]):not([data-has-meta]):not(
+      :has(.ef-media-card__meta-tag:not(:empty))
+    ):not(:has(.ef-media-card__meta-category:not(:empty))):not(
+      :has(.ef-media-card__meta-date:not(:empty))
+    ) {
+    display: none;
+  }
 }
 
 .ef-media-card__title {

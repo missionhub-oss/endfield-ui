@@ -3,7 +3,7 @@
  *
  * 用法示例：
  *   <div class="cut-tr bg-action p-4">右上切角</div>
- *   <div class="corner-brackets relative p-6">四角括号</div>
+ *   <div class="corner-brackets animate-bracket-in relative p-6">四角括号</div>
  *   <h2 class="ghost-outline text-6xl">GHOST</h2>
  *
  * 取值依据见 docs/design-tokens.md。这些类是全局的，名字与设计规范保持一致。
@@ -108,10 +108,8 @@
 }
 
 /* --- 四角括号 ------------------------------------------------------ */
-
-.corner-brackets {
-  position: relative;
-}
+/* 宿主要自己定位（relative 或 absolute）：工具类不替它设 position，
+   否则会改掉 absolute/fixed 宿主的定位。括号画在宿主外侧 4px。 */
 
 .corner-brackets::after {
   --_c: var(--bracket-color, var(--ef-ink));
@@ -131,6 +129,12 @@
     linear-gradient(var(--_c) 0 0) 100% 100% / var(--_l) var(--_w),
     linear-gradient(var(--_c) 0 0) 100% 100% / var(--_w) var(--_l);
   background-repeat: no-repeat;
+}
+
+/* 入场：八段短线从角的顶点伸到满长，200ms ease-out 后停在终态。
+   与 CornerBrackets.vue 共用 ef-bracket-in 关键帧；加在宿主上，效果落在括号伪元素。 */
+.animate-bracket-in::after {
+  animation: ef-bracket-in var(--ef-duration-fast) var(--ef-ease-exit) both;
 }
 
 /* --- 镂空字 -------------------------------------------------------- */

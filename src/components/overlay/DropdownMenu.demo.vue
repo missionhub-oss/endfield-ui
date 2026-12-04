@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /*
- * DropdownMenu 演示：基本操作、分组、危险项、禁用项、单选、复选、子菜单与深色面板。
+ * DropdownMenu 演示：基本操作、分组、危险项、禁用项、单选、复选、子菜单、深色面板与打开态。
  */
-import { ref } from "vue";
+import { h, ref } from "vue";
+import { createIcon } from "../../icons/create-icon";
 import DropdownMenu from "./DropdownMenu.vue";
 import DropdownMenuItem from "./DropdownMenuItem.vue";
 import DropdownMenuGroup from "./DropdownMenuGroup.vue";
@@ -16,13 +17,32 @@ import IconButton from "../action/IconButton.vue";
 import Kbd from "../display/Kbd.vue";
 import { ChevronDown } from "../../icons/ChevronDown";
 import { Lock } from "../../icons/Lock";
-import { Menu } from "../../icons/Menu";
 import { Plus } from "../../icons/Plus";
+
+/* "更多"：三个小方块，和参考故事的触发图标同一画法 */
+const MoreIcon = createIcon("MoreIcon", () =>
+  h("path", {
+    d: "M4 10.5h3v3H4zM10.5 10.5h3v3h-3zM17 10.5h3v3h-3z",
+    fill: "currentColor",
+    stroke: "none",
+  }),
+);
 
 const sort = ref("count");
 const language = ref("zh");
 const thumbnails = ref(true);
 const compact = ref(false);
+
+const previewMounted = ref(false);
+const previewRun = ref(0);
+const previewVariant = ref<"plain" | "strong">("plain");
+
+/* 每次点按钮都重新挂载一次：default-open 只在挂载时生效 */
+function openPreview(variant: "plain" | "strong") {
+  previewVariant.value = variant;
+  previewRun.value += 1;
+  previewMounted.value = true;
+}
 
 const sortLabels: Record<string, string> = {
   count: "按数量",
@@ -38,7 +58,7 @@ const sortLabels: Record<string, string> = {
       <div class="row">
         <DropdownMenu>
           <template #trigger>
-            <IconButton aria-label="更多操作"><Menu /></IconButton>
+            <IconButton aria-label="更多操作"><MoreIcon /></IconButton>
           </template>
           <DropdownMenuGroup label="条目">
             <DropdownMenuItem>
@@ -130,22 +150,40 @@ const sortLabels: Record<string, string> = {
           </DropdownMenuSub>
           <DropdownMenuItem>复制链接</DropdownMenuItem>
         </DropdownMenu>
-
-        <DropdownMenu variant="strong">
-          <template #trigger>
-            <Button variant="light">
-              深色视图
-              <template #icon-end><ChevronDown :size="16" /></template>
-            </Button>
-          </template>
-          <DropdownMenuCheckboxItem default-checked>缩略图</DropdownMenuCheckboxItem>
-          <DropdownMenuCheckboxItem>紧凑行距</DropdownMenuCheckboxItem>
-          <DropdownMenuSub label="导出为">
-            <DropdownMenuItem>表格（CSV）</DropdownMenuItem>
-            <DropdownMenuItem>纯文本</DropdownMenuItem>
-          </DropdownMenuSub>
-        </DropdownMenu>
       </div>
+    </section>
+
+    <section>
+      <h3>打开态：plain / strong 完整组合</h3>
+      <div class="row">
+        <Button variant="light" @click="openPreview('plain')">打开 plain 面板</Button>
+        <Button variant="light" @click="openPreview('strong')">打开 strong 面板</Button>
+      </div>
+      <DropdownMenu
+        v-if="previewMounted"
+        :key="previewRun"
+        default-open
+        :variant="previewVariant"
+      >
+        <template #trigger>
+          <Button variant="light">
+            视图
+            <template #icon-end><ChevronDown :size="16" /></template>
+          </Button>
+        </template>
+        <DropdownMenuGroup label="显示">
+          <DropdownMenuCheckboxItem v-model="thumbnails">缩略图</DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem v-model="compact">紧凑行距</DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem disabled>按类别分组</DropdownMenuCheckboxItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuSub label="导出为">
+          <DropdownMenuItem>表格（CSV）</DropdownMenuItem>
+          <DropdownMenuItem>纯文本</DropdownMenuItem>
+          <DropdownMenuItem disabled>打印版</DropdownMenuItem>
+        </DropdownMenuSub>
+        <DropdownMenuItem>复制链接</DropdownMenuItem>
+      </DropdownMenu>
     </section>
   </div>
 </template>

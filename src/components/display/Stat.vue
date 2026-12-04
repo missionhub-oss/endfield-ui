@@ -1,6 +1,28 @@
 <script lang="ts">
+import type { HTMLAttributes } from "vue";
+
 export type StatSize = "md" | "lg";
 export type StatTrend = "up" | "down";
+
+export interface StatOwnProps {
+  /** 微标，说明这是什么数。前面的 // 由组件加。 */
+  label: string;
+  /** 主角：一个需要被一眼看到的数字；纯插槽写法可省略。 */
+  value?: string | number;
+  /** 单位，小一号、与数字基线对齐。 */
+  unit?: string | number | null;
+  /** 增量，连同正负号一起传，如 +6%、−2%。 */
+  delta?: string | number | null;
+  /** up 渲染为增益签（默认）；down 渲染为危险色文字。 */
+  trend?: StatTrend;
+  /** 并排几个时，让最重要的那个用 lg。 */
+  size?: StatSize;
+}
+
+/* 根节点原生属性（id、class、aria-* 等）只用于类型提示，运行时照旧走 attrs 透传 */
+export interface StatProps
+  extends StatOwnProps,
+    /* @vue-ignore */ HTMLAttributes {}
 </script>
 
 <script setup lang="ts">
@@ -15,35 +37,11 @@ export type StatTrend = "up" | "down";
  *   </Stat>
  *
  * 槽位：label / value / unit / delta，优先于同名属性。
+ * 空槽位始终渲染容器，由 :empty 收掉，动态插入的插槽不会漏。
  */
-import { computed, useSlots } from "vue";
 import Tag from "./Tag.vue";
 
-const props = withDefaults(
-  defineProps<{
-    /** 微标，说明这是什么数。前面的 // 由组件加。 */
-    label?: string;
-    /** 主角：一个需要被一眼看到的数字。 */
-    value?: string | number;
-    /** 单位，小一号、与数字基线对齐。 */
-    unit?: string | number;
-    /** 增量，连同正负号一起传，如 +6%、−2%。 */
-    delta?: string | number;
-    /** up 渲染为增益签（默认）；down 渲染为危险色文字。 */
-    trend?: StatTrend;
-    /** 并排几个时，让最重要的那个用 lg。 */
-    size?: StatSize;
-  }>(),
-  { trend: "up", size: "md" },
-);
-
-const slots = useSlots();
-const hasUnit = computed(
-  () => props.unit !== undefined || !!slots.unit,
-);
-const hasDelta = computed(
-  () => props.delta !== undefined || !!slots.delta,
-);
+withDefaults(defineProps<StatProps>(), { trend: "up", size: "md" });
 </script>
 
 <template>
@@ -58,18 +56,16 @@ const hasDelta = computed(
         <slot name="value">{{ value }}</slot>
       </span>
 
-      <span v-if="hasUnit" class="ef-stat__unit">
+      <span class="ef-stat__unit">
         <slot name="unit">{{ unit }}</slot>
       </span>
 
-      <template v-if="hasDelta">
-        <span v-if="trend === 'down'" class="ef-stat__delta-down" data-trend="down">
-          <slot name="delta">{{ delta }}</slot>
-        </span>
-        <Tag v-else variant="gain" size="sm" numeric data-trend="up">
-          <slot name="delta">{{ delta }}</slot>
-        </Tag>
-      </template>
+      <span v-if="trend === 'down'" class="ef-stat__delta-down" data-trend="down">
+        <slot name="delta">{{ delta }}</slot>
+      </span>
+      <Tag v-else variant="gain" size="sm" numeric data-trend="up">
+        <slot name="delta">{{ delta }}</slot>
+      </Tag>
     </p>
   </div>
 </template>
@@ -92,6 +88,7 @@ const hasDelta = computed(
   font-size: var(--ef-text-xs);
   letter-spacing: 0.05em;
   color: var(--ef-ink-secondary);
+  @include tabular;
 }
 
 .ef-stat__figure {
@@ -124,10 +121,18 @@ const hasDelta = computed(
   color: var(--ef-ink-secondary);
 }
 
+/* 空槽位不占位：插槽晚到后内容出现，容器自动恢复 */
+.ef-stat__unit:empty,
+.ef-stat__delta-down:empty,
+.ef-stat__figure > .ef-tag:empty {
+  display: none;
+}
+
 /* 下降不是增益签，是危险色文字 */
 .ef-stat__delta-down {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   font-weight: 700;
   color: var(--ef-danger);
   @include tabular;

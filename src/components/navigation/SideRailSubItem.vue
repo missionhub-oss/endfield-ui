@@ -56,7 +56,8 @@ const linkHref = computed(() => (props.disabled ? undefined : props.href));
 const listClasses = computed(() => [
   "ef-side-rail-subitem",
   {
-    "ef-side-rail-subitem--current": props.current && !props.disabled,
+    /* 当前项即使被禁用，引线上的粗条也要留着；文字颜色由 --disabled 压回去 */
+    "ef-side-rail-subitem--current": props.current,
     "ef-side-rail-subitem--disabled": props.disabled,
   },
 ]);
@@ -64,7 +65,8 @@ const listClasses = computed(() => [
 const menuClasses = computed(() => [
   "ef-side-rail-subitem--menu",
   {
-    "is-current": props.current && !props.disabled,
+    /* 参考里菜单当前项不看 disabled：禁用仍有当前底色和左竖条 */
+    "is-current": props.current,
     "is-disabled": props.disabled,
   },
 ]);
@@ -85,13 +87,16 @@ function handleClick(event: MouseEvent) {
     as-child
     :disabled="disabled"
   >
-    <a
-      v-if="isLink"
+    <!-- as 也要在菜单里生效：路由链接组件不能退化成普通 <a> -->
+    <component
+      :is="tag"
       v-bind="$attrs"
       :class="menuClasses"
-      :href="linkHref"
-      :target="target"
-      :rel="rel"
+      :href="isLink ? linkHref : undefined"
+      :target="isLink ? target : undefined"
+      :rel="isLink ? rel : undefined"
+      :type="tag === 'button' ? 'button' : undefined"
+      :disabled="tag === 'button' ? disabled : undefined"
       :aria-disabled="disabled || undefined"
       :aria-current="current ? 'page' : undefined"
       :data-disabled="disabled ? '' : undefined"
@@ -99,26 +104,15 @@ function handleClick(event: MouseEvent) {
     >
       <span class="ef-side-rail-subitem__label"><slot /></span>
       <span class="ef-side-rail-subitem__end"><slot name="end" /></span>
-    </a>
-    <button
-      v-else
-      v-bind="$attrs"
-      type="button"
-      :class="menuClasses"
-      :disabled="disabled"
-      :aria-current="current ? 'page' : undefined"
-      :data-disabled="disabled ? '' : undefined"
-      @click="handleClick"
-    >
-      <span class="ef-side-rail-subitem__label"><slot /></span>
-      <span class="ef-side-rail-subitem__end"><slot name="end" /></span>
-    </button>
+    </component>
   </DropdownMenuItem>
 
-  <!-- 展开的侧轨：普通列表项 -->
-  <li v-else v-bind="$attrs" class="ef-side-rail-subitem">
+  <!-- 展开的侧轨：普通列表项，整行样式只在可点控件上，文字才对得齐父项 -->
+  <li v-else>
+    <!-- 用户传的 to 等属性要落在真正的链接上，不能留在 <li> 上 -->
     <component
       :is="tag"
+      v-bind="$attrs"
       :class="listClasses"
       :href="isLink ? linkHref : undefined"
       :target="isLink ? target : undefined"
@@ -154,6 +148,8 @@ function handleClick(event: MouseEvent) {
   background: transparent;
   color: var(--ef-ink-secondary);
   font-size: var(--ef-text-sm);
+  /* 参考 text-sm 自带 1.4 行高，紧凑行里不跟随全局 1.5 */
+  line-height: 1.4;
   text-align: left;
   text-decoration: none;
   transition: background-color var(--ef-duration-fast) var(--ef-ease-standard),
@@ -166,7 +162,8 @@ function handleClick(event: MouseEvent) {
   color: var(--ef-ink);
 }
 
-.ef-side-rail-subitem--current {
+/* 当前项被禁用时只留引线上的粗条，文字仍走 disabled 的次要色、不加粗 */
+.ef-side-rail-subitem--current:not(.ef-side-rail-subitem--disabled) {
   color: var(--ef-ink);
   font-weight: 700;
 }
@@ -213,6 +210,7 @@ function handleClick(event: MouseEvent) {
   padding: 0.375rem 0.75rem;
   color: var(--ef-ink);
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   text-decoration: none;
   user-select: none;
   cursor: default;
@@ -254,4 +252,3 @@ function handleClick(event: MouseEvent) {
   }
 }
 </style>
-

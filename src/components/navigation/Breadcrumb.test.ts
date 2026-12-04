@@ -1,12 +1,23 @@
 /*
- * Breadcrumb 的行为测试：导航地标、链接与当前项、折叠与展开后的焦点。
+ * Breadcrumb 的行为测试：导航地标、链接与当前项、折叠与展开后的焦点、
+ * li 原生属性与自定义链接组件的属性去向。
  * 视觉由演示页负责；这里只保证语义和键盘路径不退化。
  */
 import { flushPromises, mount } from "@vue/test-utils";
-import { h } from "vue";
-import { describe, expect, it } from "vitest";
+import { defineComponent, h } from "vue";
+import { describe, expect, it, vi } from "vitest";
 import Breadcrumb from "./Breadcrumb.vue";
 import BreadcrumbItem from "./BreadcrumbItem.vue";
+
+/* 模拟 RouterLink：to 是组件自己的 prop，href 由它算出来；透传的 href 会覆盖它 */
+const DemoLink = defineComponent({
+  props: { to: { type: String, required: true } },
+  inheritAttrs: false,
+  setup(props, { attrs, slots }) {
+    return () =>
+      h("a", { href: `/app${props.to}`, ...attrs }, slots.default?.());
+  },
+});
 
 function items(options: { currentHref?: boolean } = {}) {
   return [
@@ -40,6 +51,128 @@ describe("Breadcrumb", () => {
     expect(wrapper.get(".ef-breadcrumb__current").attributes("aria-current")).toBe(
       "page",
     );
+  });
+
+  it("as 的自定义链接组件收到自己的 props，li 原生属性留在根节点", async () => {
+    const onClick = vi.fn();
+    const wrapper = mount(Breadcrumb, {
+      slots: {
+        default: () => [
+          h(
+            BreadcrumbItem,
+            {
+              as: DemoLink,
+              to: "/archive",
+              id: "crumb-archive",
+              "data-route": "archive",
+              "aria-describedby": "route-help",
+              title: "档案",
+              onClick,
+              class: "crumb-extra",
+            },
+            () => "档案",
+          ),
+          h(BreadcrumbItem, { current: true }, () => "详情"),
+        ],
+      },
+    });
+    const link = wrapper.get("a");
+    const li = wrapper.get("li");
+    expect(link.attributes("href")).toBe("/app/archive");
+    expect(link.classes()).toContain("ef-breadcrumb__link");
+    expect(link.attributes("id")).toBeUndefined();
+    expect(link.attributes("data-route")).toBeUndefined();
+    expect(link.attributes("aria-describedby")).toBeUndefined();
+    expect(link.attributes("title")).toBeUndefined();
+    expect(li.attributes("to")).toBeUndefined();
+    expect(li.attributes("id")).toBe("crumb-archive");
+    expect(li.attributes("data-route")).toBe("archive");
+    expect(li.attributes("aria-describedby")).toBe("route-help");
+    expect(li.attributes("title")).toBe("档案");
+    expect(li.classes()).toContain("crumb-extra");
+
+    await li.trigger("click");
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("href 链接只把链接属性交给 a，li 原生属性留在根节点", async () => {
+    const onClick = vi.fn();
+    const wrapper = mount(Breadcrumb, {
+      slots: {
+        default: () =>
+          h(
+            BreadcrumbItem,
+            {
+              href: "#archive",
+              id: "crumb-archive",
+              "data-kind": "link",
+              "aria-describedby": "archive-help",
+              target: "_blank",
+              rel: "noopener",
+              onClick,
+            },
+            () => "档案",
+          ),
+      },
+    });
+    const link = wrapper.get("a");
+    const li = wrapper.get("li");
+    expect(link.attributes("href")).toBe("#archive");
+    expect(link.attributes("target")).toBe("_blank");
+    expect(link.attributes("rel")).toBe("noopener");
+    expect(link.attributes("id")).toBeUndefined();
+    expect(link.attributes("data-kind")).toBeUndefined();
+    expect(link.attributes("aria-describedby")).toBeUndefined();
+    expect(li.attributes("id")).toBe("crumb-archive");
+    expect(li.attributes("data-kind")).toBe("link");
+    expect(li.attributes("aria-describedby")).toBe("archive-help");
+    expect(li.attributes("target")).toBeUndefined();
+    expect(li.attributes("rel")).toBeUndefined();
+
+    await li.trigger("click");
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("href 与 as 同时给时 as 优先，字符串标签仍收 href", () => {
+    const custom = mount(Breadcrumb, {
+      slots: {
+        default: () =>
+          h(
+            BreadcrumbItem,
+            { as: DemoLink, to: "/archive", href: "#fallback" },
+            () => "档案",
+          ),
+      },
+    });
+    expect(custom.get("a").attributes("href")).toBe("/app/archive");
+    expect(custom.get("li").attributes("href")).toBeUndefined();
+
+    const native = mount(Breadcrumb, {
+      slots: {
+        default: () =>
+          h(BreadcrumbItem, { as: "a", href: "#archive" }, () => "档案"),
+      },
+    });
+    expect(native.get("a").attributes("href")).toBe("#archive");
+  });
+
+  it("纯文字项把 li 原生属性留在根节点上", () => {
+    const wrapper = mount(Breadcrumb, {
+      slots: {
+        default: () =>
+          h(
+            BreadcrumbItem,
+            { id: "crumb-log", "data-kind": "plain" },
+            () => "记录",
+          ),
+      },
+    });
+    const li = wrapper.get("li");
+    expect(li.attributes("id")).toBe("crumb-log");
+    expect(li.attributes("data-kind")).toBe("plain");
+    expect(
+      wrapper.get(".ef-breadcrumb__text").attributes("id"),
+    ).toBeUndefined();
   });
 
   it("斜杠是装饰，对读屏隐藏", () => {

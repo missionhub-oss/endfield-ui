@@ -1,9 +1,9 @@
 /*
- * Tabs 的行为测试：语义关联、点击与键盘切换、受控、面板淡入、胶囊滑动底。
+ * Tabs 的行为测试：语义关联、点击与键盘切换、受控、TabList ref、面板淡入、胶囊滑动底。
  */
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { h, nextTick } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 
 enableAutoUnmount(afterEach);
 import Tab from "./Tab.vue";
@@ -106,6 +106,91 @@ describe("Tabs", () => {
     expect(onUpdate).toHaveBeenCalledWith("notice");
   });
 
+  it("再次激活当前页签不重复通知", async () => {
+    const onUpdate = vi.fn();
+    const wrapper = mount(Tabs, { attachTo: document.body,
+      props: {
+        defaultValue: "news",
+        "onUpdate:modelValue": onUpdate,
+      },
+      slots: tabsSlots(),
+    });
+
+    /* 指针只走 click；Enter / Space 由页签补成同一条 click 路径 */
+    await tabAt(wrapper, 0).trigger("click", { detail: 1 });
+    await tabAt(wrapper, 0).trigger("keydown", { key: "Enter" });
+    await tabAt(wrapper, 0).trigger("keydown", { key: " " });
+    await nextTick();
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    /* 只按下不松手不切换，和参考一样留到 click */
+    await tabAt(wrapper, 1).trigger("mousedown", { button: 0 });
+    await nextTick();
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    await tabAt(wrapper, 1).trigger("click", { detail: 1 });
+    await nextTick();
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("notice");
+  });
+
+  it("Enter / Space 与 click 走同一条激活路径", async () => {
+    const onUpdate = vi.fn();
+    const wrapper = mount(Tabs, { attachTo: document.body,
+      props: {
+        defaultValue: "news",
+        "onUpdate:modelValue": onUpdate,
+      },
+      slots: tabsSlots(),
+    });
+
+    await tabAt(wrapper, 1).trigger("keydown", { key: "Enter" });
+    await nextTick();
+    expect(tabAt(wrapper, 1).attributes("aria-selected")).toBe("true");
+    expect(visiblePanel(wrapper).text()).toContain("公告内容");
+    expect(onUpdate).toHaveBeenLastCalledWith("notice");
+
+    await tabAt(wrapper, 3).trigger("keydown", { key: " " });
+    await nextTick();
+    expect(tabAt(wrapper, 3).attributes("aria-selected")).toBe("true");
+    expect(visiblePanel(wrapper).text()).toContain("影像内容");
+    expect(onUpdate).toHaveBeenLastCalledWith("media");
+  });
+
+  it("使用方的 @click.prevent 同时取消指针与键盘激活", async () => {
+    const onUpdate = vi.fn();
+    const wrapper = mount(Tabs, {
+      attachTo: document.body,
+      props: {
+        defaultValue: "news",
+        "onUpdate:modelValue": onUpdate,
+      },
+      slots: {
+        default: () => [
+          h(TabList, null, {
+            default: () => [
+              h(Tab, { value: "news" }, { default: () => "新闻" }),
+              h(
+                Tab,
+                {
+                  value: "notice",
+                  onClick: (event: MouseEvent) => event.preventDefault(),
+                },
+                { default: () => "公告" },
+              ),
+            ],
+          }),
+        ],
+      },
+    });
+
+    await tabAt(wrapper, 1).trigger("click", { detail: 1 });
+    await tabAt(wrapper, 1).trigger("keydown", { key: "Enter" });
+    await nextTick();
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(tabAt(wrapper, 0).attributes("aria-selected")).toBe("true");
+  });
+
   it("方向键移动并切换，跳过禁用项，首尾循环", async () => {
     const wrapper = mount(Tabs, { attachTo: document.body,
       props: { defaultValue: "news" },
@@ -182,6 +267,41 @@ describe("Tabs", () => {
     expect(visiblePanel(wrapper).text()).toContain("公告内容");
   });
 
+  it("受控值被外部改走后，焦点留在旧页签仍能点击切换", async () => {
+    const value = ref("news");
+    const Host = defineComponent({
+      setup() {
+        return () =>
+          h(
+            Tabs,
+            {
+              modelValue: value.value,
+              "onUpdate:modelValue": (next: string) => {
+                value.value = next;
+              },
+            },
+            tabsSlots(),
+          );
+      },
+    });
+    const wrapper = mount(Host, { attachTo: document.body });
+
+    const notice = tabAt(wrapper, 1);
+    (notice.element as HTMLElement).focus();
+
+    /* 外部（深链、下一步按钮）把受控值改到影像，焦点仍停在公告 */
+    value.value = "media";
+    await nextTick();
+    await nextTick();
+    expect(tabAt(wrapper, 3).attributes("aria-selected")).toBe("true");
+
+    await notice.trigger("click", { detail: 1 });
+    await nextTick();
+    await nextTick();
+    expect(tabAt(wrapper, 1).attributes("aria-selected")).toBe("true");
+    expect(visiblePanel(wrapper).text()).toContain("公告内容");
+  });
+
   it("面板：一开始选中的那一块不淡入，切过来的才淡入，切回去也是", async () => {
     const wrapper = mount(Tabs, { attachTo: document.body,
       props: { defaultValue: "news" },
@@ -227,6 +347,115 @@ describe("Tabs", () => {
     expect(wrapper.find('[role="tabpanel"]').attributes("aria-labelledby")).toBe(
       tab.attributes("id"),
     );
+  });
+
+  it("字符串 ref 拿到 TabList 暴露的 tablist 根元素", async () => {
+    const Host = defineComponent({
+      render() {
+        return h(
+          Tabs,
+          { defaultValue: "news" },
+          {
+            default: () => [
+              h(
+                TabList,
+                { ref: "list", "aria-label": "情报分类" },
+                {
+                  default: () =>
+                    sections.map((section) =>
+                      h(
+                        Tab,
+                        { value: section.value },
+                        { default: () => section.label },
+                      ),
+                    ),
+                },
+              ),
+            ],
+          },
+        );
+      },
+    });
+
+    const wrapper = mount(Host, { attachTo: document.body });
+    await nextTick();
+    const list = wrapper.find('[role="tablist"]').element;
+    const refs = (
+      wrapper.vm as unknown as {
+        $refs: Record<string, { el: HTMLElement } | undefined>;
+      }
+    ).$refs;
+    expect(refs.list?.el).toBe(list);
+  });
+
+  it("函数 ref 只调用一次，并拿到 tablist 根元素", async () => {
+    const calls: unknown[] = [];
+    const Host = defineComponent({
+      setup() {
+        const setList = (value: unknown) => {
+          calls.push(value);
+        };
+        return () =>
+          h(
+            Tabs,
+            { defaultValue: "news" },
+            {
+              default: () => [
+                h(
+                  TabList,
+                  { ref: setList, "aria-label": "情报分类" },
+                  {
+                    default: () =>
+                      sections.map((section) =>
+                        h(
+                          Tab,
+                          { value: section.value },
+                          { default: () => section.label },
+                        ),
+                      ),
+                  },
+                ),
+              ],
+            },
+          );
+      },
+    });
+
+    const wrapper = mount(Host, { attachTo: document.body });
+    await nextTick();
+    const list = wrapper.find('[role="tablist"]').element;
+    expect(calls).toHaveLength(1);
+    expect((calls[0] as { el?: HTMLElement } | undefined)?.el).toBe(list);
+  });
+
+  it("选中且禁用的格子与胶囊保留选中语义", () => {
+    for (const variant of ["block", "capsule"] as const) {
+      const wrapper = mount(Tabs, {
+        props: { defaultValue: "locked", variant },
+        slots: {
+          default: () => [
+            h(TabList, null, {
+              default: () => [
+                h(Tab, { value: "all" }, { default: () => "全部" }),
+                h(
+                  Tab,
+                  { value: "locked", disabled: true },
+                  { default: () => "未解锁" },
+                ),
+              ],
+            }),
+            h(TabPanel, { value: "locked" }, { default: () => "锁定内容" }),
+          ],
+        },
+      });
+
+      const locked = tabAt(wrapper, 1);
+      expect(locked.attributes("aria-selected")).toBe("true");
+      expect(locked.attributes("disabled")).toBeDefined();
+      expect(locked.attributes("data-selected")).toBe("");
+      expect(locked.attributes("data-state")).toBe("active");
+      expect(locked.classes()).toContain(`ef-tab--${variant}`);
+    }
   });
 
   it("胶囊：量得到时写下选中项的位置和宽度", async () => {

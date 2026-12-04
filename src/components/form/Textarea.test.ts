@@ -1,5 +1,5 @@
 /*
- * Textarea 的行为测试：行数、字数、输入、变体、错误态。
+ * Textarea 的行为测试：行数、字数、输入、变体、状态叠加与公开 ref。
  * 视觉由演示页与像素审查负责；这里只保证行为不退化。
  */
 import { mount } from "@vue/test-utils";
@@ -61,5 +61,92 @@ describe("Textarea", () => {
     const label = wrapper.get("label.ef-field__label");
     expect(textarea.attributes("id")).toBe(label.attributes("for"));
     expect(textarea.attributes("aria-describedby")).toBeTruthy();
+  });
+
+  it("defaultValue 起手：内容与字数从初值算，输入后继续增长", async () => {
+    const wrapper = mount(Textarea, {
+      attrs: { "aria-label": "备注" },
+      props: { defaultValue: "已归档", showCount: true, maxLength: 200 },
+    });
+    expect(wrapper.get("textarea").element).toHaveProperty("value", "已归档");
+    expect(wrapper.get("[data-count]").text()).toBe("3 / 200");
+
+    await wrapper.get("textarea").setValue("已归档两字");
+    expect(wrapper.get("[data-count]").text()).toBe("5 / 200");
+  });
+
+  it("没有 v-model 时，原生 value 写法也能作为初始内容", () => {
+    const wrapper = mount(Textarea, {
+      attrs: { "aria-label": "备注", value: "原生值" },
+      props: { showCount: true },
+    });
+    expect(wrapper.get("textarea").element).toHaveProperty("value", "原生值");
+    expect(wrapper.get("[data-count]").text()).toBe("3");
+  });
+
+  it("动态切换 disabled / invalid 立即反映到内部 textarea", async () => {
+    const wrapper = mount(Textarea, {
+      attrs: { "aria-label": "备注" },
+      props: { disabled: false, invalid: false },
+    });
+
+    await wrapper.setProps({ disabled: true });
+    expect(wrapper.get("textarea").attributes("disabled")).toBeDefined();
+    expect(wrapper.classes()).toContain("is-disabled");
+
+    await wrapper.setProps({ disabled: false, invalid: true });
+    expect(wrapper.get("textarea").attributes("aria-invalid")).toBe("true");
+    expect(wrapper.classes()).toContain("is-invalid");
+
+    await wrapper.setProps({ invalid: false, required: true, id: "note-2" });
+    expect(wrapper.get("textarea").attributes("id")).toBe("note-2");
+    expect(wrapper.get("textarea").attributes("required")).toBeDefined();
+  });
+
+  it("只读与错误 / 禁用叠加时保留两个状态类", () => {
+    const invalid = mount(Textarea, { props: { readonly: true, invalid: true } });
+    expect(invalid.classes()).toEqual(
+      expect.arrayContaining(["is-readonly", "is-invalid"]),
+    );
+    expect(invalid.get("textarea").attributes("readonly")).toBeDefined();
+
+    const disabled = mount(Textarea, { props: { readonly: true, disabled: true } });
+    expect(disabled.classes()).toEqual(
+      expect.arrayContaining(["is-readonly", "is-disabled"]),
+    );
+  });
+
+  it("禁用时字数跟着变浅", () => {
+    const wrapper = mount(Textarea, {
+      props: { disabled: true, defaultValue: "已归档", showCount: true },
+    });
+    const count = wrapper.get("[data-count]");
+    expect(count.text()).toBe("3");
+    expect(count.classes()).toContain("is-disabled");
+  });
+
+  it("style 给里面的 textarea，外层只接 class", () => {
+    const wrapper = mount(Textarea, {
+      attrs: { class: "outer", style: "height: 8rem" },
+    });
+    expect(wrapper.classes()).toContain("outer");
+    expect(wrapper.attributes("style")).toBeUndefined();
+    expect(wrapper.get("textarea").attributes("style")).toContain("height: 8rem");
+  });
+
+  it("ref 暴露里面的 textarea 与常用命令", () => {
+    const wrapper = mount(Textarea);
+    const textarea = wrapper.get("textarea").element as HTMLTextAreaElement;
+    const exposed = wrapper.vm as unknown as {
+      textarea: HTMLTextAreaElement;
+      focus: (options?: FocusOptions) => void;
+      select: () => void;
+      setSelectionRange: (start: number, end: number) => void;
+    };
+
+    expect(exposed.textarea).toBe(textarea);
+    expect(typeof exposed.focus).toBe("function");
+    exposed.select();
+    expect(textarea.selectionStart).toBe(0);
   });
 });

@@ -31,4 +31,23 @@ beforeEach(() => {
   if (!HTMLElement.prototype.scrollTo) {
     HTMLElement.prototype.scrollTo = vi.fn();
   }
+
+  /*
+   * 视口观察器与滚动到可视区：jsdom 不实现，组件卸载后的异步观察回调
+   * 仍可能触发，缺了会变成 Unhandled Error，被 vitest 记成退出码 1。
+   */
+  if (!globalThis.IntersectionObserver) {
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    } as unknown as typeof IntersectionObserver;
+  }
+
+  if (!HTMLElement.prototype.scrollIntoView) {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+  }
 });

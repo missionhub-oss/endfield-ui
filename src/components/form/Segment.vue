@@ -92,9 +92,7 @@ function select() {
       @change="select"
     />
 
-    <span class="ef-segment__icon">
-      <slot name="icon" />
-    </span>
+    <slot name="icon" />
     <span class="ef-segment__label"><slot /></span>
   </label>
 </template>
@@ -102,8 +100,9 @@ function select() {
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-/* 一段：按最宽的文字定宽，整组再等分；尺寸变量由轨道按 size 给 */
-.ef-segment {
+/* 一段：按最宽的文字定宽，整组再等分；尺寸变量由轨道按 size 给。
+   :where 把默认值压到 0 优先级，使用方的 px-* / text-* / bg-* 能盖过它。 */
+:where(.ef-segment) {
   position: relative;
   display: flex;
   min-width: 0;
@@ -141,19 +140,11 @@ function select() {
   outline-offset: 2px;
 }
 
-.ef-segment__icon {
-  display: inline-flex;
+/* 图标直接做段里的 flex 子项，和参考的 {icon} 结构一致；段里所有 svg
+   （#icon 槽和默认文字槽）都按尺寸变量定 14/16/20px */
+.ef-segment :deep(svg) {
   width: var(--ef-segment-icon, 1rem);
   height: var(--ef-segment-icon, 1rem);
-  flex-shrink: 0;
-}
-/* 空插槽不占位，gap 也就不会多出来 */
-.ef-segment__icon:empty {
-  display: none;
-}
-.ef-segment__icon :deep(svg) {
-  width: 100%;
-  height: 100%;
 }
 
 /* 文字过长时截断，整组不因为一段变宽而换行 */
@@ -170,23 +161,23 @@ function select() {
 }
 
 /* 未选中：悬停时只垫一层 5% 墨色 */
-.ef-segment:not([data-selected]):not([data-disabled]):hover {
+:where(.ef-segment:not([data-selected]):not([data-disabled]):hover) {
   background: color-mix(in srgb, var(--ef-ink) 5%, transparent);
   color: var(--ef-ink);
 }
 
 /* 选中：填充反转；加粗会让整段变宽，所以只靠底色和字色 */
-.ef-segment[data-selected] {
+:where(.ef-segment[data-selected]) {
   background: var(--ef-surface-inverse);
   color: var(--ef-ink-inverse);
 }
 
 /* 禁用：整组禁用或单独禁用都写在这一段上 */
-.ef-segment[data-disabled] {
+:where(.ef-segment[data-disabled]) {
   cursor: not-allowed;
   color: var(--ef-ink-disabled);
 }
-.ef-segment[data-selected][data-disabled] {
+:where(.ef-segment[data-selected][data-disabled]) {
   background: var(--ef-disabled);
   color: var(--ef-on-disabled);
 }

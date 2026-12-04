@@ -1,8 +1,11 @@
 <script lang="ts">
+import type { ButtonHTMLAttributes } from "vue";
+
 /** 28 / 32px 高。 */
 export type FilterChipSize = "sm" | "md";
 
-export type FilterChipProps = {
+/* 组件自己的 props；运行时只声明这些，其余原生属性继续走 attrs。 */
+type FilterChipOwnProps = {
   /** 受控的选中状态。 */
   selected?: boolean;
   /** 非受控时的初始状态。 */
@@ -11,6 +14,13 @@ export type FilterChipProps = {
   disabled?: boolean;
   type?: "button" | "submit" | "reset";
 };
+
+/*
+ * 公开类型：连同原生 <button> 的属性一起接受，form / name / value / aria-* 都有补全。
+ * aria-pressed 由组件根据 selected 输出，所以从原生属性里去掉。
+ */
+export type FilterChipProps = FilterChipOwnProps &
+  Omit<ButtonHTMLAttributes, "aria-pressed">;
 </script>
 
 <script setup lang="ts">
@@ -29,7 +39,7 @@ import { useControllableState } from "../../composables/useControllableState";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<FilterChipProps>(), {
+const props = withDefaults(defineProps<FilterChipOwnProps>(), {
   selected: undefined,
   defaultSelected: false,
   size: "md",

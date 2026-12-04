@@ -73,6 +73,17 @@ describe("DateRangePicker", () => {
     expect(trigger().textContent).toContain("10/12");
   });
 
+  it("format 可以返回标记，不只是一段文字", () => {
+    Picker({
+      defaultValue: ["2026-10-03", "2026-10-12"],
+      format: (date: string) => h("em", { class: "date-mark" }, date.slice(5)),
+    });
+    expect([...trigger().querySelectorAll(".date-mark")].map((node) => node.textContent)).toEqual([
+      "10-03",
+      "10-12",
+    ]);
+  });
+
   it("点开是一块有名称的面板，里面是能选一段的月历；焦点落在起始日", async () => {
     const wrapper = Picker({ defaultValue: ["2026-10-13", "2026-10-16"] });
     await open(wrapper);
@@ -80,6 +91,15 @@ describe("DateRangePicker", () => {
     expect(dialog()?.querySelector('[role="grid"]')?.getAttribute("aria-multiselectable")).toBe("true");
     expect(document.activeElement).toBe(day("2026-10-13"));
     expect(day("2026-10-14").getAttribute("data-in-range")).toBeDefined();
+  });
+
+  it("面板名称跟着 panelLabel 改", async () => {
+    const wrapper = Picker({ defaultOpen: true });
+    await flush();
+    expect(dialog()?.getAttribute("aria-label")).toBe("选择起止日期");
+    await wrapper.setProps({ panelLabel: "检修窗口" });
+    await flush();
+    expect(dialog()?.getAttribute("aria-label")).toBe("检修窗口");
   });
 
   it("点第一下面板不关，也不通知；第二下选完才通知、关上，焦点回到触发按钮", async () => {

@@ -1,8 +1,9 @@
 /*
- * Progress 的行为测试：语义、比例、夹值、分段、不确定进度、数值写法。
+ * Progress 的行为测试：语义、比例、夹值、分段、不确定进度、数值写法与插槽、节点复用。
  * 视觉由演示页与像素审查负责；这里只保证行为不退化。
  */
 import { mount, type VueWrapper } from "@vue/test-utils";
+import { h } from "vue";
 import { describe, expect, it } from "vitest";
 import Progress from "./Progress.vue";
 
@@ -51,6 +52,20 @@ describe("Progress", () => {
     expect(wrapper.find(".ef-progress__value").exists()).toBe(false);
   });
 
+  it("从不确定切到确定时复用同一个填充节点，宽度才能过渡", async () => {
+    const wrapper = mount(Progress, {
+      attrs: { "aria-label": "加载中" },
+    });
+    const before = wrapper.find(".ef-progress__fill").element;
+    expect(before.classList.contains("ef-progress__fill--indeterminate")).toBe(true);
+
+    await wrapper.setProps({ value: 50 });
+    const after = wrapper.find(".ef-progress__fill");
+    expect(after.element).toBe(before);
+    expect(after.classes()).not.toContain("ef-progress__fill--indeterminate");
+    expect(after.attributes("style")).toContain("width: 50%");
+  });
+
   it("showValue 显示取整的百分比", () => {
     const wrapper = mount(Progress, {
       props: { value: 1, max: 3, showValue: true },
@@ -69,6 +84,19 @@ describe("Progress", () => {
       },
       attrs: { "aria-label": "采样点" },
     });
+    expect(wrapper.find(".ef-progress__value").text()).toBe("96 / 128");
+  });
+
+  it("value 插槽可以渲染富内容", () => {
+    const wrapper = mount(Progress, {
+      props: { value: 96, max: 128, showValue: true },
+      slots: {
+        value: ({ value, max }: { value: number; max: number }) =>
+          h("span", [h("b", `${value}`), ` / ${max}`]),
+      },
+      attrs: { "aria-label": "采样点" },
+    });
+    expect(wrapper.find(".ef-progress__value b").text()).toBe("96");
     expect(wrapper.find(".ef-progress__value").text()).toBe("96 / 128");
   });
 
@@ -91,6 +119,14 @@ describe("Progress", () => {
       attrs: { "aria-label": "进度" },
     });
     expect(wrapper.find(".ef-progress__fill").classes()).toContain("is-animated");
+  });
+
+  it("animate 不作用在不确定进度上", () => {
+    const wrapper = mount(Progress, {
+      props: { animate: true },
+      attrs: { "aria-label": "加载中" },
+    });
+    expect(wrapper.find(".ef-progress__fill").classes()).not.toContain("is-animated");
   });
 
   it("class 给外层，不给轨道", () => {

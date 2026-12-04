@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { ComputedRef, InjectionKey } from "vue";
+import type { ComputedRef, HTMLAttributes, InjectionKey } from "vue";
 
 /** 竖排（默认）或横排。 */
 export type RadioGroupOrientation = "vertical" | "horizontal";
@@ -18,7 +18,8 @@ export type RadioGroupContext = {
 export const RADIO_GROUP_KEY: InjectionKey<ComputedRef<RadioGroupContext>> =
   Symbol("ef-radio-group");
 
-export type RadioGroupProps = {
+/* 组件自己的 props；运行时只声明这些，其余原生属性继续走 attrs。 */
+type RadioGroupOwnProps = {
   /** 受控的当前值。 */
   modelValue?: string;
   /** 非受控时的初始值。 */
@@ -29,6 +30,15 @@ export type RadioGroupProps = {
   required?: boolean;
   orientation?: RadioGroupOrientation;
 };
+
+/*
+ * 公开类型：连同原生 <div> 的属性一起接受，id / role / style / aria-* / 事件都有补全。
+ * data-* 不在 Vue 的 HTMLAttributes 里，单独补一个模板字符串索引。
+ */
+export type RadioGroupProps = RadioGroupOwnProps &
+  Omit<HTMLAttributes, "onChange" | "defaultValue"> & {
+    [key: `data-${string}`]: unknown;
+  };
 </script>
 
 <script setup lang="ts">
@@ -50,9 +60,13 @@ export type RadioGroupProps = {
  */
 import { computed, nextTick, provide, ref, useId } from "vue";
 import { useControllableState } from "../../composables/useControllableState";
-import { useFieldContext } from "../../composables/useField";
+import {
+  FIELD_KEY,
+  useFieldContext,
+  type FieldContext,
+} from "../../composables/useField";
 
-const props = withDefaults(defineProps<RadioGroupProps>(), {
+const props = withDefaults(defineProps<RadioGroupOwnProps>(), {
   orientation: "vertical",
   disabled: undefined,
   required: undefined,
@@ -69,6 +83,7 @@ const field = computed(() => fieldRef?.value);
 const autoName = useId();
 const groupName = computed(() => props.name ?? autoName);
 const groupEl = ref<HTMLDivElement>();
+defineExpose({ el: groupEl });
 
 const [current, setCurrent] = useControllableState<string | undefined>({
   value: () => props.modelValue,
@@ -88,13 +103,18 @@ function select(next: string) {
   nextTick(syncRadios);
 }
 
-/* 把每个原生单选的 checked 对齐当前值；受控外部拒绝更新时也保持画面一致 */
+/*
+ * 把每个原生单选的 checked 对齐当前值；受控外部拒绝更新时也保持画面一致。
+ * 只碰本组同一 name 的 radio：嵌套组和别的独立单选不会被外层改回去。
+ */
 function syncRadios() {
   const node = groupEl.value;
   if (!node) return;
   for (const input of node.querySelectorAll<HTMLInputElement>(
     'input[type="radio"]',
   )) {
+    if (input.name !== groupName.value) continue;
+    if (input.closest('[role="radiogroup"]') !== node) continue;
     input.checked = input.value === current.value;
   }
 }
@@ -115,6 +135,21 @@ provide(
     invalid: invalid.value,
   })),
 );
+
+/*
+ * Field 的标签、帮助和错误已经落在组根上；组里的 Radio 再读一遍会把同一个 id
+ * 和同一段 aria-describedby 重复到每个选项（参考 Radio.tsx:146-153 也不给 input）。
+ * 只覆盖后代看到的字段上下文，Field 本身和单独使用的 Radio 不受影响。
+ */
+if (fieldRef) {
+  provide(
+    FIELD_KEY,
+    computed<FieldContext>(() => {
+      const context = field.value as FieldContext;
+      return { ...context, controlId: undefined, describedBy: undefined };
+    }),
+  );
+}
 </script>
 
 <template>

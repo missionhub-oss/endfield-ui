@@ -1,11 +1,19 @@
 <script lang="ts">
 /*
  * SelectGroup 的公开类型。
+ *
+ * 组根节点接受普通 div 属性（id、class、data-*、aria-*、事件）；
+ * style 不开放，位置由组件自己管理。
  */
-export type SelectGroupProps = {
-  /** 分组的小标题。 */
-  label: string;
+import type { HTMLAttributes } from "vue";
+
+type SelectGroupOwnProps = {
+  /** 分组的小标题；图标、徽标等复杂内容改用 #label 插槽。 */
+  label?: string;
 };
+
+export type SelectGroupProps = SelectGroupOwnProps &
+  Omit<HTMLAttributes, "style">;
 </script>
 
 <script setup lang="ts">
@@ -18,16 +26,25 @@ export type SelectGroupProps = {
  *     <SelectItem value="ridge">北岭</SelectItem>
  *   </SelectGroup>
  *
+ *   <SelectGroup>
+ *     <template #label>已勘探 <Badge>3</Badge></template>
+ *     ...
+ *   </SelectGroup>
+ *
  * 读屏会把这组选项读成“已勘探”组；小标题本身不可聚焦。
  */
 import { SelectGroup as RekaSelectGroup, SelectLabel } from "reka-ui";
 
-defineProps<SelectGroupProps>();
+defineOptions({ inheritAttrs: false });
+
+defineProps<SelectGroupOwnProps>();
 </script>
 
 <template>
-  <RekaSelectGroup class="ef-select__group">
-    <SelectLabel class="ef-select__group-label">{{ label }}</SelectLabel>
+  <RekaSelectGroup v-bind="$attrs" class="ef-select__group">
+    <SelectLabel class="ef-select__group-label">
+      <slot name="label">{{ label }}</slot>
+    </SelectLabel>
     <slot />
   </RekaSelectGroup>
 </template>

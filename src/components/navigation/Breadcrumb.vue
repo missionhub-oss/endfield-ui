@@ -160,6 +160,8 @@ const BreadcrumbNodes = defineComponent({
   gap: 0.5rem;
   min-width: 0;
   font-size: var(--ef-text-sm);
+  /* 参考 text-sm 的字号行高是 14px / 1.4，重置里的 1.5 会让整条路径偏高 */
+  line-height: 1.4;
 }
 
 .ef-breadcrumb__root {
@@ -182,6 +184,11 @@ const BreadcrumbNodes = defineComponent({
   align-items: baseline;
   gap: 0.5rem;
   min-width: 0;
+}
+
+/* 参考里省略号那一项用居中，按钮的行盒不会把斜杠顶偏 */
+.ef-breadcrumb__item--ellipsis {
+  align-items: center;
 }
 
 .ef-breadcrumb__separator {

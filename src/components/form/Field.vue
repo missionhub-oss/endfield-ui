@@ -13,19 +13,32 @@
  *   </Field>
  *
  * 错误说明有值时自动进入错误态，并把 aria-invalid 传给里面的控件。
+ * label / help / error 可以放字符串，也可以放任意节点（强调、链接、Kbd）。
  */
-import { computed, provide, ref, useId, watch } from "vue";
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  onBeforeUnmount,
+  provide,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+  type PropType,
+  type VNodeChild,
+} from "vue";
 import { StatusDanger } from "../../icons/StatusDanger";
 import { FIELD_KEY, type FieldContext } from "../../composables/useField";
 
 const props = withDefaults(
   defineProps<{
     /** 标签，在控件上方。不要用占位文字代替它。 */
-    label: string;
+    label: VNodeChild;
     /** 帮助文字，在控件下方。 */
-    help?: string;
+    help?: VNodeChild;
     /** 错误说明：写“哪里不对、怎么改”。有值即为错误态。 */
-    error?: string;
+    error?: VNodeChild;
     /** 必填：标签后加一个小菱形，并交给里面的控件。 */
     required?: boolean;
     /** 禁用：标签变浅，并交给里面的控件。 */
@@ -38,14 +51,28 @@ const props = withDefaults(
   { required: false, disabled: false, group: false },
 );
 
+/* 一层壳，把 VNodeChild 原样画出来；模板里不能直接插值节点 */
+const FieldContent = defineComponent({
+  name: "FieldContent",
+  props: {
+    node: { type: null as unknown as PropType<VNodeChild>, required: true },
+  },
+  setup(contentProps) {
+    return () => contentProps.node;
+  },
+});
+
 const baseId = useId();
 const id = computed(() => props.controlId ?? `${baseId}-control`);
 const labelId = `${baseId}-label`;
 const helpId = `${baseId}-help`;
 const errorId = `${baseId}-error`;
 
-const hasError = computed(() => props.error !== undefined && props.error !== "");
-const hasHelp = computed(() => props.help !== undefined && props.help !== "");
+/* 和参考一致：空字符串也算“有”，错误态或 6px 空行照常保留 */
+const present = (value: VNodeChild) =>
+  value !== undefined && value !== null && value !== false;
+const hasError = computed(() => present(props.error));
+const hasHelp = computed(() => present(props.help));
 const describedBy = computed(
   () =>
     [hasError.value && errorId, hasHelp.value && helpId]
@@ -53,14 +80,81 @@ const describedBy = computed(
       .join(" ") || undefined,
 );
 
-/* 错误撤掉时先收起再卸载；收起期间画最后一句，不会“啪”地空掉 */
-const lastError = ref(props.error ?? "");
+/* --- 错误说明的收放：退场中保留节点，收完才卸载 ---------------------- */
+
+const errorMounted = ref(hasError.value); // 一上来就带着错误的直接静止显示
+const errorLeaving = ref(false);
+const errorEntered = ref(false); // 载入时的不播进场，后来出现的才从 0 高度长出来
+const errorNode = ref<HTMLElement | null>(null);
+let cancelWait: (() => void) | undefined;
+
+/* 循环动画等不到头，不等 */
+const ends = (animation: Animation) =>
+  animation.effect?.getComputedTiming().iterations !== Infinity;
+
+/** 等元素上正在跑的、有尽头的过渡与动画走完；没有就当场调。 */
+function afterMotion(node: Element | null, done: () => void): () => void {
+  let live = true;
+  const finish = () => {
+    if (live) done();
+  };
+  const running =
+    typeof node?.getAnimations === "function" ? node.getAnimations().filter(ends) : [];
+  if (running.length === 0) {
+    finish();
+  } else {
+    void Promise.allSettled(running.map((animation) => animation.finished)).then(finish);
+  }
+  return () => {
+    live = false;
+  };
+}
+
+/* 撤掉之后先收起、再卸载。收的时候 error 已经空了，画的是最后那一句 */
+const lastError = shallowRef<VNodeChild>(props.error);
 watch(
   () => props.error,
   (next) => {
-    if (next) lastError.value = next;
+    if (present(next)) lastError.value = next;
   },
 );
+
+const errorContent = computed(() => (hasError.value ? props.error : lastError.value));
+
+watch(hasError, async (isError) => {
+  if (isError) {
+    if (!errorMounted.value) {
+      errorEntered.value = true;
+      errorMounted.value = true;
+    }
+    // 收到一半又出错：节点不卸载，撤掉 data-leaving，过渡从当前高度折回去
+    cancelWait?.();
+    cancelWait = undefined;
+    errorLeaving.value = false;
+    return;
+  }
+  if (!errorMounted.value) return;
+
+  errorLeaving.value = true;
+  await nextTick();
+  if (!errorLeaving.value) return; // 等这一拍的时候又出错了
+
+  const node = errorNode.value;
+  if (!node) {
+    errorMounted.value = false;
+    errorLeaving.value = false;
+    return;
+  }
+  cancelWait = afterMotion(node, () => {
+    cancelWait = undefined;
+    errorMounted.value = false;
+    errorLeaving.value = false;
+  });
+});
+
+onBeforeUnmount(() => {
+  cancelWait?.();
+});
 
 const context = computed<FieldContext>(() => ({
   controlId: props.group ? undefined : id.value,
@@ -84,21 +178,33 @@ provide(FIELD_KEY, context);
     class="ef-field ef-field--group"
   >
     <legend :id="labelId" class="ef-field__label">
-      {{ label }}
-      <span v-if="required" class="ef-field__required" aria-hidden="true" />
+      <FieldContent :node="label" />
+      <span
+        v-if="required"
+        class="ef-field__required"
+        data-required
+        aria-hidden="true"
+      />
     </legend>
     <div class="ef-field__group-body"><slot /></div>
-    <div v-if="hasHelp" :id="helpId" class="ef-field__help">{{ help }}</div>
-    <Transition name="ef-field-error">
-      <div v-if="hasError" class="ef-field__error-wrap">
-        <div class="ef-field__error-inner">
-          <p :id="errorId" class="ef-field__error" role="alert">
-            <StatusDanger :size="16" class="ef-field__error-icon" />
-            <span>{{ error || lastError }}</span>
-          </p>
-        </div>
+    <div
+      v-if="errorMounted"
+      ref="errorNode"
+      class="ef-field__error-wrap"
+      :data-leaving="errorLeaving ? '' : undefined"
+      :data-entered="errorEntered ? '' : undefined"
+      :aria-hidden="errorLeaving || undefined"
+    >
+      <div class="ef-field__error-inner">
+        <p :id="errorId" class="ef-field__error">
+          <StatusDanger :size="16" class="ef-field__error-icon" />
+          <span><FieldContent :node="errorContent" /></span>
+        </p>
       </div>
-    </Transition>
+    </div>
+    <p v-if="hasHelp" :id="helpId" class="ef-field__help">
+      <FieldContent :node="help" />
+    </p>
   </fieldset>
 
   <div
@@ -108,21 +214,33 @@ provide(FIELD_KEY, context);
     :data-disabled="disabled ? '' : undefined"
   >
     <label :id="labelId" :for="id" class="ef-field__label">
-      {{ label }}
-      <span v-if="required" class="ef-field__required" aria-hidden="true" />
+      <FieldContent :node="label" />
+      <span
+        v-if="required"
+        class="ef-field__required"
+        data-required
+        aria-hidden="true"
+      />
     </label>
     <slot />
-    <div v-if="hasHelp" :id="helpId" class="ef-field__help">{{ help }}</div>
-    <Transition name="ef-field-error">
-      <div v-if="hasError" class="ef-field__error-wrap">
-        <div class="ef-field__error-inner">
-          <p :id="errorId" class="ef-field__error" role="alert">
-            <StatusDanger :size="16" class="ef-field__error-icon" />
-            <span>{{ error || lastError }}</span>
-          </p>
-        </div>
+    <div
+      v-if="errorMounted"
+      ref="errorNode"
+      class="ef-field__error-wrap"
+      :data-leaving="errorLeaving ? '' : undefined"
+      :data-entered="errorEntered ? '' : undefined"
+      :aria-hidden="errorLeaving || undefined"
+    >
+      <div class="ef-field__error-inner">
+        <p :id="errorId" class="ef-field__error">
+          <StatusDanger :size="16" class="ef-field__error-icon" />
+          <span><FieldContent :node="errorContent" /></span>
+        </p>
       </div>
-    </Transition>
+    </div>
+    <p v-if="hasHelp" :id="helpId" class="ef-field__help">
+      <FieldContent :node="help" />
+    </p>
   </div>
 </template>
 
@@ -170,8 +288,23 @@ provide(FIELD_KEY, context);
 .ef-field__error-wrap {
   display: grid;
   grid-template-rows: 1fr;
+  opacity: 1;
   transition: grid-template-rows var(--ef-duration-fast) var(--ef-ease-standard),
     opacity var(--ef-duration-fast) var(--ef-ease-standard);
+}
+
+/* 收起期间画最后一句；这一截已经从 aria-describedby 断开，也对读屏隐藏 */
+.ef-field__error-wrap[data-leaving] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+/* 后来才出现的错误从 0 高度长出来；载入时就带着的不播这一遍 */
+@starting-style {
+  .ef-field__error-wrap[data-entered] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
 }
 
 .ef-field__error-inner { min-height: 0; overflow: hidden; }
@@ -193,20 +326,11 @@ provide(FIELD_KEY, context);
   overflow-wrap: anywhere;
 }
 
-.ef-field-error-enter-from,
-.ef-field-error-leave-to {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-
-.ef-field-error-enter-active,
-.ef-field-error-leave-active {
-  overflow: hidden;
-}
-
-/* 禁用：标签与帮助一起变浅 */
+/* 禁用：标签、帮助和必填记号一起变浅 */
 .ef-field[data-disabled] .ef-field__label,
 .ef-field[data-disabled] .ef-field__help { color: var(--ef-ink-disabled); }
+
+.ef-field[data-disabled] .ef-field__required { background: var(--ef-ink-disabled); }
 
 @media (forced-colors: active) {
   .ef-field__label,

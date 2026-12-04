@@ -1,14 +1,30 @@
 <script setup lang="ts">
 /*
- * PageHeader 演示：面包屑、返回、行动区、分隔线、吸顶、窄容器、长标题、入场。
- * 面包屑用普通 HTML 模拟，组件本身不 import 其他组的 Breadcrumb。
+ * PageHeader 演示：面包屑、返回、行动区、分隔线、吸顶、窄容器、长标题、统计、入场。
+ * 面包屑、页签、标签、统计都用库里的真实组件，和参考故事一致。
  */
-import { ref } from "vue";
+import { defineComponent, h, ref } from "vue";
 import Button from "../action/Button.vue";
+import Stat from "../display/Stat.vue";
+import Tab from "../display/Tab.vue";
+import TabList from "../display/TabList.vue";
+import Tabs from "../display/Tabs.vue";
+import Tag from "../display/Tag.vue";
+import Breadcrumb from "./Breadcrumb.vue";
+import BreadcrumbItem from "./BreadcrumbItem.vue";
 import PageHeader from "./PageHeader.vue";
 import PageHeaderBack from "./PageHeaderBack.vue";
 
 const run = ref(0);
+
+/* 演示用“路由链接”：把 attrs 原样交给 <a>，模拟参考里的 render 用法 */
+const DemoLink = defineComponent({
+  name: "DemoLink",
+  inheritAttrs: false,
+  setup(_, { attrs, slots }) {
+    return () => h("a", attrs, slots.default?.());
+  },
+});
 </script>
 
 <template>
@@ -22,13 +38,11 @@ const run = ref(0);
         divider
       >
         <template #breadcrumb>
-          <nav class="crumbs" aria-label="面包屑">
-            <ol>
-              <li><a href="#station">站点</a></li>
-              <li><a href="#seventh">第七勘探队</a></li>
-              <li aria-current="page">档案</li>
-            </ol>
-          </nav>
+          <Breadcrumb aria-label="面包屑">
+            <BreadcrumbItem href="#station">站点</BreadcrumbItem>
+            <BreadcrumbItem href="#seventh">第七勘探队</BreadcrumbItem>
+            <BreadcrumbItem current>档案</BreadcrumbItem>
+          </Breadcrumb>
         </template>
         <template #actions>
           <Button>导出</Button>
@@ -75,14 +89,40 @@ const run = ref(0);
     <section>
       <h3>下面一行放页签</h3>
       <PageHeader title="档案">
+        <template #breadcrumb>
+          <Breadcrumb aria-label="面包屑">
+            <BreadcrumbItem href="#station">站点</BreadcrumbItem>
+            <BreadcrumbItem href="#seventh">第七勘探队</BreadcrumbItem>
+            <BreadcrumbItem current>档案</BreadcrumbItem>
+          </Breadcrumb>
+        </template>
         <template #actions>
           <Button variant="action">新建记录</Button>
         </template>
-        <div class="tabs" role="tablist" aria-label="档案分类">
-          <button type="button" role="tab" aria-selected="true">全部</button>
-          <button type="button" role="tab" aria-selected="false">测绘</button>
-          <button type="button" role="tab" aria-selected="false">补给</button>
-          <button type="button" role="tab" aria-selected="false">影像</button>
+
+        <Tabs default-value="all">
+          <TabList aria-label="档案分类">
+            <Tab value="all">全部</Tab>
+            <Tab value="survey">测绘</Tab>
+            <Tab value="supply">补给</Tab>
+            <Tab value="film">影像</Tab>
+          </TabList>
+        </Tabs>
+      </PageHeader>
+    </section>
+
+    <section>
+      <h3>下面一行放统计</h3>
+      <PageHeader meta="// DISPATCH" divider>
+        <template #title>调度台<Tag size="sm" class="tag-inline">试运行</Tag></template>
+        <template #actions>
+          <Button>导出</Button>
+        </template>
+
+        <div class="stats">
+          <Stat label="IN TRANSIT" value="14" unit="批" size="lg" />
+          <Stat label="DELAYED" value="2" unit="批" />
+          <Stat label="LOAD" value="386" unit="件" />
         </div>
       </PageHeader>
     </section>
@@ -112,6 +152,13 @@ const run = ref(0);
           title="十月第二批"
           description="北区仓储站发出，三号管廊转运。"
         >
+          <template #breadcrumb>
+            <Breadcrumb aria-label="面包屑">
+              <BreadcrumbItem href="#station">站点</BreadcrumbItem>
+              <BreadcrumbItem href="#seventh">第七勘探队</BreadcrumbItem>
+              <BreadcrumbItem current>档案</BreadcrumbItem>
+            </Breadcrumb>
+          </template>
           <template #back>
             <PageHeaderBack href="#archive" aria-label="返回档案" />
           </template>
@@ -124,12 +171,36 @@ const run = ref(0);
     </section>
 
     <section>
+      <h3>返回的几种写法</h3>
+      <div class="stack">
+        <PageHeader title="按钮：自己处理点击">
+          <template #back><PageHeaderBack /></template>
+        </PageHeader>
+        <PageHeader title="链接：传 href">
+          <template #back>
+            <PageHeaderBack href="#archive" aria-label="返回档案" />
+          </template>
+        </PageHeader>
+        <PageHeader title="路由库的链接：传 as">
+          <template #back>
+            <PageHeaderBack :as="DemoLink" href="#archive" aria-label="返回档案" />
+          </template>
+        </PageHeader>
+        <PageHeader title="禁用：没有上一页可回">
+          <template #back><PageHeaderBack disabled /></template>
+        </PageHeader>
+        <PageHeader title="带字的 back 按钮">
+          <template #back>
+            <Button variant="back" href="#archive">档案</Button>
+          </template>
+        </PageHeader>
+      </div>
+    </section>
+
+    <section>
       <h3>吸顶</h3>
       <div class="frame" tabindex="0" role="region" aria-label="正文">
-        <PageHeader
-          sticky
-          title="十月第二批"
-        >
+        <PageHeader sticky title="十月第二批">
           <template #back>
             <PageHeaderBack href="#archive" aria-label="返回档案" />
           </template>
@@ -179,23 +250,12 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .stack { display: grid; gap: 2.5rem; }
-.crumbs { font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
-.crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.crumbs li { display: inline-flex; align-items: center; gap: 0.5rem; }
-.crumbs li + li::before { content: "/"; color: var(--ef-ink-tertiary); }
-.crumbs a:hover { color: var(--ef-ink); text-decoration: underline; text-underline-offset: 0.25rem; }
-.crumbs [aria-current="page"] { color: var(--ef-ink); font-weight: 700; }
-.tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--ef-line); }
-.tabs button {
-  padding: 0.5rem 0.75rem;
-  border-bottom: 2px solid transparent;
-  font-size: var(--ef-text-sm);
-  color: var(--ef-ink-secondary);
-}
-.tabs button[aria-selected="true"] { border-bottom-color: var(--ef-ink); color: var(--ef-ink); font-weight: 700; }
+.tag-inline { margin-left: 0.75rem; vertical-align: middle; }
+.stats { display: flex; flex-wrap: wrap; column-gap: 3rem; row-gap: 1.5rem; }
 .narrow { max-width: 36rem; }
 .tiny { width: 16rem; border: 1px dashed var(--ef-line-strong); padding: 0.75rem; }
 .frame { height: 20rem; overflow: auto; border: 1px solid var(--ef-line); padding-inline: 1rem; }
+.frame:focus-visible { outline: 2px solid var(--ef-focus); outline-offset: -2px; }
 .body-copy { display: grid; gap: 1rem; padding-block: 1.5rem; color: var(--ef-ink-secondary); font-size: var(--ef-text-sm); }
 .note { margin: 0; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
 </style>

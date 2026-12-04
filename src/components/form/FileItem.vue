@@ -3,6 +3,25 @@ import type { Component } from "vue";
 
 /* 上传状态：只是列出来 / 正在传 / 传完 / 失败。 */
 export type FileItemStatus = "uploading" | "done" | "error";
+
+/* 这些原生属性属于行本身：换成路由链接时也留在行根 */
+const ROOT_ATTRS = new Set<string>([
+  "accesskey", "autocapitalize", "autofocus", "contenteditable", "dir",
+  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
+  "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype",
+  "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "tabindex",
+  "title", "translate", "writingsuggestions",
+]);
+
+const isRootAttr = (name: string) =>
+  // RouterLink 的 ariaCurrentValue 恰好也是 aria- 开头，但它属于链接
+  name !== "aria-current-value" &&
+  (name === "class" ||
+    name === "style" ||
+    name.startsWith("data-") ||
+    name.startsWith("aria-") ||
+    name.startsWith("on") ||
+    ROOT_ATTRS.has(name));
 </script>
 
 <script setup lang="ts">
@@ -24,11 +43,17 @@ export type FileItemStatus = "uploading" | "done" | "error";
  *     @remove="..."
  *   />
  *   <FileItem name="交接单.pdf" href="/files/1" target="_blank" />
+ *   <FileItem as="RouterLink" to="/files/1" name="交接单.pdf" />
  *
  * 传了 removable 才有移除钮；传了 retryable 且在 error 状态时才多一个“重试”。
- * 文件名传 href 或 as 时变成链接。
+ * 文件名传 href 或 as 时变成链接；as 换元素时，to、replace 等路由参数交给链接，
+ * id、role、aria-*、事件、data-* 等行属性留在行根。
+ *
+ * 槽位：
+ *   #error     换掉 error 文字
+ *   #retry     换掉“重试”文字（可以放图标或组合内容）
  */
-import { computed } from "vue";
+import { computed, useAttrs } from "vue";
 import { Close } from "../../icons/Close";
 import { StatusDanger } from "../../icons/StatusDanger";
 import { StatusSuccess } from "../../icons/StatusSuccess";
@@ -83,6 +108,46 @@ const emit = defineEmits<{
   retry: [];
 }>();
 
+defineOptions({ inheritAttrs: false });
+
+const attrs = useAttrs();
+
+/* attrs 不是响应式对象：每次渲染现读，别放进 computed 缓存 */
+function restAttrs() {
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+}
+
+/*
+ * as 的路由链接在行里面：行自己的 DOM 属性留在行根，
+ * 只有 to、replace 等路由参数交给链接，否则路由器收不到目的地。
+ */
+function rootAttrs() {
+  if (props.as === undefined) return restAttrs();
+  return Object.fromEntries(
+    Object.entries(restAttrs()).filter(([name]) => isRootAttr(name)),
+  );
+}
+
+function linkAttrs() {
+  if (props.as === undefined) return {};
+  return Object.fromEntries(
+    Object.entries(restAttrs()).filter(([name]) => !isRootAttr(name)),
+  );
+}
+
+/* 只传 defined 的值：href=undefined 会盖掉链接组件自己算好的地址 */
+function linkBind() {
+  return {
+    ...linkAttrs(),
+    ...(props.href !== undefined ? { href: props.href } : {}),
+    ...(props.target !== undefined ? { target: props.target } : {}),
+    ...(props.rel !== undefined ? { rel: props.rel } : {}),
+    // 文件名截断时，悬停看全名
+    title: props.name,
+  };
+}
+
 const uploading = computed(() => props.status === "uploading");
 const failed = computed(() => props.status === "error");
 const isLink = computed(() => props.href !== undefined || props.as !== undefined);
@@ -106,8 +171,10 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
 
 <template>
   <div
+    v-bind="rootAttrs()"
     :data-status="status"
-    :class="['ef-file-item', { 'is-disabled': disabled }]"
+    :class="['ef-file-item', { 'is-disabled': disabled }, $attrs.class]"
+    :style="$attrs.style"
   >
     <!-- 扩展名是装饰：文件名本身已经说清楚了 -->
     <Tag
@@ -124,10 +191,7 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
       <component
         :is="linkTag"
         v-if="isLink"
-        :href="href"
-        :target="target"
-        :rel="rel"
-        :title="name"
+        v-bind="linkBind()"
         class="ef-file-item__link"
       >
         {{ name }}
@@ -156,7 +220,7 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
       class="ef-file-item__retry"
       @click="emit('retry')"
     >
-      {{ retryLabel }}
+      <slot name="retry">{{ retryLabel }}</slot>
     </button>
 
     <button
@@ -194,6 +258,7 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
   padding-left: 0.5rem;
   background: var(--ef-surface-muted);
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   color: var(--ef-ink);
 }
 
@@ -237,6 +302,7 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
   align-items: flex-start;
   gap: 0.25rem;
   font-size: var(--ef-text-xs);
+  line-height: 1.25;
   color: var(--ef-danger);
 }
 
@@ -257,6 +323,7 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
   flex-shrink: 0;
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
+  line-height: 1.25;
   color: var(--ef-ink-secondary);
   @include tabular;
 }
@@ -276,11 +343,6 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
   text-decoration: underline;
   text-underline-offset: 4px;
   @include focus-ring;
-}
-
-.ef-file-item__retry:disabled {
-  cursor: not-allowed;
-  color: var(--ef-ink-disabled);
 }
 
 /* 这一行和上下两行只隔 4px，焦点环画在里面，不被列表裁掉 */
@@ -315,7 +377,6 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
 }
 
 @media (forced-colors: active) {
-  .ef-file-item { border: 1px solid CanvasText; }
   .ef-file-item__error { color: CanvasText; }
   .ef-file-item__done { color: CanvasText; }
   .ef-file-item__remove:hover:not(:disabled) { outline: 1px solid ButtonText; }

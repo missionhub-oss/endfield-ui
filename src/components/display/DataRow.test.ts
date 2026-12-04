@@ -2,7 +2,7 @@
  * DataRow / DataRowList 的行为测试：表头、名值对齐、收藏切换、走势与色调。
  */
 import { mount } from "@vue/test-utils";
-import { h } from "vue";
+import { defineCustomElement, h, nextTick } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import DataRow from "./DataRow.vue";
 import DataRowList from "./DataRowList.vue";
@@ -19,6 +19,15 @@ function mountRows(rows: unknown, props: Record<string, unknown> = {}) {
     props: { label: "本周收支", columns, ...props },
     slots: { default: () => rows as never },
   });
+}
+
+function defineRowElement(tag: string) {
+  if (!customElements.get(tag)) {
+    customElements.define(
+      tag,
+      defineCustomElement(DataRow, { shadowRoot: false }),
+    );
+  }
 }
 
 describe("DataRowList", () => {
@@ -59,7 +68,7 @@ describe("DataRowList", () => {
 });
 
 describe("DataRow", () => {
-  it("收藏同时传 favorite 和 onFavoriteChange 才是按钮", async () => {
+  it("Vue 里收藏同时传 favorite 和 onFavoriteChange 才是按钮", async () => {
     const onFavoriteChange = vi.fn();
     const wrapper = mountRows([
       h(DataRow, {
@@ -74,7 +83,78 @@ describe("DataRow", () => {
     expect(button.attributes("aria-label")).toBe("收藏钢材");
     expect(button.attributes("aria-pressed")).toBe("false");
     await button.trigger("click");
+    expect(onFavoriteChange).toHaveBeenCalledTimes(1);
     expect(onFavoriteChange).toHaveBeenCalledWith(true);
+    /* emitted() 按组件 uid 记录；这里要读 DataRow 自己，DataRowList 根上看不到 */
+    expect(wrapper.getComponent(DataRow).emitted("favorite-change")).toEqual([
+      [true],
+    ]);
+  });
+
+  it("原生自定义元素只监听 favorite-change 也渲染按钮并派发事件", async () => {
+    const tag = "ef-data-row-test-favorite-event";
+    defineRowElement(tag);
+
+    const host = document.createElement(tag) as HTMLElement & {
+      favorite: boolean;
+    };
+    /* 原生页面写的是 <ef-data-row favorite>：布尔属性靠 Vue 的 Boolean 转换 */
+    host.setAttribute("favorite", "");
+    const seen: boolean[] = [];
+    host.addEventListener("favorite-change", (event) => {
+      const next = (event as CustomEvent<[boolean]>).detail[0]!;
+      seen.push(next);
+      /* 原生侧回写属性，按钮状态才会跟着事件走 */
+      host.favorite = next;
+    });
+
+    document.body.append(host);
+    await nextTick();
+
+    const button = host.querySelector<HTMLButtonElement>(
+      ".ef-data-row__favorite",
+    );
+    expect(button).not.toBeNull();
+    expect(button?.getAttribute("aria-pressed")).toBe("true");
+
+    button?.click();
+    await nextTick();
+
+    expect(seen).toEqual([false]);
+    expect(button?.getAttribute("aria-pressed")).toBe("false");
+
+    host.remove();
+    await nextTick();
+  });
+
+  it("原生自定义元素设置 onFavoriteChange 属性时直接调用回调", async () => {
+    const tag = "ef-data-row-test-favorite-callback";
+    defineRowElement(tag);
+
+    const host = document.createElement(tag) as HTMLElement & {
+      favorite: boolean;
+      onFavoriteChange?: (favorite: boolean) => void;
+    };
+    host.favorite = false;
+    const onFavoriteChange = vi.fn();
+    host.onFavoriteChange = onFavoriteChange;
+
+    document.body.append(host);
+    await nextTick();
+
+    const button = host.querySelector<HTMLButtonElement>(
+      ".ef-data-row__favorite",
+    );
+    expect(button).not.toBeNull();
+
+    button?.click();
+    await nextTick();
+
+    expect(onFavoriteChange).toHaveBeenCalledTimes(1);
+    expect(onFavoriteChange).toHaveBeenCalledWith(true);
+
+    host.remove();
+    await nextTick();
   });
 
   it("只传 favorite 时是静态标记，读屏补一句“已收藏”", () => {
@@ -98,7 +178,10 @@ describe("DataRow", () => {
     const row = wrapper.get(".ef-data-row");
     expect(row.attributes("data-tone")).toBe("danger");
     expect(wrapper.get(".ef-data-row__value").text()).toBe("−212");
-    expect(wrapper.find(".ef-data-row__spark .is-danger").exists()).toBe(true);
+    const spark = wrapper.get(".ef-data-row__spark");
+    expect(spark.attributes("data-tone")).toBe("danger");
+    expect(spark.attributes("data-variant")).toBe("area");
+    expect(spark.attributes("focusable")).toBe("false");
   });
 
   it("类目色条通过 CSS 变量交给样式层", () => {
@@ -111,7 +194,12 @@ describe("DataRow", () => {
     ]);
     const row = wrapper.get(".ef-data-row");
     expect(row.attributes("style")).toContain("--data-row-category");
-    expect(row.find(".ef-data-row__category").exists()).toBe(true);
+    expect(row.find("[data-category]").exists()).toBe(true);
+  });
+
+  it("收藏和 favorite 都没传时不画收藏圆", () => {
+    const wrapper = mountRows([h(DataRow, { name: "钢材", value: "+128" })]);
+    expect(wrapper.find(".ef-data-row__dot").exists()).toBe(false);
   });
 
   it("系列不足两个点时不画走势图", () => {

@@ -11,6 +11,8 @@
  *
  * 读屏只读终值；终值一直在，滚的时候只是看不见。宽度由终值占着，
  * 服务端、打印、减少动态效果下都直接是终值。
+ *
+ * 组件上的 ref 拿到的是实例：根节点在 `root`（或 `$el`）上。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -106,15 +108,8 @@ function syncReduced() {
   reduced.value = media?.matches ?? false;
 }
 
-onMounted(() => {
-  mounted.value = true;
-
-  if (typeof window.matchMedia === "function") {
-    media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    reduced.value = media.matches;
-    media.addEventListener?.("change", syncReduced);
-  }
-
+function startObserving() {
+  if (observer || inView.value) return;
   const node = root.value;
   if (!node) return;
   if (typeof IntersectionObserver === "undefined") {
@@ -126,18 +121,47 @@ onMounted(() => {
       if (entries.some((entry) => entry.isIntersecting)) {
         inView.value = true;
         observer?.disconnect();
+        observer = undefined;
       }
     },
     { threshold: 0 },
   );
   observer.observe(node);
+}
+
+function stopObserving() {
+  observer?.disconnect();
+  observer = undefined;
+}
+
+/* 只在要滚的时候观察：animate=false、减少动态效果下不建观察器，和参考一致 */
+watch(
+  rolling,
+  (isRolling) => {
+    if (isRolling) startObserving();
+    else stopObserving();
+  },
+  { flush: "post" },
+);
+
+onMounted(() => {
+  mounted.value = true;
+
+  if (typeof window.matchMedia === "function") {
+    media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    reduced.value = media.matches;
+    media.addEventListener?.("change", syncReduced);
+  }
 });
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
-  observer?.disconnect();
+  stopObserving();
   media?.removeEventListener?.("change", syncReduced);
 });
+
+/* Vue 的模板 ref 拿到的是组件实例，把根节点单独露出来 */
+defineExpose({ root });
 </script>
 
 <template>
@@ -167,7 +191,6 @@ onBeforeUnmount(() => {
 .ef-rolling-number__moving {
   position: absolute;
   inset: 0;
-  white-space: nowrap;
 }
 
 /* 滚的时候终值只是看不见，不占位之外也不影响布局 */

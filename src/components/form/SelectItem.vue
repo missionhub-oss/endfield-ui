@@ -26,7 +26,7 @@ export const SELECT_PANEL_KEY: InjectionKey<ComputedRef<SelectPanelVariant>> =
  * 多选时行首出现一个小方格；单选时当前项整行浅底、左缘一条墨线。
  */
 import { computed, inject } from "vue";
-import { SelectItem as RekaSelectItem } from "reka-ui";
+import { SelectItem as RekaSelectItem, SelectItemText } from "reka-ui";
 import { Check } from "../../icons/Check";
 
 withDefaults(
@@ -63,7 +63,7 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
       </span>
     </span>
 
-    <span class="ef-select__item-text"><slot /></span>
+    <SelectItemText class="ef-select__item-text"><slot /></SelectItemText>
   </RekaSelectItem>
 </template>
 
@@ -88,13 +88,13 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
     color: var(--ef-ink-disabled);
   }
 
-  /* 指针经过或键盘走到：5% 墨底 */
+  /* 指针经过或键盘走到：5% 墨底；多选的已选项也要保留这个反馈 */
   &[data-highlighted] {
     background: color-mix(in srgb, var(--ef-ink) 5%, transparent);
   }
 
-  /* 当前项（单选）：浅底 + 左缘 3px 墨线 */
-  &[data-state="checked"] {
+  /* 当前项（单选）：浅底 + 左缘 3px 墨线；多选不套这一套 */
+  &:not(.is-multiple)[data-state="checked"] {
     background: var(--ef-surface-muted);
     font-weight: 500;
 
@@ -108,9 +108,8 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
     }
   }
 
-  /* 多选：选中只是加粗，不动底色 */
+  /* 多选：选中只是加粗，行首的小方格说哪些选了；底色留给高亮 */
   &.is-multiple[data-state="checked"] {
-    background: transparent;
     font-weight: 500;
 
     &::before {
@@ -146,7 +145,8 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
   border: 2px solid var(--ef-line-strong);
   background: var(--ef-surface-sunken);
   color: var(--ef-accent-ink-inverse);
-  transition: background-color var(--ef-duration-fast) var(--ef-ease-standard),
+  transition: color var(--ef-duration-fast) var(--ef-ease-standard),
+    background-color var(--ef-duration-fast) var(--ef-ease-standard),
     border-color var(--ef-duration-fast) var(--ef-ease-standard);
 }
 
@@ -161,8 +161,32 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
   color: var(--ef-ink-disabled);
 }
 
+/* 菱形方案：方格缩到 12px 转 45°，已选只靠实心，不画对勾 */
+[data-choice="diamond"] .ef-select__check-box {
+  width: 0.75rem;
+  height: 0.75rem;
+  rotate: 45deg;
+}
+
+[data-choice="diamond"] .ef-select__check-box svg {
+  display: none;
+}
+
+/* 菱形里“已选”只靠实心表达，禁用了也要保持实心 */
+[data-choice="diamond"] .ef-select__item[data-disabled]
+  .ef-select__check[data-checked] .ef-select__check-box {
+  border-color: var(--ef-ink-disabled);
+  background: var(--ef-ink-disabled);
+}
+
+/* strong 面板：悬停只提亮一档；当前项（单选）才铺整行黄底墨字 */
+.ef-select__panel[data-variant="strong"] .ef-select__item[data-highlighted] {
+  background: color-mix(in srgb, var(--ef-ink) 5%, transparent);
+}
+
 /* strong 面板：当前项整行黄底墨字，焦点环换成压得住黄底的颜色、往里收 */
-:global(.ef-select__panel[data-variant="strong"]) .ef-select__item[data-state="checked"] {
+.ef-select__panel[data-variant="strong"]
+  .ef-select__item:not(.is-multiple)[data-state="checked"] {
   background: var(--ef-action);
   color: var(--ef-on-action);
 
@@ -176,17 +200,20 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
   }
 }
 
-:global(.ef-select__panel[data-variant="strong"]) .ef-select__item[data-highlighted] {
-  background: var(--ef-action-pressed);
-}
-
-:global(.ef-select__panel[data-variant="strong"]) .ef-select__item[data-disabled] {
+.ef-select__panel[data-variant="strong"] .ef-select__item[data-disabled] {
   color: var(--ef-ink-disabled);
 }
 
 @media (forced-colors: active) {
-  /* 底色会被系统换掉：当前项改成左缘一条系统“选中”色竖条 */
-  .ef-select__item[data-state="checked"]::before {
+  /* 底色会被系统换掉：单选的当前项改成左缘一条系统“选中”色竖条 */
+  .ef-select__item:not(.is-multiple)[data-state="checked"]::before {
+    display: block;
+    background: Highlight;
+  }
+
+  /* strong 平时不画竖条，高对比下和 plain 一样补上 */
+  .ef-select__panel[data-variant="strong"]
+    .ef-select__item:not(.is-multiple)[data-state="checked"]::before {
     display: block;
     background: Highlight;
   }
@@ -200,6 +227,20 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
+  }
+
+  /* 禁用优先：已选格也只取灰色，不再画成可用的“选中”色 */
+  .ef-select__item[data-disabled] .ef-select__check[data-checked] .ef-select__check-box {
+    border-color: GrayText;
+    background: Canvas;
+    color: GrayText;
+  }
+
+  /* 菱形已选在禁用时保持实心，用灰色表达 */
+  [data-choice="diamond"] .ef-select__item[data-disabled]
+    .ef-select__check[data-checked] .ef-select__check-box {
+    border-color: GrayText;
+    background: GrayText;
   }
 
   .ef-select__item[data-disabled] {

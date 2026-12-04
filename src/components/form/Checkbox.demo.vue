@@ -32,6 +32,8 @@ function setAll(next: boolean | undefined) {
     <Checkbox disabled>禁用且未选</Checkbox>
     <Checkbox disabled :model-value="true">禁用且已选</Checkbox>
     <Checkbox invalid>错误态</Checkbox>
+    <Checkbox indeterminate invalid>半选且错误</Checkbox>
+    <Checkbox disabled invalid>禁用且错误</Checkbox>
 
     <div class="group" role="group" aria-label="通知方式">
       <Checkbox v-model="mail" value="mail">邮件</Checkbox>
@@ -54,8 +56,18 @@ function setAll(next: boolean | undefined) {
     </div>
 
     <div class="group" data-choice="diamond">
-      <Checkbox :model-value="true">菱形方案 B / 已选</Checkbox>
       <Checkbox>菱形方案 B / 未选</Checkbox>
+      <Checkbox disabled>菱形方案 B / 未选且禁用</Checkbox>
+      <Checkbox :model-value="true">菱形方案 B / 已选</Checkbox>
+      <Checkbox :model-value="true" disabled>菱形方案 B / 已选且禁用</Checkbox>
+      <Checkbox indeterminate>菱形方案 B / 半选</Checkbox>
+      <Checkbox invalid>菱形方案 B / 错误</Checkbox>
+    </div>
+
+    <div class="bare">
+      <Checkbox aria-label="选择此行" />
+      <Checkbox aria-label="选择此行（已选）" :model-value="true" />
+      <Checkbox aria-label="选择此行（半选）" indeterminate />
     </div>
   </div>
 </template>
@@ -64,4 +76,5 @@ function setAll(next: boolean | undefined) {
 .demo { display: grid; gap: 0.25rem; }
 .group { display: flex; flex-direction: column; align-items: flex-start; }
 .narrow { width: 16rem; }
+.bare { display: flex; gap: 0.5rem; }
 </style>

@@ -20,9 +20,10 @@ export type EmptyStateLevel = 2 | 3 | 4 | 5 | 6;
  *   </EmptyState>
  *
  * icon 不传是默认的取景角 + 准星；传 null 去掉；#icon 插槽优先。
+ * 自定义图形按它自己的尺寸显示，默认图形固定 56px。
  * title / description 都可以用插槽替换。
  */
-import { computed } from "vue";
+import { computed, getCurrentInstance } from "vue";
 
 const props = withDefaults(
   defineProps<{
@@ -43,6 +44,17 @@ const props = withDefaults(
 );
 
 const heading = computed(() => `h${props.level}` as const);
+
+/*
+ * 说明和行动只有有内容时才落 DOM；原生自定义元素把插槽编译成 <slot> 占位，
+ * $slots 读不到内容，那边保留容器，交给 :empty 收口。
+ */
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
+);
+/* icon 不传走默认图形，传 null 去掉；#icon 插槽在模板里补 */
+const showGraphic = computed(() => props.icon !== null);
 </script>
 
 <template>
@@ -53,9 +65,13 @@ const heading = computed(() => `h${props.level}` as const);
     ]"
   >
     <!-- 取景角 + 准星：图鉴用它表示“未获得”，空状态沿用这个符号 -->
-    <div aria-hidden="true" class="ef-empty-state__graphic">
+    <div
+      v-if="showGraphic || $slots.icon"
+      aria-hidden="true"
+      class="ef-empty-state__graphic"
+    >
       <slot name="icon">
-        <component :is="icon" v-if="icon" :size="56" />
+        <component :is="icon" v-if="icon" />
         <svg
           v-else-if="icon === undefined"
           width="56"
@@ -78,13 +94,16 @@ const heading = computed(() => `h${props.level}` as const);
       <slot name="title"><template v-if="title">{{ title }}</template></slot>
     </component>
 
-    <p class="ef-empty-state__description">
+    <p
+      v-if="description || $slots.description || isCustomElement"
+      class="ef-empty-state__description"
+    >
       <slot name="description"><template v-if="description">{{ description }}</template></slot>
     </p>
 
     <slot />
 
-    <div class="ef-empty-state__action">
+    <div v-if="$slots.action || isCustomElement" class="ef-empty-state__action">
       <slot name="action" />
     </div>
   </div>
@@ -109,6 +128,7 @@ const heading = computed(() => `h${props.level}` as const);
   animation: ef-fade-in var(--ef-duration-base) var(--ef-ease-exit) both;
 }
 
+/* 原生自定义元素的插槽晚到，没内容时用 :empty 把留下的占位收掉 */
 .ef-empty-state__graphic:empty,
 .ef-empty-state__description:empty,
 .ef-empty-state__action:empty { display: none; }
@@ -118,15 +138,18 @@ const heading = computed(() => `h${props.level}` as const);
   color: var(--ef-ink-tertiary);
 }
 
+/* 行高跟着参考的 text-base / text-sm 字阶走，不继承 reset 的 1.5 */
 .ef-empty-state__title {
   font-size: var(--ef-text-base);
   font-weight: 500;
+  line-height: 1.6;
 }
 
 .ef-empty-state__description {
   max-width: 40ch;
   margin-top: 0.25rem;
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   color: var(--ef-ink-secondary);
 }
 

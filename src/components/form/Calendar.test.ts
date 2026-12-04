@@ -81,6 +81,13 @@ describe("Calendar", () => {
     expect(day(wrapper, TODAY).element.closest("[role=gridcell]")?.getAttribute("aria-selected")).toBe("false");
   });
 
+  it("重复点已经选中的单日：等值短路，不再多发 change 与 v-model", async () => {
+    const wrapper = October({ defaultValue: TODAY });
+    await day(wrapper, TODAY).trigger("click");
+    expect(wrapper.emitted("change")).toBeUndefined();
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+  });
+
   it("默认显示选中那一天所在的月份；整个网格只有一个 Tab 停靠点", () => {
     const wrapper = October({ defaultValue: "2027-02-14" });
     expect(title(wrapper).text()).toBe("2027年2月");
@@ -274,6 +281,21 @@ describe("Calendar · 选一段", () => {
     await day(wrapper, "2026-10-16").trigger("click");
     expect(wrapper.emitted("change")?.at(-1)).toEqual([["2026-10-13", "2026-10-16"]]);
     expect(selected(wrapper)).toHaveLength(4);
+  });
+
+  it("同一段再确认一次：仍然发 change（DateRangePicker 靠它关面板），画面不抖", async () => {
+    const wrapper = range({ defaultValue: ["2026-10-13", "2026-10-16"] });
+    await day(wrapper, "2026-10-13").trigger("click");
+    await day(wrapper, "2026-10-16").trigger("click");
+    expect(wrapper.emitted("change")).toHaveLength(1);
+
+    // 重开面板再点同样两天：参考每次都是新数组，不会按内容去重
+    await day(wrapper, "2026-10-13").trigger("click");
+    await day(wrapper, "2026-10-16").trigger("click");
+    expect(wrapper.emitted("change")).toHaveLength(2);
+    expect(wrapper.emitted("change")?.at(-1)).toEqual([["2026-10-13", "2026-10-16"]]);
+    expect(selected(wrapper)).toEqual(["2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16"]);
+    expect(wrapper.find("[data-preview]").exists()).toBe(false);
   });
 
   it("后点的那天更早：自动排成先后", async () => {

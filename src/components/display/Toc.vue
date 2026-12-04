@@ -1,11 +1,14 @@
 <script lang="ts">
-import type { InjectionKey, Ref } from "vue";
+import type { InjectionKey, Ref, VNodeChild } from "vue";
 
 export type TocLevel = 1 | 2 | 3;
 
+/** 小标可以是纯文本，也可以是一段节点 */
+export type TocTitle = VNodeChild;
+
 export type TocProps = {
   /** 列表上面的一行小标。有它时目录以它命名。 */
-  title?: string;
+  title?: TocTitle;
   /**
    * 视口上沿往下让多少像素才算“到了”。页面有吸顶页头时传页头的高度，
    * 并给各节标题加同样大小的 scroll-mt。
@@ -42,12 +45,14 @@ export const tocContextKey: InjectionKey<TocContext> = Symbol("ef-toc");
  * 当前项由 IntersectionObserver 盯着各节的顶边，滚到底时取最后一节；
  * 点一项仍然是点一个锚点链接，地址、后退、scroll-mt 都是浏览器原生的那一套。
  * 这里只让这一次跳转滚得平滑（系统开了“减少动态效果”时照旧直接跳）。
+ * 组件的模板 ref 上另外露出根元素：const toc = ref(); toc.value.root 就是 <nav>。
  */
 import {
   computed,
   nextTick,
   onBeforeUnmount,
   onMounted,
+  onUpdated,
   provide,
   ref,
   useId,
@@ -69,6 +74,9 @@ const SETTLE_MS = 150;
 const navRef = ref<HTMLElement | null>(null);
 const listRef = ref<HTMLUListElement | null>(null);
 const titleId = useId();
+
+/* Vue 的模板 ref 拿到的是组件实例：把根节点单独露出来。 */
+defineExpose({ root: navRef });
 
 const spied = ref<string | null>(null);
 const pinned = ref<string | null>(null);
@@ -277,6 +285,14 @@ watch(pinned, (value, _previous, onCleanup) => {
 
 let lastIndicatorItem: Element | null = null;
 
+/*
+ * 目录自己认定的当前项。不要查 [aria-current]：路由链接组件也会给自己写
+ * aria-current="page"，会把粗条抢到不属于 Toc 当前节的那一项上。
+ */
+function currentItem(root: HTMLElement) {
+  return root.querySelector<HTMLElement>(".is-current");
+}
+
 function clearIndicator(list: HTMLElement) {
   if (list.dataset.indicator === undefined) return;
   delete list.dataset.indicator;
@@ -288,7 +304,7 @@ function placeIndicator() {
   const list = listRef.value;
   if (!list) return;
 
-  const item = list.querySelector<HTMLElement>("[aria-current]");
+  const item = currentItem(list);
   if (!item) {
     list.dataset.indicator = "off";
     lastIndicatorItem = null;
@@ -345,7 +361,7 @@ function keepActiveVisible() {
   const nav = navRef.value;
   if (!nav || active.value === null) return;
   if (nav.scrollHeight <= nav.clientHeight + 1) return;
-  const link = nav.querySelector<HTMLElement>("[aria-current]");
+  const link = currentItem(nav);
   if (!link) return;
   const box = nav.getBoundingClientRect();
   const rect = link.getBoundingClientRect();
@@ -356,17 +372,32 @@ function keepActiveVisible() {
 }
 
 let indicatorObserver: ResizeObserver | undefined;
+let watchedIndicator: Element[] = [];
 
 function watchIndicator() {
   const list = listRef.value;
   if (!list || typeof ResizeObserver === "undefined") return;
+  const next = [list, ...Array.from(list.children)];
+  if (
+    indicatorObserver &&
+    next.length === watchedIndicator.length &&
+    next.every((element, index) => element === watchedIndicator[index])
+  ) {
+    return;
+  }
   indicatorObserver?.disconnect();
   indicatorObserver = new ResizeObserver(() => placeIndicator());
-  indicatorObserver.observe(list);
-  for (const child of Array.from(list.children)) {
-    indicatorObserver.observe(child);
-  }
+  for (const element of next) indicatorObserver.observe(element);
+  watchedIndicator = next;
 }
+
+// 每一次更新后重新量：纯顺序交换不会挂载/卸载，也不会改尺寸，别的钩子都看不到
+onUpdated(() => {
+  void nextTick(() => {
+    placeIndicator();
+    watchIndicator();
+  });
+});
 
 watch(
   active,
@@ -393,13 +424,25 @@ watch(
 /* --- 对外事件 ------------------------------------------------------ */
 
 const reported = ref<string | null>(null);
-watch(active, (value) => {
-  if (reported.value === value) return;
-  reported.value = value;
-  emit("active-change", value);
-});
+watch(
+  active,
+  (value) => {
+    if (reported.value === value) return;
+    reported.value = value;
+    emit("active-change", value);
+  },
+  // DOM 提交之后再报：监听器同步读 aria-current 时读到的是这一项
+  { flush: "post" },
+);
 
-const hasTitle = computed(() => props.title !== undefined);
+const hasTitle = computed(
+  () =>
+    props.title !== undefined && props.title !== null && props.title !== false,
+);
+
+/* 标题允许直接传节点；用函数组件原样渲染，避免对象被插值成文本 */
+const TitleContent = () => props.title;
+
 const ariaLabel = computed(
   () => (props as unknown as { ariaLabel?: string }).ariaLabel,
 );
@@ -414,6 +457,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   teardown();
   indicatorObserver?.disconnect();
+  watchedIndicator = [];
   restoreScroll.value?.();
 });
 </script>
@@ -425,7 +469,9 @@ onBeforeUnmount(() => {
     :aria-label="ariaLabel ?? (hasTitle ? undefined : '本页目录')"
     :aria-labelledby="ariaLabel === undefined && hasTitle ? titleId : undefined"
   >
-    <p v-if="hasTitle" :id="titleId" class="ef-toc__title">{{ title }}</p>
+    <p v-if="hasTitle" :id="titleId" class="ef-toc__title">
+      <TitleContent />
+    </p>
 
     <!-- 引线：从头贯到尾的一条细线；当前项那一段是压在它上面的粗条 -->
     <ul ref="listRef" class="ef-toc__list">
@@ -436,7 +482,7 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .ef-toc {
-  line-height: 1.25;
+  line-height: 1.4;
   font-size: var(--ef-text-sm);
   color: var(--ef-ink);
 }
@@ -446,6 +492,8 @@ onBeforeUnmount(() => {
   padding-inline-start: 1rem;
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
+  line-height: 1.25;
+  font-feature-settings: "tnum" 1;
   color: var(--ef-ink-secondary);
 }
 
@@ -491,6 +539,11 @@ onBeforeUnmount(() => {
 
   &[data-indicator="on"]::after {
     opacity: 1;
+  }
+
+  /* 没有当前项时只淡出：下一次亮起来是原地出现，不是从上一个位置滑来 */
+  &[data-indicator="off"]::after {
+    transition: opacity var(--ef-duration-fast) var(--ef-ease-standard);
   }
 
   /* 第一次到位时不要从上一个位置滑过来 */

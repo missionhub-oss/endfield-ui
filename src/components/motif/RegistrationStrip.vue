@@ -1,6 +1,31 @@
 <script lang="ts">
+/*
+ * 公开类型：朝向与 rule 之外，原生 div 属性（id、aria-*、data-*、事件）
+ * 以及 Vue 的 class / style / key / ref 都在类型里；
+ * 运行时它们经 $attrs 直接落到根节点。
+ */
+import type { HTMLAttributes, VNodeProps } from "vue";
+
 /* 公开类型：朝向。 */
 export type RegistrationStripOrientation = "horizontal" | "vertical";
+
+/* 组件自己的 props；原生属性不声明成 prop，避免被从 $attrs 里摘掉。 */
+type RegistrationStripOwnProps = {
+  /** 横条默认；竖条贴标签组末尾。 */
+  orientation?: RegistrationStripOrientation;
+  /** 横条后面接一段灰线、撑满容器，用作名称下方的分隔线。 */
+  rule?: boolean;
+};
+
+/* 参考的原生 div 类型也接受任意 data-*；Vue 的 HTMLAttributes 默认不含它。 */
+type DataAttributes = {
+  [key: `data-${string}`]: unknown;
+};
+
+export type RegistrationStripProps = RegistrationStripOwnProps &
+  Omit<HTMLAttributes, "children"> &
+  VNodeProps &
+  DataAttributes;
 </script>
 
 <script setup lang="ts">
@@ -17,15 +42,10 @@ export type RegistrationStripOrientation = "horizontal" | "vertical";
  */
 import { computed } from "vue";
 
-const props = withDefaults(
-  defineProps<{
-    /** 横条默认；竖条贴标签组末尾。 */
-    orientation?: RegistrationStripOrientation;
-    /** 横条后面接一段灰线、撑满容器，用作名称下方的分隔线。 */
-    rule?: boolean;
-  }>(),
-  { orientation: "horizontal", rule: false },
-);
+const props = withDefaults(defineProps<RegistrationStripOwnProps>(), {
+  orientation: "horizontal",
+  rule: false,
+});
 
 const vertical = computed(() => props.orientation === "vertical");
 const classes = computed(() => [
@@ -58,6 +78,9 @@ const classes = computed(() => [
   display: flex;
   height: 3px;
   max-width: 100%;
+  /* 纯装饰：不挡操作、不可选中。 */
+  pointer-events: none;
+  user-select: none;
 
   &--rule {
     width: 100%;

@@ -5,7 +5,7 @@
  */
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import EndfieldSplashScreen from "./EndfieldSplashScreen.vue";
-import { splashLogo } from "./demo-art";
+import { prism, splashLogo } from "./demo-art";
 
 const progress = ref(0);
 const done = ref(false);
@@ -78,6 +78,13 @@ const portraitValue = ref(64);
     </section>
 
     <section>
+      <h3>刚开始：底图还是模糊的</h3>
+      <div class="frame frame--wide">
+        <EndfieldSplashScreen :value="4" :fullscreen="false" />
+      </div>
+    </section>
+
+    <section>
       <h3>竖排</h3>
       <div class="frame frame--portrait">
         <EndfieldSplashScreen :value="portraitValue" :fullscreen="false" />
@@ -102,9 +109,30 @@ const portraitValue = ref(64);
           :value="37"
           :fullscreen="false"
           :logoSrc="splashLogo"
+          :backdropSrc="prism"
           logo-alt="第七勘探队"
           tagline="BEYOND THE SIGNAL / INTO THE UNKNOWN"
         />
+      </div>
+    </section>
+
+    <section>
+      <h3>关掉图片（data-ef-game-images="off"）</h3>
+      <div class="frame frame--wide" data-ef-game-images="off">
+        <EndfieldSplashScreen :value="51" :fullscreen="false" />
+      </div>
+    </section>
+
+    <section>
+      <h3>变量写 none：微标与三角标不画</h3>
+      <div
+        class="frame frame--wide"
+        :style="{
+          '--ef-game-splash-deco': 'none',
+          '--ef-game-splash-mark': 'none',
+        }"
+      >
+        <EndfieldSplashScreen :value="51" :fullscreen="false" />
       </div>
     </section>
   </div>

@@ -13,6 +13,7 @@ export type PanelHeaderLevel = 2 | 3 | 4 | 5 | 6;
  *   <PanelHeader>测绘进度</PanelHeader>
  *   <PanelHeader variant="line">勘探说明</PanelHeader>
  *   <PanelHeader :level="2" extra="04">测绘进度</PanelHeader>
+ *   <PanelHeader :extra="h(Tag, { size: 'sm' }, () => '草稿')">测绘进度</PanelHeader>
  *   <PanelHeader>
  *     测绘进度
  *     <template #extra><span class="mono">04</span></template>
@@ -21,27 +22,34 @@ export type PanelHeaderLevel = 2 | 3 | 4 | 5 | 6;
  * band 会把整条切成 data-theme="inverse" 的局部主题：里面的文字、按钮、
  * 焦点环都按这条带子的底色取值，使用方不用另做反色处理。
  */
-import { computed, useSlots } from "vue";
+import { computed, type VNodeChild } from "vue";
 
 const props = withDefaults(
   defineProps<{
     variant?: PanelHeaderVariant;
-    /** 标题右侧的计数或一个小操作；#extra 插槽优先。 */
-    extra?: string;
+    /** 标题右侧的计数或一个小操作；文本、数字或任意节点；#extra 插槽优先。 */
+    extra?: VNodeChild;
     /** 标题层级，默认 3。 */
     level?: PanelHeaderLevel;
   }>(),
   { variant: "band", level: 3 },
 );
 
-const slots = useSlots();
-
 /* 标题带和页面相反：只有 band 需要整条反转，line 留在页面主题里 */
 const isBand = computed(() => props.variant === "band");
 const heading = computed(() => `h${props.level}`);
+
+/* 没有插槽时才用 extra；空字符串和 false 不占位 */
 const hasExtra = computed(
-  () => !!props.extra || slots.extra !== undefined,
+  () =>
+    props.extra !== undefined &&
+    props.extra !== null &&
+    props.extra !== "" &&
+    props.extra !== false,
 );
+
+/* extra 允许直接传节点；用函数组件原样渲染，避免对象被插值成文本 */
+const ExtraContent = () => props.extra;
 </script>
 
 <template>
@@ -61,8 +69,10 @@ const hasExtra = computed(
       <slot />
     </component>
 
-    <div v-if="hasExtra" class="ef-panel-header__extra">
-      <slot name="extra">{{ extra }}</slot>
+    <div class="ef-panel-header__extra">
+      <slot name="extra">
+        <ExtraContent v-if="hasExtra" />
+      </slot>
     </div>
   </div>
 </template>
@@ -113,12 +123,16 @@ const hasExtra = computed(
   white-space: nowrap;
 }
 
-/* 计数、标签、小操作：不参与标题文字，也不收缩 */
+/* 计数、标签、小操作：不参与标题文字，也不收缩；空槽不占位 */
 .ef-panel-header__extra {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 0.5rem;
+
+  &:empty {
+    display: none;
+  }
 }
 
 /* 反色标题带靠底色分层；高对比模式下补一条线和一个可见的竖条 */

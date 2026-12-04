@@ -1,5 +1,5 @@
 /*
- * Stepper 的行为测试：加减、上下限、键盘、直接输入、按住连发、Field。
+ * Stepper 的行为测试：加减、上下限、键盘、直接输入、按住连发、受控、动态精度、属性分发、Field。
  */
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -147,6 +147,86 @@ describe("Stepper", () => {
     vi.advanceTimersByTime(1000);
     await wrapper.vm.$nextTick();
     expect((input(wrapper).element as HTMLInputElement).value).toBe("4");
+  });
+
+  it("按住加到上限后停表，不再发事件", async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(Stepper, { props: { defaultValue: 8, max: 10 } });
+    await plus(wrapper).trigger("pointerdown");
+
+    for (let tick = 0; tick < 20; tick++) vi.advanceTimersByTime(100);
+    await wrapper.vm.$nextTick();
+    expect((input(wrapper).element as HTMLInputElement).value).toBe("10");
+
+    const calls = wrapper.emitted("valueChange")?.length;
+    vi.advanceTimersByTime(1000);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted("valueChange")?.length).toBe(calls);
+    await plus(wrapper).trigger("pointerup");
+  });
+
+  it("没有指针按下的 click（detail 0）算一步，鼠标 click 不重复加", async () => {
+    const wrapper = mount(Stepper, { props: { defaultValue: 3 } });
+    const click = (detail: number) =>
+      plus(wrapper).element.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, detail }),
+      );
+
+    click(1);
+    await wrapper.vm.$nextTick();
+    expect((input(wrapper).element as HTMLInputElement).value).toBe("3");
+
+    click(0);
+    await wrapper.vm.$nextTick();
+    expect((input(wrapper).element as HTMLInputElement).value).toBe("4");
+  });
+
+  it("受控：值由外面决定", async () => {
+    const wrapper = mount(Stepper, { props: { modelValue: 2 } });
+    await plus(wrapper).trigger("click");
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([3]);
+    expect((input(wrapper).element as HTMLInputElement).value).toBe("2");
+
+    await wrapper.setProps({ modelValue: 6 });
+    expect((input(wrapper).element as HTMLInputElement).value).toBe("6");
+  });
+
+  it("运行中改 step / max 后，小数精度跟着重算", async () => {
+    const wrapper = mount(Stepper, {
+      props: { defaultValue: 3, step: 1, max: 10 },
+    });
+    const field = input(wrapper);
+    await field.trigger("keydown", { key: "ArrowUp" });
+    expect((field.element as HTMLInputElement).value).toBe("4");
+
+    await wrapper.setProps({ step: 0.1 });
+    await field.trigger("keydown", { key: "ArrowUp" });
+    expect((field.element as HTMLInputElement).value).toBe("4.1");
+    expect(field.attributes("inputmode")).toBe("decimal");
+
+    // 先夹到 9.55 再按新精度取整，不能越过上限变成 10
+    await wrapper.setProps({ max: 9.55 });
+    await wrapper.get('input[role="spinbutton"]').setValue("9.5");
+    await field.trigger("blur");
+    expect((field.element as HTMLInputElement).value).toBe("9.5");
+    await field.trigger("keydown", { key: "ArrowUp" });
+    expect((field.element as HTMLInputElement).value).toBe("9.55");
+  });
+
+  it("把内部 input 暴露给父组件", () => {
+    const wrapper = mount(Stepper, { props: { defaultValue: 1 } });
+    const exposed = (wrapper.vm as unknown as { input: HTMLInputElement }).input;
+    expect(exposed).toBe(input(wrapper).element);
+  });
+
+  it("class 给外框，style 给 input", () => {
+    const wrapper = mount(Stepper, {
+      props: { defaultValue: 1 },
+      attrs: { class: "w-40", style: "width: 5rem" },
+    });
+    expect(wrapper.classes()).toContain("w-40");
+    expect(wrapper.attributes("style")).toBeUndefined();
+    expect(input(wrapper).attributes("style")).toContain("width: 5rem");
   });
 
   it("禁用与只读时不能加减", async () => {

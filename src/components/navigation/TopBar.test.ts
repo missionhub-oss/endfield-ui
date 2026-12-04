@@ -1,9 +1,10 @@
 /*
- * TopBar 的行为测试：页眉语义、四个格子的顺序、吸顶与类名覆盖。
+ * TopBar 的行为测试：页眉语义、槽的顺序、吸顶、类名覆盖与主行动的布局上下文。
  */
 import { mount } from "@vue/test-utils";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, provide } from "vue";
 import { describe, expect, it } from "vitest";
+import NavAction, { navActionLayoutKey } from "./NavAction.vue";
 import TopBar from "./TopBar.vue";
 
 const Bar = defineComponent({
@@ -14,7 +15,7 @@ const Bar = defineComponent({
         default: () => h("h1", "调度台"),
         tools: () => h("button", { type: "button" }, "切换主题"),
         action: () => h("a", { href: "#console" }, "控制台"),
-        menu: () => h("button", { type: "button" }, "打开菜单"),
+        menu: () => h("button", { type: "button", class: "menu-button" }, "打开菜单"),
       });
   },
 });
@@ -31,7 +32,7 @@ describe("TopBar", () => {
       wrapper.get("h1"),
       wrapper.get(".ef-top-bar__tools button"),
       wrapper.get('a[href="#console"]'),
-      wrapper.get(".ef-top-bar__menu button"),
+      wrapper.get(".menu-button"),
     ];
     for (let index = 1; index < order.length; index++) {
       expect(
@@ -58,15 +59,106 @@ describe("TopBar", () => {
       ".ef-top-bar__brand",
       ".ef-top-bar__tools",
       ".ef-top-bar__action",
-      ".ef-top-bar__menu",
     ]) {
       const cell = wrapper.get(selector);
       expect(cell.text()).toBe("");
     }
+    expect(wrapper.find(".ef-top-bar__menu").exists()).toBe(false);
+  });
+
+  it("菜单钮直接是 header 的子项，不再套一层空容器", () => {
+    const wrapper = mount(Bar);
+    const menu = wrapper.get(".menu-button");
+    expect(menu.element.parentElement).toBe(wrapper.get("header").element);
   });
 
   it("外部类名可以合并到根元素", () => {
     const wrapper = mount(Bar);
     expect(wrapper.get("header").classes()).toContain("custom-bar");
+  });
+
+  it("嵌套在 block 上下文里：只有 action 槽固定 inline，其余槽沿用外层", () => {
+    const BlockScope = defineComponent({
+      setup(_, { slots }) {
+        provide(navActionLayoutKey, "block");
+        return () => slots.default?.();
+      },
+    });
+    const wrapper = mount(BlockScope, {
+      slots: {
+        default: () => [
+          h(NavAction, { class: "direct-action" }, { default: () => "直接放" }),
+          h(TopBar, null, {
+            brand: () =>
+              h(NavAction, { class: "brand-action" }, { default: () => "标志" }),
+            default: () => [
+              h(NavAction, { class: "main-action" }, { default: () => "标题" }),
+              h(
+                NavAction,
+                { class: "main-explicit", layout: "inline" },
+                { default: () => "显式横排" },
+              ),
+            ],
+            tools: () =>
+              h(NavAction, { class: "tools-action" }, { default: () => "工具" }),
+            action: () => [
+              h(NavAction, { class: "bar-action" }, { default: () => "控制台" }),
+              h(
+                NavAction,
+                { class: "bar-explicit", layout: "stacked" },
+                { default: () => "显式竖排" },
+              ),
+            ],
+            menu: () =>
+              h(NavAction, { class: "menu-action" }, { default: () => "菜单" }),
+          }),
+        ],
+      },
+    });
+
+    expect(wrapper.get(".direct-action").attributes("data-layout")).toBe(
+      "block",
+    );
+    expect(wrapper.get(".brand-action").attributes("data-layout")).toBe("block");
+    expect(wrapper.get(".main-action").attributes("data-layout")).toBe("block");
+    expect(wrapper.get(".main-explicit").attributes("data-layout")).toBe(
+      "inline",
+    );
+    expect(wrapper.get(".tools-action").attributes("data-layout")).toBe("block");
+    expect(wrapper.get(".menu-action").attributes("data-layout")).toBe("block");
+    expect(wrapper.get(".bar-action").attributes("data-layout")).toBe("inline");
+    expect(wrapper.get(".bar-explicit").attributes("data-layout")).toBe(
+      "stacked",
+    );
+  });
+
+  it("嵌套在 stacked 上下文里：action 槽仍是 inline，其余槽沿用 stacked", () => {
+    const StackedScope = defineComponent({
+      setup(_, { slots }) {
+        provide(navActionLayoutKey, "stacked");
+        return () => slots.default?.();
+      },
+    });
+    const wrapper = mount(StackedScope, {
+      slots: {
+        default: () => [
+          h(NavAction, { class: "direct-action" }, { default: () => "直接放" }),
+          h(TopBar, null, {
+            default: () =>
+              h(NavAction, { class: "main-action" }, { default: () => "标题" }),
+            action: () =>
+              h(NavAction, { class: "bar-action" }, { default: () => "控制台" }),
+          }),
+        ],
+      },
+    });
+
+    expect(wrapper.get(".direct-action").attributes("data-layout")).toBe(
+      "stacked",
+    );
+    expect(wrapper.get(".main-action").attributes("data-layout")).toBe(
+      "stacked",
+    );
+    expect(wrapper.get(".bar-action").attributes("data-layout")).toBe("inline");
   });
 });

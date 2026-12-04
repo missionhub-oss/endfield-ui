@@ -11,6 +11,7 @@
  * 每个字段都要有标签：放进 Field，或者自己传 aria-label。
  */
 
+import type { VNode } from "vue";
 import type { DateRange } from "./Calendar.vue";
 
 export type DateRangePickerSize = "sm" | "md" | "lg";
@@ -29,8 +30,8 @@ export type DateRangePickerProps = {
   variant?: DateRangePickerVariant;
   /** 32 / 40 / 56px 高。 */
   size?: DateRangePickerSize;
-  /** 每个日期怎么写。默认 `2026.10.09`。 */
-  format?: (date: string) => string;
+  /** 每个日期怎么写，可以返回一段标记。默认 `2026.10.09`。 */
+  format?: (date: string) => string | VNode;
   /** 错误态。放在 Field 里时跟随它的 error。 */
   invalid?: boolean;
   disabled?: boolean;
@@ -61,7 +62,15 @@ export type DateRangePickerProps = {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useAttrs, watch } from "vue";
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  ref,
+  useAttrs,
+  watch,
+  type PropType,
+} from "vue";
 import {
   PopoverAnchor,
   PopoverContent,
@@ -74,6 +83,7 @@ import { StatusDanger } from "../../icons/StatusDanger";
 import { CalendarIcon } from "../../icons/CalendarIcon";
 import { useControllableState } from "../../composables/useControllableState";
 import { useFieldContext } from "../../composables/useField";
+import { useOverlayScope } from "../overlay/overlay-style";
 
 defineOptions({ inheritAttrs: false });
 
@@ -100,6 +110,29 @@ const emit = defineEmits<{
 
 const attrs = useAttrs();
 const panelRef = ref<HTMLElement | null>(null);
+const boxRef = ref<HTMLElement | null>(null);
+const triggerEl = ref<HTMLButtonElement | null>(null);
+
+/* 浮层挂在 body 下，把外框所在的局部主题和符号方案一起带过去 */
+const { theme, choice, sync } = useOverlayScope(boxRef);
+
+defineExpose({
+  /** 触发按钮本身，可以测量或从外面把焦点放上去。 */
+  trigger: triggerEl,
+  focus: () => triggerEl.value?.focus(),
+});
+
+/* format 可以给一段标记：这一层只负责把返回的节点放回触发按钮里 */
+const FormattedDate = defineComponent({
+  name: "EfDateRangeFormattedDate",
+  props: {
+    node: {
+      type: [String, Object] as PropType<string | VNode>,
+      required: true,
+    },
+  },
+  setup: (nodeProps) => () => nodeProps.node,
+});
 
 const fieldAttrs = computed(() => {
   const { class: _class, style: _style, ...rest } = attrs;
@@ -176,7 +209,12 @@ function onOpenAutoFocus(event: Event) {
   })();
 }
 
-watch(open, async (next) => {
+watch(open, (next) => {
+  if (next) sync();
+});
+
+/* 面板名称跟着 panelLabel 改：打开时补一次，打开中换文案也立刻更新 */
+watch([open, () => props.panelLabel], async ([next]) => {
   if (!next) return;
   await nextTick();
   patchPanelLabel();
@@ -187,6 +225,7 @@ watch(open, async (next) => {
   <PopoverRoot :open="open" @update:open="setOpen">
     <PopoverAnchor as-child>
       <div
+        ref="boxRef"
         v-bind="fieldAttrs"
         :class="[attrs.class, classes]"
         :style="attrs.style"
@@ -196,6 +235,7 @@ watch(open, async (next) => {
       >
         <PopoverTrigger as-child>
           <button
+            ref="triggerEl"
             :id="controlId"
             type="button"
             :disabled="disabled"
@@ -209,13 +249,13 @@ watch(open, async (next) => {
               <slot name="placeholder">{{ placeholder }}</slot>
             </span>
             <span v-else-if="value[0] === value[1]" class="ef-date-field__value">
-              {{ formatter(value[0]) }}
+              <FormattedDate :node="formatter(value[0])" />
             </span>
             <span v-else class="ef-date-field__value">
-              <span>{{ formatter(value[0]) }}</span>
+              <span><FormattedDate :node="formatter(value[0])" /></span>
               <span class="ef-date-field__dash" aria-hidden="true">–</span>
               <span class="ef-date-field__sr">至</span>
-              <span>{{ formatter(value[1]) }}</span>
+              <span><FormattedDate :node="formatter(value[1])" /></span>
             </span>
 
             <StatusDanger
@@ -254,6 +294,9 @@ watch(open, async (next) => {
         align="start"
         :side-offset="4"
         class="ef-date-panel"
+        :aria-label="panelLabel"
+        :data-theme="theme"
+        :data-choice="choice"
         @open-auto-focus="onOpenAutoFocus"
       >
         <div ref="panelRef" class="ef-date-panel__body">
@@ -353,14 +396,18 @@ watch(open, async (next) => {
   transition-timing-function: var(--ef-ease-exit);
 }
 
-.ef-date-field--sunken:hover:not(:focus-within):not(:has([data-state="open"])) {
+/* 错误和禁用态不响应悬停：状态边线不能被 hover 的深一档盖掉 */
+.ef-date-field--sunken:not(.is-invalid):not(.is-disabled):hover:not(:focus-within):not(:has([data-state="open"])) {
   border-bottom-color: var(--ef-ink-secondary);
 }
-.ef-date-field--outline:hover:not(:focus-within):not(:has([data-state="open"])) {
+.ef-date-field--outline:not(.is-invalid):not(.is-disabled):hover:not(:focus-within):not(:has([data-state="open"])) {
   border-color: var(--ef-ink-secondary);
 }
 
 .ef-date-field.is-invalid { border-color: var(--ef-danger); }
+
+/* 错误字段聚焦时只剩焦点环：墨线会正好盖住 danger 底线，参考也不画 */
+.ef-date-field.is-invalid::before { display: none; }
 
 .ef-date-field.is-disabled {
   cursor: not-allowed;
@@ -427,10 +474,15 @@ watch(open, async (next) => {
   .ef-date-field__icon { color: ButtonText; }
   .ef-date-field.is-disabled .ef-date-field__icon { color: GrayText; }
   .ef-date-field__invalid { color: CanvasText; }
+  /* 系统会把 --ef-ink 擦成 Canvas；聚焦底线要写明系统高亮色才留得住 */
+  .ef-date-field--sunken::before { background: Highlight; }
 }
 
 /* 面板根是 reka-ui 的组件根，Teleport 到 body 后拿不到 scoped 标记 */
 :global(.ef-date-panel) {
+  --ef-date-panel-shift-x: 0px;
+  --ef-date-panel-shift-y: 0px;
+
   position: relative;
   z-index: var(--ef-z-overlay);
   min-width: 10rem;
@@ -440,10 +492,24 @@ watch(open, async (next) => {
   color: var(--ef-ink);
   outline: none;
   box-shadow: var(--ef-shadow-sm);
-  animation: ef-date-panel-in var(--ef-duration-base) var(--ef-ease-exit);
+}
+
+/* 从触发它的那一侧进来 4px：在下方时向上起步，上方时向下，左右同理 */
+:global(.ef-date-panel[data-side="top"]) { --ef-date-panel-shift-y: var(--ef-motion-shift); }
+:global(.ef-date-panel[data-side="bottom"]) { --ef-date-panel-shift-y: calc(var(--ef-motion-shift) * -1); }
+:global(.ef-date-panel[data-side="left"]) { --ef-date-panel-shift-x: var(--ef-motion-shift); }
+:global(.ef-date-panel[data-side="right"]) { --ef-date-panel-shift-x: calc(var(--ef-motion-shift) * -1); }
+:global(.ef-date-panel[data-side="inline-start"]) { --ef-date-panel-shift-x: var(--ef-motion-shift); }
+:global(.ef-date-panel[data-side="inline-end"]) { --ef-date-panel-shift-x: calc(var(--ef-motion-shift) * -1); }
+
+/* 淡入 200ms；位移 300ms，和顶上的黄条同一拍；退场只淡出 */
+:global(.ef-date-panel[data-state="open"]) {
+  animation:
+    ef-date-panel-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
+    ef-date-panel-shift-in var(--ef-duration-base) var(--ef-ease-exit);
 }
 :global(.ef-date-panel[data-state="closed"]) {
-  animation: ef-date-panel-out var(--ef-duration-fast) var(--ef-ease-standard);
+  animation: ef-date-panel-fade-out var(--ef-duration-fast) var(--ef-ease-standard);
 }
 
 :global(.ef-date-panel::before) {
@@ -460,15 +526,19 @@ watch(open, async (next) => {
   animation: ef-date-panel-mark var(--ef-duration-base) var(--ef-ease-exit);
 }
 
-@keyframes ef-date-panel-in {
+@keyframes ef-date-panel-fade-in {
   from {
     opacity: 0;
-    translate: 0 4px;
   }
 }
-@keyframes ef-date-panel-out {
+@keyframes ef-date-panel-fade-out {
   to {
     opacity: 0;
+  }
+}
+@keyframes ef-date-panel-shift-in {
+  from {
+    translate: var(--ef-date-panel-shift-x) var(--ef-date-panel-shift-y);
   }
 }
 @keyframes ef-date-panel-mark {
@@ -495,6 +565,7 @@ watch(open, async (next) => {
 .ef-date-panel__hint {
   padding-inline: 0.5rem;
   font-size: var(--ef-text-xs);
+  line-height: 1.25;
   color: var(--ef-ink-secondary);
 }
 
@@ -504,6 +575,7 @@ watch(open, async (next) => {
   padding: 0.25rem 0.5rem;
   color: var(--ef-ink);
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 4px;
@@ -519,6 +591,10 @@ watch(open, async (next) => {
 }
 
 @media (forced-colors: active) {
-  .ef-date-panel::before { display: none; }
+  :global(.ef-date-panel::before) { display: none; }
+  /* 禁用的翻月钮和 IconButton 一样走灰字色，别比图标还亮 */
+  :global(.ef-date-panel) .ef-date-panel__body :deep(.ef-calendar__nav:disabled) {
+    border-color: GrayText;
+  }
 }
 </style>

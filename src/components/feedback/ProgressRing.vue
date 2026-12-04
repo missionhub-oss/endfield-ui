@@ -1,3 +1,29 @@
+<script lang="ts">
+/*
+ * ProgressRing 的公开类型：业务 props 之外，原生 div 属性
+ * （aria-label、id、style、事件等）也在类型里；
+ * 运行时它们经 $attrs 直接落到根节点。
+ */
+import type { HTMLAttributes } from "vue";
+
+/** 组件自己的 props；原生属性不声明成 prop，避免被从 $attrs 里摘掉。 */
+type ProgressRingOwnProps = {
+  /** 当前值。不传就是不确定进度：一段弧匀速旋转。 */
+  value?: number;
+  /** 最大值，默认 100。 */
+  max?: number;
+  /** 直径，像素，默认 48。 */
+  size?: number;
+  /** 线宽，像素，缺省取直径的 9%。 */
+  thickness?: number;
+  /** 在中心显示百分比的数值，不带 `%`。 */
+  showValue?: boolean;
+};
+
+export type ProgressRingProps = ProgressRingOwnProps &
+  Omit<HTMLAttributes, "children">;
+</script>
+
 <script setup lang="ts">
 /*
  * 进度环：细圆环轨道 + 从 12 点方向顺时针的黄弧。
@@ -15,21 +41,11 @@
  */
 import { computed } from "vue";
 
-const props = withDefaults(
-  defineProps<{
-    /** 当前值。不传就是不确定进度：一段弧匀速旋转。 */
-    value?: number;
-    /** 最大值，默认 100。 */
-    max?: number;
-    /** 直径，像素，默认 48。 */
-    size?: number;
-    /** 线宽，像素，缺省取直径的 9%。 */
-    thickness?: number;
-    /** 在中心显示百分比的数值，不带 `%`。 */
-    showValue?: boolean;
-  }>(),
-  { max: 100, size: 48, showValue: false },
-);
+const props = withDefaults(defineProps<ProgressRingOwnProps>(), {
+  max: 100,
+  size: 48,
+  showValue: false,
+});
 
 /* 线宽最小 2px：再细在高分屏上也看不清 */
 const stroke = computed(() => props.thickness ?? Math.max(2, Math.round(props.size * 0.09)));
@@ -131,6 +147,10 @@ const centerSize = computed(() => Math.round(props.size * 0.3)); // 中心数字
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
+}
+
+/* :where 让使用方的颜色工具类可以覆盖默认墨色 */
+:where(.ef-progress-ring) {
   color: var(--ef-ink);
 }
 
@@ -161,6 +181,9 @@ const centerSize = computed(() => Math.round(props.size * 0.3)); // 中心数字
   align-items: center;
   justify-content: center;
 }
+
+/* 没有数值也没有插槽时不留下空盒子，行内基线才和参考一致 */
+.ef-progress-ring__center:empty { display: none; }
 
 .ef-progress-ring__value {
   position: relative;

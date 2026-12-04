@@ -1,9 +1,18 @@
 <script setup lang="ts">
 /*
- * FileItem 演示：一行文件的全部状态——只列出、上传中、完成、失败、链接、禁用。
+ * FileItem 演示：一行文件的全部状态——只列出、上传中、完成、失败、链接、路由链接、禁用。
  */
-import { ref } from "vue";
+import { defineComponent, h, ref } from "vue";
 import FileItem from "./FileItem.vue";
+
+/* 演示路由链接：只画一个 <a>，真实项目里换成 vue-router 的 RouterLink */
+const RouterLink = defineComponent({
+  name: "DemoRouterLink",
+  props: { to: { type: String, required: true } },
+  setup(props, { slots }) {
+    return () => h("a", { href: `#${props.to}` }, slots.default?.());
+  },
+});
 
 const MB = 1024 * 1024;
 const removed = ref<string[]>([]);
@@ -62,6 +71,32 @@ function onRemove(name: string) {
         </li>
       </ul>
       <p class="readout">// 移除：{{ removed.join("、") || "无" }}；重试：{{ retried }} 次</p>
+    </section>
+
+    <section>
+      <h3>换成路由链接</h3>
+      <ul class="list">
+        <li>
+          <FileItem
+            :as="RouterLink"
+            to="/files/1008"
+            name="交接单-1008.pdf"
+            :size="1.2 * MB"
+          />
+        </li>
+        <li>
+          <FileItem
+            :as="RouterLink"
+            to="/files/1009"
+            name="交接单-1009.pdf"
+            :size="1.4 * MB"
+            status="done"
+            removable
+            @remove="onRemove('交接单-1009.pdf')"
+          />
+        </li>
+      </ul>
+      <p class="readout">// to 交给路由链接；id、role、aria-*、事件留在行根</p>
     </section>
 
     <section>

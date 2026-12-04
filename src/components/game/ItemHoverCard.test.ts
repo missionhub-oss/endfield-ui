@@ -38,6 +38,39 @@ describe("ItemHoverCard", () => {
     expect(span.find("button").exists()).toBe(true);
   });
 
+  it("triggerProps 的类、样式和原生属性落到触发 span", () => {
+    const wrapper = mount(ItemHoverCard, {
+      props: {
+        item,
+        triggerProps: {
+          class: "custom-trigger",
+          className: "legacy-trigger",
+          style: { paddingTop: "4px" },
+          title: "物品预览",
+        },
+      },
+      slots: { default: trigger },
+      attachTo: document.body,
+    });
+    const span = wrapper.get(".ef-item-hover-trigger");
+    expect(span.classes()).toContain("custom-trigger");
+    expect(span.classes()).toContain("legacy-trigger");
+    expect(span.attributes("title")).toBe("物品预览");
+    expect((span.element as HTMLElement).style.paddingTop).toBe("4px");
+    wrapper.unmount();
+  });
+
+  it("挂载后转发一次初始 openChange(false, null)", async () => {
+    const wrapper = mount(ItemHoverCard, {
+      props: { item },
+      slots: { default: trigger },
+    });
+    await nextTick();
+    await nextTick();
+    expect(wrapper.emitted("openChange")?.[0]).toEqual([false, null]);
+    wrapper.unmount();
+  });
+
   it("聚焦打开，Esc 关闭", async () => {
     const wrapper = mount(ItemHoverCard, {
       props: { item, disableOnMobile: false, openDelay: 0 },

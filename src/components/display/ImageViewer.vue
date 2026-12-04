@@ -47,6 +47,7 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
+  onMounted,
   provide,
   ref,
   watch,
@@ -129,6 +130,33 @@ function register(item: ImageViewerItemHandle) {
   };
 }
 
+/* 注册顺序在 setup 时定下；使用方重排缩略图后按 DOM 实际顺序把登记表也排一遍 */
+const listRef = ref<HTMLElement | null>(null);
+let listObserver: MutationObserver | undefined;
+
+function reorderItems() {
+  const current = items.value;
+  if (current.length < 2) return;
+  const next = [...current].sort((a, b) => {
+    const left = a.thumbEl;
+    const right = b.thumbEl;
+    if (!left || !right || left === right) return 0;
+    return left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING
+      ? -1
+      : 1;
+  });
+  if (next.some((item, position) => item !== current[position])) {
+    items.value = next;
+  }
+}
+
+onMounted(() => {
+  reorderItems();
+  if (!listRef.value || typeof MutationObserver === "undefined") return;
+  listObserver = new MutationObserver(reorderItems);
+  listObserver.observe(listRef.value, { childList: true });
+});
+
 const count = computed(() => items.value.length);
 const last = computed(() => Math.max(0, count.value - 1));
 const index = computed(() => Math.min(Math.max(rawIndex.value, 0), last.value));
@@ -146,6 +174,14 @@ const hasDescription = computed(
       current.value.description !== ""),
 );
 const captioned = computed(() => hasTitle.value || hasDescription.value);
+
+/*
+ * 没有说明时不挂 aria-describedby：Reka 总会生成 descriptionId，
+ * 但对应节点不存在，留着就是悬空引用，开发环境还会打缺描述警告。
+ */
+const descriptionAttrs = computed(() =>
+  hasDescription.value ? {} : { "aria-describedby": undefined },
+);
 
 provide(imageViewerKey, {
   items,
@@ -211,6 +247,7 @@ function go(next: number) {
 /* 轨道：下标变了滚过去；用户自己滑，停稳后由位置定下标 */
 const trackRef = ref<HTMLElement | null>(null);
 const placed = ref(false);
+const loaded = ref<boolean[]>([]);
 let settleTimer: ReturnType<typeof setTimeout> | undefined;
 let resizeObserver: ResizeObserver | undefined;
 
@@ -228,6 +265,8 @@ watch(
       placed.value = false;
       resizeObserver?.disconnect();
       resizeObserver = undefined;
+      // 参考的大图层只在打开时挂着，重开时图片要重新淡入
+      loaded.value = [];
       return;
     }
     await nextTick();
@@ -267,9 +306,9 @@ function onTrackScroll() {
 onBeforeUnmount(() => {
   clearTimeout(settleTimer);
   resizeObserver?.disconnect();
+  listObserver?.disconnect();
 });
 
-const loaded = ref<boolean[]>([]);
 function markLoaded(position: number) {
   loaded.value[position] = true;
 }
@@ -299,132 +338,135 @@ function onKeyDown(event: KeyboardEvent) {
 
 <template>
   <ul
+    ref="listRef"
     v-bind="$attrs"
     class="ef-image-viewer"
     :aria-label="label"
     :data-ratio="ratio"
   >
     <slot />
-  </ul>
 
-  <DialogRoot :open="open" @update:open="onDialogOpenChange">
-    <DialogPortal>
-      <DialogContent
-        ref="popupRef"
-        class="ef-image-viewer__stage"
-        aria-modal="true"
-        data-theme="dark"
-        data-image-viewer=""
-        tabindex="-1"
-        @open-auto-focus="onOpenAutoFocus"
-        @close-auto-focus="onCloseAutoFocus"
-        @keydown="onKeyDown"
-      >
-        <DialogTitle class="ef-image-viewer__sr">
-          {{ label }}
-        </DialogTitle>
-        <DialogDescription class="ef-image-viewer__sr">
-          第 {{ index + 1 }} 张，共 {{ count }} 张
-        </DialogDescription>
+    <DialogRoot :open="open" @update:open="onDialogOpenChange">
+      <DialogPortal>
+        <DialogContent
+          ref="popupRef"
+          v-bind="descriptionAttrs"
+          class="ef-image-viewer__stage"
+          aria-modal="true"
+          data-theme="dark"
+          data-image-viewer=""
+          tabindex="-1"
+          @open-auto-focus="onOpenAutoFocus"
+          @close-auto-focus="onCloseAutoFocus"
+          @keydown="onKeyDown"
+        >
+          <DialogTitle class="ef-image-viewer__sr">
+            {{ label }}
+          </DialogTitle>
 
-        <div class="ef-image-viewer__header">
-          <span
-            v-if="many"
-            class="ef-image-viewer__count"
-            data-count=""
-            aria-hidden="true"
-          >
-            {{ `${index + 1} / ${count}` }}
-          </span>
-          <DialogClose
-            class="ef-image-viewer__close"
-            :aria-label="closeLabel"
-            type="button"
-          >
-            <Close :size="24" />
-          </DialogClose>
-        </div>
-
-        <div class="ef-image-viewer__body">
-          <!-- 取景角等整层淡入完了再落位：一起动的话被淡入盖住，看不见 -->
-          <span class="ef-image-viewer__frame" aria-hidden="true" />
-
-          <div
-            ref="trackRef"
-            class="ef-image-viewer__track"
-            data-image-viewer-track=""
-            @scroll="onTrackScroll"
-          >
-            <div
-              v-for="(item, position) in items"
-              :key="position"
-              class="ef-image-viewer__slide"
-              role="group"
-              aria-roledescription="幻灯片"
-              :aria-label="`第 ${position + 1} 张，共 ${count} 张`"
-              :inert="position !== index ? true : undefined"
-              :data-current="position === index ? '' : undefined"
-              :data-loaded="loaded[position] ? '' : undefined"
-              @load.capture="markLoaded(position)"
-              @error.capture="markLoaded(position)"
-              @click.self="setOpen(false)"
+          <div class="ef-image-viewer__header">
+            <span
+              v-if="many"
+              class="ef-image-viewer__count"
+              data-count=""
+              aria-hidden="true"
             >
-              <!-- 只渲染当前这张和左右各一张：二十张图不会一打开就全去取 -->
-              <component
-                :is="item.render"
-                v-if="Math.abs(position - index) <= 1"
-              />
+              {{ `${index + 1} / ${count}` }}
+            </span>
+            <DialogClose
+              class="ef-image-viewer__close"
+              :aria-label="closeLabel"
+              type="button"
+            >
+              <Close :size="24" />
+            </DialogClose>
+          </div>
+
+          <div class="ef-image-viewer__body">
+            <!-- 取景角等整层淡入完了再落位：一起动的话被淡入盖住，看不见 -->
+            <span class="ef-image-viewer__frame" aria-hidden="true" />
+
+            <div
+              ref="trackRef"
+              class="ef-image-viewer__track"
+              data-image-viewer-track=""
+              @scroll="onTrackScroll"
+            >
+              <div
+                v-for="(item, position) in items"
+                :key="position"
+                class="ef-image-viewer__slide"
+                role="group"
+                aria-roledescription="幻灯片"
+                :aria-label="`第 ${position + 1} 张，共 ${count} 张`"
+                :inert="position !== index ? true : undefined"
+                :data-current="position === index ? '' : undefined"
+                :data-loaded="loaded[position] ? '' : undefined"
+                @load.capture="markLoaded(position)"
+                @error.capture="markLoaded(position)"
+                @click.self="setOpen(false)"
+              >
+                <!-- 只渲染当前这张和左右各一张：二十张图不会一打开就全去取 -->
+                <component
+                  :is="item.render"
+                  v-if="Math.abs(position - index) <= 1"
+                />
+              </div>
             </div>
           </div>
-        </div>
 
-        <div v-if="many || captioned" class="ef-image-viewer__footer">
-          <div v-if="many" class="ef-image-viewer__nav">
-            <button
-              type="button"
-              class="ef-image-viewer__nav-button"
-              :aria-label="previousLabel"
-              data-image-viewer-nav=""
-              :disabled="!loop && index <= 0"
-              @click="go(index - 1)"
-            >
-              <ChevronLeft />
-            </button>
-            <button
-              type="button"
-              class="ef-image-viewer__nav-button"
-              :aria-label="nextLabel"
-              data-image-viewer-nav=""
-              :disabled="!loop && index >= last"
-              @click="go(index + 1)"
-            >
-              <ChevronRight />
-            </button>
-          </div>
+          <div v-if="many || captioned" class="ef-image-viewer__footer">
+            <div v-if="many" class="ef-image-viewer__nav">
+              <button
+                type="button"
+                class="ef-image-viewer__nav-button"
+                :aria-label="previousLabel"
+                data-image-viewer-nav=""
+                :disabled="!loop && index <= 0"
+                @click="go(index - 1)"
+              >
+                <ChevronLeft />
+              </button>
+              <button
+                type="button"
+                class="ef-image-viewer__nav-button"
+                :aria-label="nextLabel"
+                data-image-viewer-nav=""
+                :disabled="!loop && index >= last"
+                @click="go(index + 1)"
+              >
+                <ChevronRight />
+              </button>
+            </div>
 
-          <div class="ef-image-viewer__caption" aria-live="polite">
-            <span v-if="many" class="ef-image-viewer__sr">
-              第 {{ index + 1 }} 张，共 {{ count }} 张
-            </span>
-            <p v-if="hasTitle" class="ef-image-viewer__title">
-              <component
-                :is="current?.titleSlot"
-                v-if="current?.titleSlot"
-              />
-              <template v-else>{{ current?.title }}</template>
-            </p>
-            <p v-if="hasDescription" class="ef-image-viewer__description">
-              <component
-                :is="current?.descriptionSlot"
-                v-if="current?.descriptionSlot"
-              />
-              <template v-else>{{ current?.description }}</template>
-            </p>
+            <div class="ef-image-viewer__caption" aria-live="polite">
+              <span v-if="many" class="ef-image-viewer__sr">
+                第 {{ index + 1 }} 张，共 {{ count }} 张
+              </span>
+              <p v-if="hasTitle" class="ef-image-viewer__title">
+                <component
+                  :is="current?.titleSlot"
+                  v-if="current?.titleSlot"
+                />
+                <template v-else>{{ current?.title }}</template>
+              </p>
+              <!-- 用 DialogDescription 接管 id，Reka 的 aria-describedby 才有真实目标 -->
+              <DialogDescription
+                v-if="hasDescription"
+                class="ef-image-viewer__description"
+              >
+                <component
+                  :is="current?.descriptionSlot"
+                  v-if="current?.descriptionSlot"
+                />
+                <template v-else>{{ current?.description }}</template>
+              </DialogDescription>
+            </div>
           </div>
-        </div>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
+        </DialogContent>
+      </DialogPortal>
+    </DialogRoot>
+  </ul>
 </template>
 
 <style scoped lang="scss">
@@ -452,7 +494,16 @@ function onKeyDown(event: KeyboardEvent) {
   background: var(--ef-surface);
   color: var(--ef-ink);
   outline: none;
-  animation: ef-fade-in var(--ef-duration-fast) var(--ef-ease-standard);
+
+  &[data-state="open"] {
+    animation: ef-fade-in var(--ef-duration-fast) var(--ef-ease-standard);
+  }
+
+  /* 关的时候也要走完淡出：Presence 读到离场动画才会等它演完 */
+  &[data-state="closed"] {
+    animation: ef-image-viewer-fade-out var(--ef-duration-fast)
+      var(--ef-ease-standard);
+  }
 }
 
 .ef-image-viewer__header {
@@ -470,6 +521,7 @@ function onKeyDown(event: KeyboardEvent) {
 .ef-image-viewer__count {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   color: var(--ef-ink-secondary);
   @include tabular;
 }
@@ -518,9 +570,19 @@ function onKeyDown(event: KeyboardEvent) {
   @include corner-brackets;
 
   &::after {
-    animation: ef-bracket-in var(--ef-duration-base) var(--ef-ease-standard)
-      var(--ef-duration-fast);
+    /* both：延迟的 200ms 里先保持 0 长度，不能先以满长露一下再缩回去 */
+    animation: ef-bracket-in var(--ef-duration-fast) var(--ef-ease-exit)
+      var(--ef-duration-fast) both;
   }
+}
+
+/* 取景角是装饰：强制色和打印里不画 */
+@media (forced-colors: active) {
+  .ef-image-viewer__frame { display: none; }
+}
+
+@media print {
+  .ef-image-viewer__frame { display: none; }
 }
 
 .ef-image-viewer__track {
@@ -597,6 +659,9 @@ function onKeyDown(event: KeyboardEvent) {
   color: var(--ef-neutral-900);
   box-shadow: var(--ef-shadow-sm);
   cursor: pointer;
+  transition:
+    background-color var(--ef-duration-fast) var(--ef-ease-standard),
+    color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring;
 
   :deep(svg) {
@@ -614,6 +679,16 @@ function onKeyDown(event: KeyboardEvent) {
   }
 }
 
+/* 高对比模式下白底被系统换掉，补一圈线；禁用的线用灰字色 */
+@media (forced-colors: active) {
+  .ef-image-viewer__nav-button {
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+
+  .ef-image-viewer__nav-button:disabled { border-color: GrayText; }
+}
+
 .ef-image-viewer__caption {
   display: flex;
   min-width: 0;
@@ -624,6 +699,7 @@ function onKeyDown(event: KeyboardEvent) {
 
 .ef-image-viewer__title {
   font-size: var(--ef-text-base);
+  line-height: 1.6;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -632,9 +708,29 @@ function onKeyDown(event: KeyboardEvent) {
   max-height: 6rem;
   overflow-y: auto;
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   color: var(--ef-ink-secondary);
   overflow-wrap: anywhere;
 }
 
+/* 缩略图悬停线用独立的 scale 属性：参考的浏览器检查读的是它，不是 transform */
+.ef-image-viewer :deep(.ef-image-viewer-item__line) {
+  transform: none;
+  scale: 0 1;
+  transition: scale var(--ef-duration-base) var(--ef-ease-standard);
+}
+
+.ef-image-viewer
+  :deep(.ef-image-viewer-item__thumb:hover .ef-image-viewer-item__line),
+.ef-image-viewer
+  :deep(.ef-image-viewer-item__thumb:focus-visible .ef-image-viewer-item__line) {
+  transform: none;
+  scale: 1 1;
+}
+
 .ef-image-viewer__sr { @include sr-only; }
+
+@keyframes ef-image-viewer-fade-out {
+  to { opacity: 0; }
+}
 </style>

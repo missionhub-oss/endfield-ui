@@ -56,7 +56,9 @@ const horizontalSelected = computed(
           />
         </AvatarSwitcher>
         <div class="detail" aria-live="polite">
-          <p class="detail__name">[ {{ selected.label }} ]</p>
+          <p class="detail__name">
+            <span class="detail__bracket" aria-hidden="true">[ </span>{{ selected.label }}<span class="detail__bracket" aria-hidden="true"> ]</span>
+          </p>
           <TagPair name="岗位" :value="selected.role" />
         </div>
       </div>
@@ -64,21 +66,29 @@ const horizontalSelected = computed(
 
     <section>
       <h3>横排</h3>
-      <AvatarSwitcher
-        v-model="horizontal"
-        aria-label="交接人员"
-        orientation="horizontal"
-        loop
-      >
-        <AvatarSwitcherItem
-          v-for="person in people.filter((item) => !item.disabled)"
-          :key="person.value"
-          :value="person.value"
-          :label="person.label"
-          :src="person.src"
-        />
-      </AvatarSwitcher>
-      <p class="note">// 首尾相接：{{ horizontalSelected.label }}</p>
+      <div class="horizontal-layout">
+        <AvatarSwitcher
+          v-model="horizontal"
+          aria-label="交接人员"
+          orientation="horizontal"
+          loop
+        >
+          <AvatarSwitcherItem
+            v-for="person in people.filter((item) => !item.disabled)"
+            :key="person.value"
+            :value="person.value"
+            :label="person.label"
+            :src="person.src"
+          />
+        </AvatarSwitcher>
+        <div class="detail" aria-live="polite">
+          <p class="detail__name">
+            <span class="detail__bracket" aria-hidden="true">[ </span>{{ horizontalSelected.label }}<span class="detail__bracket" aria-hidden="true"> ]</span>
+          </p>
+          <TagPair name="岗位" :value="horizontalSelected.role" />
+        </div>
+        <p class="note">// 首尾相接：{{ horizontalSelected.label }}</p>
+      </div>
     </section>
 
     <section>
@@ -112,8 +122,15 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .layout { display: flex; align-items: flex-start; gap: 1.5rem; }
-.detail { display: grid; gap: 0.75rem; padding-top: 2.5rem; }
-.detail__name { font-size: var(--ef-text-xl); font-weight: 700; }
+.horizontal-layout {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.detail { display: grid; min-width: 10rem; gap: 0.5rem; padding-top: 2.5rem; }
+.detail__name { font-size: var(--ef-text-2xl); font-weight: 700; }
+.detail__bracket { color: var(--ef-line-strong); }
 .note {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * Countdown 演示：充裕、紧迫、已结束；两档尺寸；到期触发一次事件；自定义天单位与截止说明。
+ * Countdown 演示：充裕、紧迫、已结束；两档尺寸；到期触发一次事件；自定义天单位、到期内容与截止说明。
  */
 import { ref } from "vue";
 import Button from "../action/Button.vue";
@@ -59,10 +59,13 @@ function restart() {
     </section>
 
     <section>
-      <h3>自定义截止说明</h3>
+      <h3>自定义截止说明与到期内容</h3>
       <div class="row">
         <Countdown :to="opened + DAY">
           <template #deadline>UTC 交付窗口前有效</template>
+        </Countdown>
+        <Countdown :to="opened - SECOND">
+          <template #expired><strong>已归档</strong></template>
         </Countdown>
       </div>
     </section>

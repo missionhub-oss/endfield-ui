@@ -38,9 +38,15 @@ const resolvedAlign = computed(
   () => props.align ?? (props.numeric ? "end" : "start"),
 );
 
-/* @sort 的监听器在 emits 里声明，仍然留在 vnode.props 上；有它才渲染按钮 */
+/*
+ * @sort 的监听器在 emits 里声明，仍然留在 vnode.props 上；有它才渲染按钮。
+ * 每次渲染现读，不等同于 setup 时定死：增删监听器时 vnode.props 的键数会变，
+ * 表头跟着重新渲染，按钮也就跟着出现或消失。
+ */
 const instance = getCurrentInstance();
-const sortable = !!instance?.vnode.props?.onSort;
+function isSortable(): boolean {
+  return !!instance?.vnode.props?.onSort;
+}
 const sorted = computed(() => props.sort === "ascending" || props.sort === "descending");
 
 function nextDirection(): TableSortDirection {
@@ -56,7 +62,7 @@ function nextDirection(): TableSortDirection {
       `ef-table__header-cell--${variant}`,
       `ef-table__header-cell--${resolvedAlign}`,
       {
-        'ef-table__header-cell--sortable': sortable,
+        'ef-table__header-cell--sortable': isSortable(),
         'ef-table__header-cell--sticky': sticky,
         'ef-table__header-cell--sticky-head': stickyHeader,
       },
@@ -64,7 +70,7 @@ function nextDirection(): TableSortDirection {
     :aria-sort="sort ?? undefined"
   >
     <button
-      v-if="sortable"
+      v-if="isSortable()"
       type="button"
       class="ef-table__sort"
       :class="[
@@ -102,10 +108,11 @@ function nextDirection(): TableSortDirection {
   white-space: nowrap;
   text-align: start;
 
-  &:first-child {
+  /* 可排序时这 16px 由里面的按钮自己加，格子上再加一次会叠成 32px */
+  &:first-child:not(.ef-table__header-cell--sortable) {
     padding-left: 1rem;
   }
-  &:last-child {
+  &:last-child:not(.ef-table__header-cell--sortable) {
     padding-right: 1rem;
   }
 
@@ -160,7 +167,6 @@ function nextDirection(): TableSortDirection {
   font: inherit;
   font-weight: 500;
   text-align: inherit;
-  cursor: pointer;
   @include focus-ring-inset;
 
   /* th 的 first: / last: 落不到按钮上，这里照着单元格的内边距再写一遍 */

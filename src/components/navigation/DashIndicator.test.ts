@@ -1,5 +1,5 @@
 /*
- * DashIndicator 行为测试：数量、当前项、名称、越界夹回。
+ * DashIndicator 行为测试：数量、当前项、名称与属性透传、越界夹回。
  */
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
@@ -22,11 +22,16 @@ describe("DashIndicator", () => {
     expect(wrapper.attributes("aria-label")).toBe("第 2 项，共 5 项");
   });
 
-  it("名称可以换掉；aria-hidden 仍然透传", () => {
+  it("名称可以换掉；role / aria-hidden 仍然透传", () => {
     const wrapper = mount(DashIndicator, {
       props: { count: 3, index: 0 },
-      attrs: { "aria-label": "1 of 3", "aria-hidden": "true" },
+      attrs: {
+        role: "presentation",
+        "aria-label": "1 of 3",
+        "aria-hidden": "true",
+      },
     });
+    expect(wrapper.attributes("role")).toBe("presentation");
     expect(wrapper.attributes("aria-label")).toBe("1 of 3");
     expect(wrapper.attributes("aria-hidden")).toBe("true");
   });

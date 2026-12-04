@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /*
  * Accordion 演示：默认、默认展开、multiple、紧凑、标题右侧的补充、禁用、页内查找、放进面板。
- * 文案全部虚构；设置项用普通 HTML，不引其他组的表单控件。
+ * 文案全部虚构；标签和设置项用库里的 Tag / Switch，和参考故事一致。
  */
 import Accordion from "./Accordion.vue";
 import AccordionItem from "./AccordionItem.vue";
 import Panel from "./Panel.vue";
 import PanelHeader from "./PanelHeader.vue";
+import Tag from "./Tag.vue";
+import Switch from "../form/Switch.vue";
 </script>
 
 <template>
@@ -100,7 +102,7 @@ import PanelHeader from "./PanelHeader.vue";
             <p>北区一号站到八号站，全部在线。</p>
           </AccordionItem>
           <AccordionItem value="south" title="南岸">
-            <template #extra><span class="tag tag--accent">NEW</span></template>
+            <template #extra><Tag size="sm" variant="accent">NEW</Tag></template>
             <p>南岸六号站本周并入线路。</p>
           </AccordionItem>
           <AccordionItem value="east" title="东线" extra="维护中" disabled>
@@ -141,22 +143,13 @@ import PanelHeader from "./PanelHeader.vue";
         >
           <AccordionItem value="shipment" title="批次">
             <div class="settings">
-              <label class="setting">
-                <input type="checkbox" checked />
-                到站时通知我
-              </label>
-              <label class="setting">
-                <input type="checkbox" />
-                延误时通知我
-              </label>
+              <Switch :default-value="true">到站时通知我</Switch>
+              <Switch>延误时通知我</Switch>
             </div>
           </AccordionItem>
           <AccordionItem value="station" title="站点">
             <div class="settings">
-              <label class="setting">
-                <input type="checkbox" />
-                站点离线时通知我
-              </label>
+              <Switch>站点离线时通知我</Switch>
             </div>
           </AccordionItem>
         </Accordion>
@@ -188,17 +181,6 @@ p {
   margin: 0;
   color: var(--ef-ink-secondary);
 }
-.tag {
-  padding: 0.125rem 0.375rem;
-  font-size: var(--ef-text-xs);
-  line-height: 1;
-  border: 1px solid var(--ef-line-strong);
-}
-.tag--accent {
-  border-color: transparent;
-  color: var(--ef-on-action);
-  background: var(--ef-action);
-}
 .note {
   max-width: 36rem;
   font-size: var(--ef-text-sm);
@@ -215,12 +197,5 @@ p {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-}
-.setting {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: var(--ef-text-sm);
-  color: var(--ef-ink);
 }
 </style>

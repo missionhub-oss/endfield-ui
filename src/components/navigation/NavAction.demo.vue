@@ -2,8 +2,17 @@
 /*
  * NavAction 演示：三种摆法、按钮 / 链接 / 禁用、自定义图标。
  */
+import { defineComponent, h } from "vue";
 import NavAction from "./NavAction.vue";
 import { ArrowRight } from "../../icons/ArrowRight";
+
+/* 演示路由链接：只画一个 <a>，不引入真实路由依赖 */
+const RouterLink = defineComponent({
+  props: { to: { type: String, required: true } },
+  setup(props, { slots }) {
+    return () => h("a", { href: props.to }, slots.default?.());
+  },
+});
 </script>
 
 <template>
@@ -31,6 +40,7 @@ import { ArrowRight } from "../../icons/ArrowRight";
       <div class="row">
         <NavAction @click="() => {}">按钮</NavAction>
         <NavAction href="#console">链接</NavAction>
+        <NavAction :as="RouterLink" to="/console">路由链接</NavAction>
         <NavAction disabled>未开放</NavAction>
       </div>
     </section>

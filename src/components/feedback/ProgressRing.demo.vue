@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * ProgressRing 演示：几种值、四档直径、中心放内容、不确定进度。
+ * ProgressRing 演示：几种值、几档直径、中心放内容、不确定进度、16px 行内加载。
  */
 import ProgressRing from "./ProgressRing.vue";
 </script>
@@ -48,6 +48,15 @@ import ProgressRing from "./ProgressRing.vue";
         <ProgressRing :size="64" :value="48" :thickness="8" show-value aria-label="粗线" />
       </div>
     </section>
+
+    <section>
+      <h3>16px 行内加载</h3>
+      <!-- 外层用 div：进度环根节点是 div，放进 p 里是非法嵌套 -->
+      <div class="inline-row">
+        <ProgressRing :size="16" aria-label="加载中" />
+        圆环形的行内加载用 16px 的进度环
+      </div>
+    </section>
   </div>
 </template>
 
@@ -62,6 +71,13 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; }
+.inline-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--ef-text-sm);
+  color: var(--ef-ink-secondary);
+}
 .avatar {
   display: flex;
   width: 2.5rem;

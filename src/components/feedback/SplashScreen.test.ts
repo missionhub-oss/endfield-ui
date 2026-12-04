@@ -2,7 +2,7 @@
  * SplashScreen 的行为测试：进度与 CSS 变量、插槽、整页锁定、三段退场、
  * 减少动态效果时的直接终态。
  */
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { h, nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SplashScreen from "./SplashScreen.vue";
@@ -55,11 +55,32 @@ function reducedMotion() {
   );
 }
 
+/* jsdom 没有 Web Animations：装一个能手动落定的假过渡，让退场等真实动效结束 */
+function holdMotion() {
+  let settle!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  const animation = {
+    effect: { getComputedTiming: () => ({ iterations: 1 }) },
+    finished,
+  } as unknown as Animation;
+
+  Object.defineProperty(Element.prototype, "getAnimations", {
+    configurable: true,
+    writable: true,
+    value: () => [animation],
+  });
+
+  return () => settle();
+}
+
 afterEach(() => {
   for (const wrapper of wrappers) wrapper.unmount();
   wrappers.length = 0;
   document.body.innerHTML = "";
   document.documentElement.style.overflow = "";
+  Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -179,7 +200,7 @@ describe("SplashScreen", () => {
   });
 
   it("open=false：条走满、黄色铺上来，开始淡出才放开，走完才卸载", async () => {
-    vi.useFakeTimers();
+    holdMotion();
     const wrapper = setup({ value: 64 });
     await nextTick();
     expect(document.querySelector(".ef-splash__cover")).toBeNull();
@@ -233,25 +254,27 @@ describe("SplashScreen", () => {
     expect(document.documentElement.style.overflow).toBe("");
   });
 
-  it("没有过渡事件时靠兜底计时器：1.5s 放开，2.6s 卸载", async () => {
-    vi.useFakeTimers();
+  it("没有过渡事件时，等真实的动效落定再卸载，不另抄时长", async () => {
+    const settle = holdMotion();
     const wrapper = setup({ value: 10 });
     await wrapper.setProps({ open: false });
     await nextTick();
 
-    vi.advanceTimersByTime(1500);
-    await nextTick();
-    expect(wrapper.emitted("reveal")).toHaveLength(1);
-    expect(document.documentElement.style.overflow).toBe("");
+    // 动效还在跑：不卸载，也不提前放开
+    expect(splash()).not.toBeNull();
+    expect(wrapper.emitted("reveal")).toBeUndefined();
 
-    vi.advanceTimersByTime(1200);
-    await nextTick();
+    settle();
+    /* 动效落定后 finishExit 先改状态，Vue 的卸载还要再排一拍 */
+    await flushPromises();
+
+    expect(wrapper.emitted("reveal")).toHaveLength(1);
     expect(wrapper.emitted("exited")).toHaveLength(1);
     expect(splash()).toBeNull();
   });
 
   it("退场途中又打开：回到打开的样子，下一次退场照样报一次 reveal", async () => {
-    vi.useFakeTimers();
+    holdMotion();
     const wrapper = setup({ value: 64 });
     await nextTick();
     await wrapper.setProps({ open: false });

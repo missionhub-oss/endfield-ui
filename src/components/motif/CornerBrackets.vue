@@ -50,10 +50,10 @@ const classes = computed(() => [
 /* 宿主自己定位；可见时才生成 ::after，隐藏时连伪元素都不存在。 */
 .ef-corner-brackets {
   position: relative;
-  --bracket-arm: 0.75rem; /* sm：12px */
+  --bracket-arm: 12px; /* sm：参考固定 px，不随根字号放大 */
 
   &--md {
-    --bracket-arm: 1rem; /* md：16px */
+    --bracket-arm: 16px; /* md：参考固定 px */
   }
 
   &[data-visible] {
@@ -65,7 +65,7 @@ const classes = computed(() => [
     }
   }
 
-  /* 强制色下背景图会被系统抹掉，用系统高亮色画一圈等效的选中框。 */
+  /* 高对比模式会抹掉背景画的括号，用系统色描边保住选中态；正常模式不占 outline。 */
   @media (forced-colors: active) {
     &[data-visible] {
       outline: 2px solid Highlight;

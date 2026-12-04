@@ -2,8 +2,8 @@
  * SegmentedControl 的行为测试：单选组语义、切换、受控、禁用、Field。
  */
 import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
-import { h } from "vue";
+import { describe, expect, it, vi } from "vitest";
+import { h, nextTick } from "vue";
 import Field from "./Field.vue";
 import Segment from "./Segment.vue";
 import SegmentedControl from "./SegmentedControl.vue";
@@ -78,6 +78,105 @@ describe("SegmentedControl", () => {
     for (const radio of wrapper.findAll('input[type="radio"]')) {
       expect(radio.attributes("disabled")).toBeDefined();
     }
+  });
+
+  it("没给初始值时一个都不选", () => {
+    const wrapper = mount(SegmentedControl, {
+      attrs: { "aria-label": "视图" },
+      slots: {
+        default: () => [
+          h(Segment, { value: "a" }, () => "网格"),
+          h(Segment, { value: "b" }, () => "列表"),
+        ],
+      },
+    });
+    for (const radio of wrapper.findAll('input[type="radio"]')) {
+      expect((radio.element as HTMLInputElement).checked).toBe(false);
+    }
+    expect(wrapper.find("[data-selected]").exists()).toBe(false);
+  });
+
+  it("ref 暴露轨道 DOM", () => {
+    const wrapper = example();
+    const vm = wrapper.vm as unknown as { track: HTMLElement };
+    expect(vm.track).toBe(wrapper.get('[role="radiogroup"]').element);
+  });
+
+  it("指示器变量：位置、尺寸和轨道自身的滚动偏移", async () => {
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        if (this.getAttribute("role") === "radiogroup") return rect(0, 0, 300, 40);
+        if (this.hasAttribute("data-selected")) return rect(100, 2, 100, 36);
+        return rect(0, 0, 0, 0);
+      },
+    );
+
+    let resize: (() => void) | undefined;
+    const original = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resize = () => callback([], {} as ResizeObserver);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+
+    try {
+      const wrapper = example();
+      const track = wrapper.get('[role="radiogroup"]').element as HTMLElement;
+      await nextTick();
+      expect(track.dataset.indicator).toBe("on");
+      expect(track.style.getPropertyValue("--indicator-x")).toBe("100px");
+      expect(track.style.getPropertyValue("--indicator-y")).toBe("2px");
+      expect(track.style.getPropertyValue("--indicator-w")).toBe("100px");
+      expect(track.style.getPropertyValue("--indicator-h")).toBe("36px");
+
+      // 轨道自己滚过之后，墨块坐标要跟内容走，而不是跟着外框
+      Object.defineProperty(track, "scrollLeft", { value: 20 });
+      Object.defineProperty(track, "scrollTop", { value: 5 });
+      resize?.();
+      expect(track.style.getPropertyValue("--indicator-x")).toBe("120px");
+      expect(track.style.getPropertyValue("--indicator-y")).toBe("7px");
+      wrapper.unmount();
+    } finally {
+      vi.stubGlobal("ResizeObserver", original);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("name：选中的值随表单提交", async () => {
+    const wrapper = mount({
+      render: () =>
+        h("form", [
+          h(
+            SegmentedControl,
+            { name: "clock", defaultValue: "24" },
+            () => [
+              h(Segment, { value: "24" }, () => "24 小时"),
+              h(Segment, { value: "12" }, () => "12 小时"),
+            ],
+          ),
+        ]),
+    });
+    const form = wrapper.get("form").element as HTMLFormElement;
+    expect(new FormData(form).get("clock")).toBe("24");
+
+    await wrapper.findAll('input[type="radio"]')[1]?.setValue(true);
+    expect(new FormData(form).get("clock")).toBe("12");
   });
 
   it("放进 Field：错误、必填与帮助都关联到组", () => {

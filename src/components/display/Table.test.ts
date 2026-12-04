@@ -4,7 +4,7 @@
  */
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
-import { h } from "vue";
+import { h, nextTick } from "vue";
 import Table from "./Table.vue";
 import TableBody from "./TableBody.vue";
 import TableCell from "./TableCell.vue";
@@ -283,6 +283,97 @@ describe("Table", () => {
       },
     });
     expect(wrapper.find("tbody button").exists()).toBe(false);
+  });
+
+  it("滚动的容器：只在溢出时成为有名称、可聚焦的区域；data-overflowing 只标横向", async () => {
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get");
+    const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+    const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get");
+    const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get");
+
+    const table = () =>
+      mount(Table, {
+        props: { label: "运输批次" },
+        slots: {
+          default: () => [head(["批次"]), bodyRow([{ text: "TR-2041" }])],
+        },
+      });
+
+    try {
+      scrollWidth.mockReturnValue(400);
+      clientWidth.mockReturnValue(400);
+      scrollHeight.mockReturnValue(200);
+      clientHeight.mockReturnValue(200);
+      const plain = table();
+      await nextTick();
+      expect(plain.element.getAttribute("role")).toBeNull();
+      expect(plain.element.hasAttribute("tabindex")).toBe(false);
+      expect(plain.element.hasAttribute("data-overflowing")).toBe(false);
+
+      clientWidth.mockReturnValue(320);
+      scrollWidth.mockReturnValue(640);
+      const horizontal = table();
+      await nextTick();
+      expect(horizontal.element.getAttribute("role")).toBe("region");
+      expect(horizontal.element.getAttribute("aria-label")).toBe("运输批次");
+      expect(horizontal.element.getAttribute("tabindex")).toBe("0");
+      expect(horizontal.element.hasAttribute("data-overflowing")).toBe(true);
+
+      scrollWidth.mockReturnValue(400);
+      clientWidth.mockReturnValue(400);
+      scrollHeight.mockReturnValue(900);
+      clientHeight.mockReturnValue(320);
+      const vertical = table();
+      await nextTick();
+      expect(vertical.element.getAttribute("role")).toBe("region");
+      expect(vertical.element.getAttribute("tabindex")).toBe("0");
+      expect(vertical.element.hasAttribute("data-overflowing")).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("明细钉在容器左缘：挂载时把可视宽写进 --table-viewport；ruled 与展开共存", async () => {
+    const clientWidth = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(320);
+
+    try {
+      const wrapper = mount(Table, {
+        props: { label: "运输批次", ruled: true, stickyFirstColumn: true },
+        slots: {
+          default: () => [
+            head(["批次", "物资"]),
+            h(TableBody, null, {
+              default: () =>
+                h(
+                  TableRow,
+                  { detail: "明细内容", defaultExpanded: true },
+                  {
+                    default: () => [
+                      h(TableCell, { rowHeader: true }, {
+                        default: () => "TR-2041",
+                      }),
+                      h(TableCell, null, { default: () => "滤芯" }),
+                    ],
+                  },
+                ),
+            }),
+          ],
+        },
+      });
+      await nextTick();
+
+      expect(wrapper.element.style.getPropertyValue("--table-viewport")).toBe(
+        "320px",
+      );
+      expect(wrapper.get("tbody").classes()).toContain("ef-table__body--ruled");
+      const detail = wrapper.get("tr[data-detail]");
+      expect(detail.get("td").attributes("colspan")).toBe("2");
+      expect(detail.find(".ef-table__detail").exists()).toBe(true);
+    } finally {
+      clientWidth.mockRestore();
+    }
   });
 
   it("受控展开：只报告，开不开看传进来的值", async () => {

@@ -1,17 +1,44 @@
 /*
  * TagInput 的行为测试：添加、分隔符、粘贴拆分、重复/上限/自定义校验、删除与表单提交。
- * 校验只在提交边界发生，测试也只看那一次的结果。
+ * 校验只在提交边界发生，测试也只看那一次的结果；样式断言直接读 SFC 源里的规则。
  */
 import { mount, enableAutoUnmount, flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { h, nextTick } from "vue";
 import TagInput from "./TagInput.vue";
 import Field from "./Field.vue";
+import tagInputSource from "./TagInput.vue?raw";
 
 enableAutoUnmount(afterEach);
 
 const inputOf = (wrapper: ReturnType<typeof mount>) =>
   wrapper.get("input.ef-tag-input__element");
+
+/* scoped 样式在 jsdom 里不注入：规则级断言直接读 SFC 源 */
+function rule(selector: string) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = tagInputSource.match(
+    new RegExp(`${escaped}\\s*\\{([^}]*)\\}`),
+  );
+  return match?.[1] ?? "";
+}
+
+function declaration(block: string, property: string) {
+  const clean = block.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const entry of clean.split(";")) {
+    const at = entry.indexOf(":");
+    if (at < 0) continue;
+    if (entry.slice(0, at).trim() === property) {
+      return entry.slice(at + 1).trim();
+    }
+  }
+  return "";
+}
+
+const px = (value: string) =>
+  value.endsWith("rem")
+    ? Number.parseFloat(value) * 16
+    : Number.parseFloat(value);
 
 describe("TagInput", () => {
   it("渲染已有标签与计数", () => {
@@ -23,6 +50,71 @@ describe("TagInput", () => {
     expect(wrapper.findAll("[data-tag]")).toHaveLength(2);
     expect(wrapper.text()).toContain("北岭");
     expect(wrapper.text()).toContain("2 / 4");
+  });
+
+  it("单行垂直居中：row 不靠常驻 min-height 偏移，计数与错误图标贴底线", () => {
+    const row = rule(".ef-tag-input__row");
+    // content-start 留给收缩动画；单行没有余量，不会把行顶到上面
+    expect(row).toContain("align-content: flex-start");
+    expect(row).toContain("overflow-y: clip");
+    expect(declaration(row, "transition")).toContain("min-height");
+
+    const paddingTop = px(
+      declaration(row, "padding").split(/\s+/)[0] ?? "0",
+    );
+    const sunkenBottom = px(
+      declaration(rule(".ef-tag-input--sunken"), "border-bottom").split(
+        /\s+/,
+      )[0] ?? "0",
+    );
+    const outline = px(
+      declaration(rule(".ef-tag-input--outline"), "border").split(/\s+/)[0] ??
+        "0",
+    );
+    // 两种外框上下合计都是 2px，内容区高度一致
+    expect(outline * 2).toBe(sunkenBottom);
+
+    const trailing = rule(".ef-tag-input__trailing");
+    expect(declaration(trailing, "align-self")).toBe("flex-end");
+
+    const cases = [
+      { size: "sm", top: 5, center: 15 },
+      { size: "md", top: 7, center: 19 },
+      { size: "lg", top: 11, center: 27 },
+    ] as const;
+
+    for (const item of cases) {
+      const content =
+        px(declaration(rule(`.ef-tag-input--${item.size}`), "min-height")) -
+        sunkenBottom;
+      const line = px(
+        declaration(
+          rule(`.ef-tag-input--${item.size} .ef-tag-input__element`),
+          "height",
+        ) || declaration(rule(".ef-tag-input__element"), "height"),
+      );
+      // row 仍可能被 size 规则给了 min-height；有就按它撑高，量出来会偏
+      const rowMin = px(
+        declaration(
+          rule(`.ef-tag-input--${item.size} .ef-tag-input__row`),
+          "min-height",
+        ) || "0",
+      );
+      const rowHeight = Math.max(line + paddingTop * 2, rowMin);
+      const lineTop = (content - rowHeight) / 2 + paddingTop;
+      const trailingHeight = px(
+        declaration(
+          rule(`.ef-tag-input--${item.size} .ef-tag-input__trailing`),
+          "height",
+        ),
+      );
+
+      expect(lineTop, item.size).toBe(item.top);
+      expect(lineTop + line / 2, item.size).toBe(item.center);
+      // 右端固定高度、贴底，中心必须和首行中心重合
+      expect(trailingHeight, item.size).toBe(content);
+      expect(lineTop + line / 2, item.size).toBe(trailingHeight / 2);
+    }
   });
 
   it("回车加一个标签，并通知新数组", async () => {

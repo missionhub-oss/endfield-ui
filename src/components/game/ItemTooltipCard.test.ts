@@ -1,11 +1,14 @@
 /*
  * ItemTooltipCard 行为测试：标题、正文、获取途径、链接与非链接行、
- * 稀有度规范化、主图抑制底板/角标、富文本插槽。
+ * 空 href、renderLink、空主图、稀有度规范化、主图抑制底板/角标、富文本插槽。
  */
 import { mount } from "@vue/test-utils";
 import { h } from "vue";
 import { describe, expect, it } from "vitest";
-import ItemTooltipCard, { type ItemTooltipItem } from "./ItemTooltipCard.vue";
+import ItemTooltipCard, {
+  type ItemTooltipItem,
+  type ItemTooltipLinkProps,
+} from "./ItemTooltipCard.vue";
 
 const item: ItemTooltipItem = {
   name: "协议棱柱组",
@@ -91,6 +94,7 @@ describe("ItemTooltipCard", () => {
       },
     });
     expect(wrapper.findAll(".ef-item-tooltip-card__obtain-icon svg")).toHaveLength(1);
+    expect(wrapper.find(".ef-item-tooltip-card__obtain-icon svg circle").exists()).toBe(true);
   });
 
   it("富文本插槽替换正文，标题链接保留原始地址", () => {
@@ -103,5 +107,77 @@ describe("ItemTooltipCard", () => {
     expect(wrapper.findAll("strong").length).toBeGreaterThan(0);
     expect(wrapper.get("section").attributes("aria-label")).toBe("来源");
     expect(wrapper.get('a[aria-label="协议棱柱组"]').attributes("href")).toBe("/item");
+  });
+
+  it("renderLink 接管详情与获取途径链接，并拿到 href、类名和可访问名", () => {
+    const calls: ItemTooltipLinkProps[] = [];
+    const wrapper = mount(ItemTooltipCard, {
+      props: {
+        item: {
+          ...item,
+          href: "/item",
+          obtainWays: [{ id: "shop", name: "采购中心", href: "/shop" }],
+        },
+        renderLink: (link: ItemTooltipLinkProps) => {
+          calls.push(link);
+          return h(
+            "a",
+            {
+              href: `#custom${link.href}`,
+              class: link.className,
+              "aria-label": link["aria-label"],
+              "data-router": "custom",
+            },
+            link.children(),
+          );
+        },
+      },
+    });
+
+    expect(calls.map((call) => call.href)).toEqual(["/item", "/shop"]);
+    expect(calls[0]!["aria-label"]).toBe(item.name);
+    expect(calls[1]!["aria-label"]).toBeUndefined();
+    expect(
+      wrapper
+        .get(".ef-item-tooltip-card__detail-link")
+        .attributes("data-router"),
+    ).toBe("custom");
+    expect(
+      wrapper.get(".ef-item-tooltip-card__obtain-row").attributes("data-router"),
+    ).toBe("custom");
+  });
+
+  it("空 href 的获取途径是普通 div，不带 href 属性", () => {
+    const wrapper = mount(ItemTooltipCard, {
+      props: {
+        item: {
+          ...item,
+          obtainWays: [{ id: "empty", name: "无地址", href: "" }],
+        },
+      },
+    });
+    const row = wrapper.get(".ef-item-tooltip-card__obtain-row");
+    expect(row.element.tagName).toBe("DIV");
+    expect(row.attributes("href")).toBeUndefined();
+  });
+
+  it("主图为空时仍渲染名称与全部获取途径回退图标", () => {
+    const wrapper = mount(ItemTooltipCard, {
+      props: {
+        item: {
+          ...item,
+          iconUrl: "",
+          obtainWays: [
+            { id: "shared", name: "采购中心" },
+            { id: "shared", name: "冒险探索" },
+          ],
+        },
+      },
+    });
+    expect(wrapper.get("h2").text()).toBe("协议棱柱组");
+    expect(wrapper.findAll("li")).toHaveLength(2);
+    expect(
+      wrapper.findAll(".ef-item-tooltip-card__obtain-icon svg"),
+    ).toHaveLength(2);
   });
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * TagInput 演示：三档尺寸、上限与重复、自定义校验、字段与表单提交、
+ * TagInput 演示：三档尺寸、单行右端对齐、上限与重复、自定义校验、字段与表单提交、
  * 描边、错误/禁用/只读、窄容器换行。粘贴带逗号或换行的文字会自动拆开。
  */
 import { ref } from "vue";
@@ -59,6 +59,37 @@ function submit(event: Event) {
           aria-label="关键词（大）"
           :default-value="['测绘', '信标']"
           placeholder="输入后按回车"
+        />
+      </div>
+    </section>
+
+    <section>
+      <h3>单行右端对齐</h3>
+      <div class="stack">
+        <TagInput
+          size="sm"
+          aria-label="单行对齐（小）"
+          :default-value="['测绘']"
+          :max="4"
+        />
+        <TagInput
+          size="md"
+          aria-label="单行对齐（中）"
+          :default-value="['测绘']"
+          :max="4"
+        />
+        <TagInput
+          size="lg"
+          aria-label="单行对齐（大）"
+          :default-value="['测绘']"
+          :max="4"
+        />
+        <TagInput
+          size="lg"
+          aria-label="单行对齐（大，错误）"
+          invalid
+          :default-value="['测绘']"
+          :max="4"
         />
       </div>
     </section>

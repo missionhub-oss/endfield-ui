@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /*
- * Tabs 演示：block、capsule（宽窄不一 / 横向滚动）、尺寸与禁用、溢出、受控、wedge。
+ * Tabs 演示：block、capsule（宽窄不一 / 横向滚动）、尺寸与禁用（含选中且禁用）、
+ * 溢出、受控、wedge。
  * 文案全部虚构。
  */
 import { ref } from "vue";
@@ -55,9 +56,9 @@ const controlled = ref("notice");
           <Tab value="material">材料</Tab>
           <Tab value="locked" disabled>未解锁</Tab>
         </TabList>
-        <TabPanel value="all" class="panel">全部物品。</TabPanel>
-        <TabPanel value="weapon" class="panel">武器。</TabPanel>
-        <TabPanel value="material" class="panel">材料。</TabPanel>
+        <TabPanel value="all" class="panel panel--plain">全部物品。</TabPanel>
+        <TabPanel value="weapon" class="panel panel--plain">武器。</TabPanel>
+        <TabPanel value="material" class="panel panel--plain">材料。</TabPanel>
       </Tabs>
     </section>
 
@@ -104,6 +105,24 @@ const controlled = ref("notice");
     </section>
 
     <section>
+      <h3>选中且禁用</h3>
+      <div class="stack">
+        <Tabs default-value="locked">
+          <TabList aria-label="格子：选中且禁用">
+            <Tab value="open">开放</Tab>
+            <Tab value="locked" disabled>封存</Tab>
+          </TabList>
+        </Tabs>
+        <Tabs default-value="locked" variant="capsule">
+          <TabList aria-label="胶囊：选中且禁用">
+            <Tab value="open">开放</Tab>
+            <Tab value="locked" disabled>封存</Tab>
+          </TabList>
+        </Tabs>
+      </div>
+    </section>
+
+    <section>
       <h3>页签很多时横向滚动</h3>
       <div class="medium">
         <Tabs default-value="1">
@@ -130,29 +149,31 @@ const controlled = ref("notice");
 
     <section>
       <h3>楔形</h3>
-      <Tabs default-value="supply" variant="wedge">
-        <TabList aria-label="仓库分类">
-          <Tab v-for="depot in depots" :key="depot.value" :value="depot.value">
-            {{ depot.label }}
-          </Tab>
-          <Tab value="sealed" disabled>封存</Tab>
-        </TabList>
-        <TabPanel v-for="depot in depots" :key="depot.value" :value="depot.value" class="panel panel--top">
-          {{ depot.body }}
-        </TabPanel>
-      </Tabs>
+      <div class="stack">
+        <Tabs default-value="supply" variant="wedge">
+          <TabList aria-label="仓库分类">
+            <Tab v-for="depot in depots" :key="depot.value" :value="depot.value">
+              {{ depot.label }}
+            </Tab>
+            <Tab value="sealed" disabled>封存</Tab>
+          </TabList>
+          <TabPanel v-for="depot in depots" :key="depot.value" :value="depot.value" class="panel--top">
+            {{ depot.body }}
+          </TabPanel>
+        </Tabs>
 
-      <Tabs default-value="gear" variant="wedge" size="sm">
-        <TabList aria-label="仓库分类（小号）">
-          <Tab v-for="depot in depots" :key="depot.value" :value="depot.value">
-            {{ depot.label }}
-          </Tab>
-        </TabList>
-      </Tabs>
+        <Tabs default-value="gear" variant="wedge" size="sm">
+          <TabList aria-label="仓库分类（小号）">
+            <Tab v-for="depot in depots" :key="depot.value" :value="depot.value">
+              {{ depot.label }}
+            </Tab>
+          </TabList>
+        </Tabs>
 
-      <p class="note">
-        游戏风格界面的一级页签。一个界面里只放一组；二级的分类用格子式或胶囊。
-      </p>
+        <p class="note">
+          游戏风格界面的一级页签。一个界面里只放一组；二级的分类用格子式或胶囊。
+        </p>
+      </div>
     </section>
   </div>
 </template>
@@ -179,8 +200,12 @@ h3 {
   font-size: var(--ef-text-sm);
   color: var(--ef-ink-secondary);
 }
-.panel--top {
+/* capsule 的面板没有顶边；参考 story 只有 p-4 text-sm text-ink-secondary */
+.panel--plain {
   border-top: 0;
+}
+/* wedge 的面板只留上内边距，字色和字号沿用页面 */
+.panel--top {
   padding-top: 1rem;
 }
 .narrow {
@@ -192,7 +217,7 @@ h3 {
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 2rem;
   align-items: flex-start;
 }
 .status {

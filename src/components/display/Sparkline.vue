@@ -70,7 +70,8 @@ export function sparklinePath(
  *
  * 颜色：info 量值蓝（默认）、danger 异常红、accent 强调色、neutral 次要墨色。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, type ComponentPublicInstance } from "vue";
+import { useInView } from "../../composables/useInView";
 
 const props = withDefaults(
   defineProps<{
@@ -92,41 +93,23 @@ const props = withDefaults(
   { variant: "area", tone: "info", animate: true },
 );
 
-const root = ref<SVGSVGElement>();
-const inView = ref(false);
-let observer: IntersectionObserver | undefined;
-
 const geometry = computed(() =>
   sparklinePath(props.data, { min: props.min, max: props.max }),
 );
+
+/* 只观察一次；animate=false 的静态图不挂目标，少一个观察器 */
+const { target, inView } = useInView();
+function bindTarget(node: Element | ComponentPublicInstance | null) {
+  target.value = props.animate ? (node as Element | null) : null;
+}
+
 const pending = computed(() => props.animate && !inView.value);
 const playing = computed(() => props.animate && inView.value);
-
-onMounted(() => {
-  const node = root.value;
-  if (!node) return;
-  if (typeof IntersectionObserver === "undefined") {
-    inView.value = true;
-    return;
-  }
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        inView.value = true;
-        observer?.disconnect();
-      }
-    },
-    { threshold: 0 },
-  );
-  observer.observe(node);
-});
-
-onBeforeUnmount(() => observer?.disconnect());
 </script>
 
 <template>
   <svg
-    ref="root"
+    :ref="bindTarget"
     viewBox="0 0 100 100"
     preserveAspectRatio="none"
     :role="label ? 'img' : undefined"
@@ -164,12 +147,12 @@ onBeforeUnmount(() => observer?.disconnect());
 <style scoped lang="scss">
 .ef-sparkline {
   display: block;
-  width: 100%;
   overflow: visible;
 }
 
-/* 默认高 32px；用 :where 把优先级降到 0，外面的 h-full / style 都能盖过它 */
+/* 默认通宽、高 32px；用 :where 把优先级降到 0，外面的 w-32 / h-full / style 都能盖过它 */
 :where(.ef-sparkline) {
+  width: 100%;
   height: 2rem;
 }
 
@@ -178,22 +161,10 @@ onBeforeUnmount(() => observer?.disconnect());
   clip-path: inset(0 100% 0 0);
 }
 
+/* 与项目其余擦入共用 ef-wipe-in：600ms、ease-out、终态停在四边 -4px */
 .ef-sparkline--playing {
   --wipe-bleed: 4px;
-  animation: ef-sparkline-wipe var(--ef-duration-slower) var(--ef-ease-standard);
-}
-
-@keyframes ef-sparkline-wipe {
-  from {
-    clip-path: inset(
-      calc(0px - var(--wipe-bleed, 4px)) 100%
-        calc(0px - var(--wipe-bleed, 4px))
-        calc(0px - var(--wipe-bleed, 4px))
-    );
-  }
-  to {
-    clip-path: inset(calc(0px - var(--wipe-bleed, 4px)));
-  }
+  animation: ef-wipe-in var(--ef-duration-slower) var(--ef-ease-exit) both;
 }
 
 /* 面积和柱形是同一块填充；折线是一条不随横向拉伸变粗的线 */
@@ -237,20 +208,16 @@ onBeforeUnmount(() => observer?.disconnect());
   }
 }
 
-/* 高对比模式：SVG 的颜色系统不换，四种色调都换成页面的字色 */
+/* 高对比模式：SVG 的颜色系统不换，四种色调都换成页面的字色。
+ * 面积/柱形同时恢复实色：75% 的 CanvasText 会被混成灰。 */
 @media (forced-colors: active) {
   .ef-sparkline__area,
   .ef-sparkline__bars {
     fill: CanvasText;
+    fill-opacity: 1;
   }
   .ef-sparkline__line {
     stroke: CanvasText;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ef-sparkline--pending {
-    clip-path: none;
   }
 }
 </style>

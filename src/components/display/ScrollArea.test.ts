@@ -38,6 +38,8 @@ describe("ScrollArea", () => {
       props: { "aria-label": "日志", orientation: "horizontal", viewportRef },
       slots: { default: () => h("p", "内容") },
     });
+    // 挂载提交阶段就交出去，父组件的 mounted 里同步读也拿得到
+    expect(viewportRef).toHaveBeenCalledTimes(1);
     await flushPromises();
 
     expect(viewportRef).toHaveBeenCalledTimes(1);
@@ -54,6 +56,23 @@ describe("ScrollArea", () => {
 
     wrapper.unmount();
     expect(viewportRef).toHaveBeenLastCalledWith(null);
+  });
+
+  it("rootRef 拿到外框元素", async () => {
+    const rootRef = vi.fn();
+    const wrapper = mount(ScrollArea, {
+      props: { "aria-label": "日志", rootRef },
+      slots: { default: () => h("p", "内容") },
+    });
+    await nextTick();
+
+    expect(rootRef).toHaveBeenCalledTimes(1);
+    const element = rootRef.mock.calls[0]?.[0] as HTMLDivElement;
+    expect(element).toBe(wrapper.element);
+    expect(element.classList.contains("ef-scroll-area")).toBe(true);
+
+    wrapper.unmount();
+    expect(rootRef).toHaveBeenLastCalledWith(null);
   });
 
   it("纵向溢出时成为有名称、可聚焦的区域", async () => {
@@ -88,6 +107,58 @@ describe("ScrollArea", () => {
       expect(viewport.attributes("aria-label")).toBe("长日志");
       expect(viewport.attributes("tabindex")).toBe("0");
       expect(viewport.attributes("data-has-overflow-y")).toBe("");
+
+      wrapper.unmount();
+    } finally {
+      if (scrollHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollHeight",
+          scrollHeight,
+        );
+      }
+      if (clientHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "clientHeight",
+          clientHeight,
+        );
+      }
+    }
+  });
+
+  it("内容只多 1px 时也算溢出，区域和让位一起出现", async () => {
+    const scrollHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollHeight",
+    );
+    const clientHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientHeight",
+    );
+
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get: () => 201,
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => 200,
+    });
+
+    try {
+      const wrapper = mount(ScrollArea, {
+        props: { "aria-label": "刚好溢出" },
+        slots: { default: () => h("p", "内容") },
+      });
+      await flushPromises();
+      await nextTick();
+
+      const viewport = wrapper.get("[data-reka-scroll-area-viewport]");
+      expect(viewport.attributes("role")).toBe("region");
+      expect(viewport.attributes("aria-label")).toBe("刚好溢出");
+      expect(viewport.attributes("tabindex")).toBe("0");
+      expect(viewport.classes()).toContain("ef-scroll-area__viewport--reserve-y");
 
       wrapper.unmount();
     } finally {

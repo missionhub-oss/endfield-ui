@@ -40,12 +40,24 @@ export const avatarSwitcherKey: InjectionKey<AvatarSwitcherContext> =
  * 语义是单选组，方向键换人；翻页钮不占 Tab 顺序，到头时禁用（loop 时绕回）。
  * 给根元素一个高度（横排时是宽度）上限，头像会在两个翻页钮之间滚动。
  */
-import { computed, nextTick, provide, ref, useId, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUpdated,
+  provide,
+  ref,
+  useId,
+  watch,
+} from "vue";
 import { ChevronDown } from "../../icons/ChevronDown";
 import { ChevronLeft } from "../../icons/ChevronLeft";
 import { ChevronRight } from "../../icons/ChevronRight";
 import { useControllableState } from "../../composables/useControllableState";
 import Avatar from "./Avatar.vue";
+
+/* 透传属性先落到根上，再写单选组语义：外层批量下发 role / aria-* 时不会把语义改掉 */
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -101,6 +113,36 @@ const [current, setCurrent] = useControllableState<string | null>({
 
 /* 子项在 setup 时登记自己；翻页钮据此知道前后是谁、哪个被禁用 */
 const items = ref<AvatarSwitcherItemInfo[]>([]);
+/* 选中的头像滚进来：只动自己的滚动容器，不带着页面一起滚 */
+const scrollerRef = ref<HTMLElement | null>(null);
+
+/* 子项重排或中间插入时，登记顺序会停在挂载顺序；按 DOM 里 radiogroup 的实际顺序排回来 */
+function syncItemOrder() {
+  const scroller = scrollerRef.value;
+  if (!scroller) return;
+  const rank = new Map<string, number>();
+  scroller
+    .querySelectorAll<HTMLInputElement>(
+      ":scope > .ef-avatar-switcher-item > input[type='radio']",
+    )
+    .forEach((input, index) => {
+      if (!rank.has(input.value)) rank.set(input.value, index);
+    });
+  if (rank.size === 0) return;
+  const ordered = [...items.value].sort(
+    (a, b) =>
+      (rank.get(a.value) ?? Number.MAX_SAFE_INTEGER) -
+      (rank.get(b.value) ?? Number.MAX_SAFE_INTEGER),
+  );
+  // 顺序没变就不写回，避免自己触发自己的更新
+  if (ordered.some((item, index) => item !== items.value[index])) {
+    items.value = ordered;
+  }
+}
+
+/* 子项由父组件 v-for 重排时，父组件更新完 DOM 后再对齐登记顺序 */
+onMounted(() => void nextTick(syncItemOrder));
+onUpdated(() => void nextTick(syncItemOrder));
 
 function registerItem(item: AvatarSwitcherItemInfo) {
   items.value.push(item);
@@ -125,10 +167,14 @@ const nextDisabled = computed(
 );
 
 function select(value: string) {
+  // 值没变就不通知：单项 + loop 点翻页钮时不该重复 emit
+  if (value === current.value) return;
   setCurrent(value);
 }
 
 function step(delta: 1 | -1) {
+  // 翻页前再对一次 DOM 顺序，父组件没触发更新的重排也不会沿旧顺序走
+  syncItemOrder();
   const list = values.value;
   const last = list.length - 1;
   if (last < 0) return;
@@ -145,8 +191,6 @@ function step(delta: 1 | -1) {
 }
 
 /* 选中的头像滚进来：只动自己的滚动容器，不带着页面一起滚 */
-const scrollerRef = ref<HTMLElement | null>(null);
-
 watch(
   [current, vertical],
   async () => {
@@ -183,6 +227,7 @@ provide(avatarSwitcherKey, {
 
 <template>
   <div
+    v-bind="$attrs"
     class="ef-avatar-switcher"
     :class="`ef-avatar-switcher--${orientation}`"
     role="radiogroup"
@@ -253,6 +298,11 @@ provide(avatarSwitcherKey, {
   color: var(--ef-neutral-900);
   box-shadow: var(--ef-shadow-sm);
   cursor: pointer;
+  /* 和 IconButton 一样 200ms 过渡，悬停/按下不跳变 */
+  transition:
+    background-color var(--ef-duration-fast) var(--ef-ease-standard),
+    border-color var(--ef-duration-fast) var(--ef-ease-standard),
+    color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring;
 
   /* 32px 比触屏最小点击区小，用伪元素向外补到 40px */
@@ -277,6 +327,22 @@ provide(avatarSwitcherKey, {
   }
 }
 
+/* 高对比下底色被系统接管：补 1px 系统线，圆钮和禁用态的边界都还在 */
+@media (forced-colors: active) {
+  .ef-avatar-switcher__nav {
+    border: 1px solid ButtonText;
+    color: ButtonText;
+
+    /* 线从里沿占 1px，伪元素多补 1px 才还是 40px 命中区 */
+    &::after { inset: -0.3125rem; }
+
+    &:disabled {
+      border-color: GrayText;
+      color: GrayText;
+    }
+  }
+}
+
 .ef-avatar-switcher__scroller {
   position: relative;
   display: flex;
@@ -287,6 +353,11 @@ provide(avatarSwitcherKey, {
   /* 内边距给选中环和焦点环留位置，否则会被滚动容器裁掉 */
   padding: 0.75rem;
   scrollbar-width: none;
+
+  /* Avatar 总会渲染 fallback；有图时让它退出 flex 排版，否则图和首字并排把图片挤偏 */
+  :deep(.ef-avatar:has(.ef-avatar__image) .ef-avatar__fallback) {
+    display: none;
+  }
 }
 
 .ef-avatar-switcher__scroller::-webkit-scrollbar { display: none; }

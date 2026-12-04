@@ -55,8 +55,11 @@ const emit = defineEmits<{
 }>();
 
 const control = useFieldControl({
+  /* 直接写在组件上的 id / aria-describedby 也要保留，和 Field 的连接合在一起 */
+  id: typeof attrs.id === "string" ? attrs.id : undefined,
   disabled: props.disabled,
   invalid: props.invalid,
+  describedBy: attrs["aria-describedby"] as string | undefined,
 });
 
 const input = ref<HTMLInputElement>();
@@ -110,6 +113,7 @@ function onChange(event: Event) {
       <input
         ref="input"
         v-bind="inputAttrs"
+        :id="control.id.value"
         type="checkbox"
         class="ef-checkbox__input"
         :checked="checked"
@@ -142,17 +146,22 @@ function onChange(event: Event) {
   color: var(--ef-ink);
 }
 
-.ef-checkbox.is-disabled {
+/* 禁用来源不只看 prop：原生 <fieldset disabled> 包住时也要整行变灰 */
+.ef-checkbox.is-disabled,
+.ef-checkbox:has(.ef-checkbox__input:disabled) {
   cursor: not-allowed;
   color: var(--ef-ink-disabled);
 }
 
-/* 控件定位盒：高度等于一行文字，标签换行时控件仍对齐第一行 */
+/* 控件定位盒：固定 20px 宽，菱形缩到 14px 时仍和方格共用同一条对齐线 */
 .ef-checkbox__control {
+  position: relative;
   display: flex;
+  width: 1.25rem;
   height: 1lh;
   flex-shrink: 0;
   align-items: center;
+  justify-content: center;
 }
 
 /* 方格本体：未选是凹陷底 + 2px 描边；已选是反转块 */
@@ -170,17 +179,31 @@ function onChange(event: Event) {
   transition-timing-function: var(--ef-ease-standard);
   @include focus-ring;
 }
-.ef-checkbox:hover .ef-checkbox__input:not(:disabled) { border-color: var(--ef-ink-secondary); }
+
+/* 悬停只加深“未选、未半选、没错误、没禁用”的描边 */
+.ef-checkbox:not(.is-indeterminate):hover
+  .ef-checkbox__input:not(:checked):not(:indeterminate):not(:disabled):not([aria-invalid="true"]) {
+  border-color: var(--ef-ink-secondary);
+}
+
+/* 已选 / 半选：反转块。特异性压平，后面的禁用与错误态才能按顺序覆盖 */
 .ef-checkbox__input:checked,
-.ef-checkbox.is-indeterminate .ef-checkbox__input {
+.ef-checkbox__input:indeterminate,
+.ef-checkbox:where(.is-indeterminate) .ef-checkbox__input {
   border-color: var(--ef-surface-inverse);
   background: var(--ef-surface-inverse);
 }
-.ef-checkbox__input[aria-invalid="true"] { border-color: var(--ef-danger); }
+
+/* 禁用：描边和底一起降级，晚于已选/半选 */
 .ef-checkbox__input:disabled {
   cursor: not-allowed;
   border-color: var(--ef-ink-disabled);
   background: var(--ef-surface-sunken);
+}
+
+/* 错误：描边最后覆盖，半选和禁用的组合里也保持 danger */
+.ef-checkbox__input[aria-invalid="true"] {
+  border-color: var(--ef-danger);
 }
 
 /* 记号：默认透明，选中/半选时淡入，和换底色同时走 */
@@ -193,13 +216,30 @@ function onChange(event: Event) {
   pointer-events: none;
   transition: opacity var(--ef-duration-fast) var(--ef-ease-standard);
 }
-.ef-checkbox__control { position: relative; }
-.ef-checkbox__input:checked ~ .ef-checkbox__check { opacity: 1; }
-.ef-checkbox.is-indeterminate .ef-checkbox__check { opacity: 0; }
-.ef-checkbox.is-indeterminate .ef-checkbox__minus { opacity: 1; }
-.ef-checkbox.is-disabled .ef-checkbox__mark { color: var(--ef-ink-disabled); }
+.ef-checkbox__input:checked ~ .ef-checkbox__check {
+  opacity: 1;
+}
+.ef-checkbox__input:indeterminate ~ .ef-checkbox__check,
+.ef-checkbox.is-indeterminate .ef-checkbox__check {
+  opacity: 0;
+}
+.ef-checkbox__input:indeterminate ~ .ef-checkbox__minus,
+.ef-checkbox.is-indeterminate .ef-checkbox__minus {
+  opacity: 1;
+}
+/* 禁用时记号降到 ink-disabled；用 input 的 :disabled 覆盖 fieldset 的情况 */
+.ef-checkbox.is-disabled .ef-checkbox__mark,
+.ef-checkbox__input:disabled ~ .ef-checkbox__mark {
+  color: var(--ef-ink-disabled);
+}
 
-.ef-checkbox__label { min-width: 0; }
+.ef-checkbox__label {
+  min-width: 0;
+}
+/* 没有文字时不留一个只有 gap 的空盒子（注释节点不算内容） */
+.ef-checkbox__label:empty {
+  display: none;
+}
 
 /* 方案 B：祖先写 data-choice="diamond" 时，方格变成实心菱形 */
 :global([data-choice="diamond"] .ef-checkbox__input) {
@@ -207,23 +247,39 @@ function onChange(event: Event) {
   height: 0.875rem;
   rotate: 45deg;
 }
-:global([data-choice="diamond"] .ef-checkbox__mark) { display: none; }
-:global([data-choice="diamond"] .ef-checkbox__input:checked),
-:global([data-choice="diamond"] .ef-checkbox.is-indeterminate .ef-checkbox__input) {
-  background: var(--ef-surface-inverse);
+/* 菱形没有对勾；半选的短横保留，全选和半选才分得开 */
+:global([data-choice="diamond"] .ef-checkbox__check) {
+  display: none;
 }
-:global([data-choice="diamond"] .ef-checkbox.is-disabled .ef-checkbox__input:checked) {
+/* 禁用的已选菱形保持实心，否则和未选分不出来；只换底，错误态还要能改描边 */
+:global([data-choice="diamond"] .ef-checkbox__input:checked:disabled) {
   background: var(--ef-ink-disabled);
 }
 
 @media (forced-colors: active) {
   .ef-checkbox__input:checked,
-  .ef-checkbox.is-indeterminate .ef-checkbox__input {
+  .ef-checkbox__input:indeterminate,
+  .ef-checkbox:where(.is-indeterminate) .ef-checkbox__input {
     border-color: Highlight;
     background: Highlight;
   }
-  .ef-checkbox__mark { color: HighlightText; }
-  .ef-checkbox__input:disabled { border-color: GrayText; background: Canvas; }
-  .ef-checkbox.is-disabled { color: GrayText; }
+  .ef-checkbox__mark {
+    color: HighlightText;
+  }
+  .ef-checkbox__input:disabled ~ .ef-checkbox__mark {
+    color: GrayText;
+  }
+  .ef-checkbox__input:disabled {
+    border-color: GrayText;
+    background: Canvas;
+  }
+  .ef-checkbox.is-disabled,
+  .ef-checkbox:has(.ef-checkbox__input:disabled) {
+    color: GrayText;
+  }
+  /* 菱形方案里禁用的“已选”仍然是实心的灰块 */
+  :global([data-choice="diamond"] .ef-checkbox__input:checked:disabled) {
+    background: GrayText;
+  }
 }
 </style>

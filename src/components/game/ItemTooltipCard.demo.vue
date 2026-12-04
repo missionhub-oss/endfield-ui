@@ -1,9 +1,13 @@
 <script setup lang="ts">
 /*
  * ItemTooltipCard 演示：完整详情、六档稀有度、生产材料、无获取信息、
- * 240px 窄容器、富文本插槽与自定义详情入口。
+ * 240px 窄容器、空主图、路由适配、关闭装饰图片、富文本插槽与自定义详情入口。
  */
-import ItemTooltipCard, { type ItemTooltipItem } from "./ItemTooltipCard.vue";
+import { h } from "vue";
+import ItemTooltipCard, {
+  type ItemTooltipItem,
+  type ItemTooltipLinkProps,
+} from "./ItemTooltipCard.vue";
 import { bottle, bottleContent, crystalShell, goldTicket, prism } from "./demo-art";
 
 const item: ItemTooltipItem = {
@@ -56,6 +60,25 @@ const currency: ItemTooltipItem = {
   description: "广泛流通的货币，防伪技术极为高超。能买到东西的钞票才是好钞票。",
   obtainWays: [{ id: "daily", name: "日常任务报酬" }],
 };
+
+/* 路由适配：把数据里的 href 映射成自己的地址，并补 data 属性 */
+function renderLink({
+  href,
+  className,
+  "aria-label": ariaLabel,
+  children,
+}: ItemTooltipLinkProps) {
+  return h(
+    "a",
+    {
+      href: `#router-${href.replace(/^#/, "")}`,
+      class: className,
+      "aria-label": ariaLabel,
+      "data-router": "custom",
+    },
+    children(),
+  );
+}
 </script>
 
 <template>
@@ -94,6 +117,27 @@ const currency: ItemTooltipItem = {
           />
         </div>
         <div class="card card--narrow"><ItemTooltipCard :item="item" /></div>
+      </div>
+    </section>
+
+    <section>
+      <h3>空物品图标 / 路由适配</h3>
+      <div class="row">
+        <div class="card card--small">
+          <ItemTooltipCard
+            :item="{ ...item, name: '空物品图标', iconUrl: '' }"
+          />
+        </div>
+        <div class="card card--small">
+          <ItemTooltipCard :item="item" :render-link="renderLink" />
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3>关闭装饰图片</h3>
+      <div class="card card--small" data-ef-game-images="off">
+        <ItemTooltipCard :item="item" />
       </div>
     </section>
 

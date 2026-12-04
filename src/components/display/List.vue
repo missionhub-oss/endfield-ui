@@ -53,8 +53,20 @@ provide(
   color: var(--ef-ink);
 }
 
-.ef-list--plain > :deep(li + li) {
-  border-top: 1px solid var(--ef-line);
+/*
+ * 与参考的 divide-y 一致：除最后一行外，直接子元素的下缘画 1px 线。
+ * 只把组件类放进 :where：:not(:last-child) 保留 0,1,0 特异性，
+ * 压过晚加载的 reset `* { border: 0 solid }`（0,0,0），分隔线不会消失；
+ * 使用方的单个行级 class 仍是同一档特异性，后加载即可覆盖。
+ * 不能把整条选择器放进 :where，那样是 0 特异性，会输给 reset。
+ */
+:where(.ef-list--plain) > :deep(:not(:last-child)) {
+  border-bottom: 1px solid var(--ef-line);
+}
+
+/* 原生入口把行包进 <ef-list-row> 宿主；宿主默认 inline，撑不开整行和分隔线 */
+:where(.ef-list--plain > :deep(:not(li))) {
+  display: block;
 }
 
 /* 行带：凹陷的画布上一条条深色的行，行间留 6px 的缝 */
@@ -63,6 +75,6 @@ provide(
   flex-direction: column;
   gap: 0.375rem;
   padding: 0.75rem;
-  background: var(--ef-surface-sunken);
+  background-color: var(--ef-surface-sunken);
 }
 </style>

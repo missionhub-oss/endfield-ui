@@ -52,6 +52,10 @@ describe("nextSlotIndex", () => {
     expect(nextSlotIndex(uneven, 0, "ArrowRight")).toBe(1);
     expect(nextSlotIndex(uneven, 1, "ArrowDown")).toBe(2);
   });
+
+  it("不认识的键不动", () => {
+    expect(nextSlotIndex(positions, 4, "a")).toBe(4);
+  });
 });
 
 afterEach(() => {
@@ -91,15 +95,27 @@ function mountGrid(
   );
 }
 
-function layOutInThreeColumns() {
+function layOutInColumns(columns = 3) {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
-      const controls = [...document.querySelectorAll("[data-slot-control]")];
+      // 只看当前矩阵里的格子，避免前面测试留下的挂载点干扰列号
+      const grid = this.closest('[role="group"]');
+      const controls = grid
+        ? [...grid.querySelectorAll("[data-slot-control]")]
+        : [];
       const index = Math.max(0, controls.indexOf(this));
-      return new DOMRect((index % 3) * 80, Math.floor(index / 3) * 80, 72, 72);
+      return new DOMRect(
+        (index % columns) * 80,
+        Math.floor(index / columns) * 80,
+        72,
+        72,
+      );
     },
   );
 }
+
+/* MutationObserver 的回调排在本轮微任务之后 */
+const flushMutations = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("ItemGrid", () => {
   it("是一个有名称的分组，整个矩阵只占一个 Tab 停靠点", async () => {
@@ -122,7 +138,7 @@ describe("ItemGrid", () => {
   });
 
   it("方向键移动焦点；Home / End 与 Ctrl+End 也生效", async () => {
-    layOutInThreeColumns();
+    layOutInColumns();
     const wrapper = mountGrid(undefined, { selected: "碎石" });
     await nextTick();
     const grid = wrapper.get('[role="group"]');
@@ -140,10 +156,80 @@ describe("ItemGrid", () => {
 
     await grid.trigger("keydown", { key: "End", ctrlKey: true });
     expect(document.activeElement).toBe(buttons[5]!.element);
+
+    // 走过去的格子成为新的停靠点，但选中状态还是原来那一格
+    expect(buttons[5]!.attributes("tabindex")).toBe("0");
+    expect(buttons[0]!.attributes("tabindex")).toBe("-1");
+    expect(buttons[0]!.attributes("aria-pressed")).toBe("true");
+    expect(buttons[5]!.attributes("aria-pressed")).toBe("false");
+  });
+
+  it("窄屏重排后，↓ 仍然落在同一列", async () => {
+    layOutInColumns(2);
+    const wrapper = mountGrid();
+    await nextTick();
+    const grid = wrapper.get('[role="group"]');
+    const buttons = wrapper.findAll("button");
+    buttons[0]!.element.focus();
+
+    await grid.trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement).toBe(buttons[2]!.element);
+
+    await grid.trigger("keydown", { key: "ArrowRight" });
+    expect(document.activeElement).toBe(buttons[3]!.element);
+  });
+
+  it("停靠的那一格被移走之后，停靠点落到剩下的第一格", async () => {
+    const wrapper = mountGrid();
+    await nextTick();
+    const buttons = wrapper.findAll("button");
+    expect(buttons[0]!.attributes("tabindex")).toBe("0");
+
+    buttons[0]!.element.remove();
+    await flushMutations();
+
+    expect(wrapper.findAll("button")[0]!.attributes("tabindex")).toBe("0");
+  });
+
+  it("格子变成禁用之后，停靠点重新落回可用格", async () => {
+    const wrapper = mountGrid(undefined, { selected: "碎石" });
+    await nextTick();
+    const buttons = wrapper.findAll("button");
+    expect(buttons[0]!.attributes("tabindex")).toBe("0");
+
+    buttons[0]!.element.setAttribute("disabled", "");
+    await flushMutations();
+
+    expect(buttons[1]!.attributes("tabindex")).toBe("0");
+    expect(buttons[0]!.attributes("tabindex")).toBe("-1");
+  });
+
+  it("带 Shift / Alt / Meta / Ctrl 的方向键不接管", () => {
+    const wrapper = mountGrid();
+    const grid = wrapper.get('[role="group"]');
+    const buttons = wrapper.findAll("button");
+    buttons[0]!.element.focus();
+
+    for (const modifier of [
+      { shiftKey: true },
+      { altKey: true },
+      { metaKey: true },
+      { ctrlKey: true },
+    ]) {
+      const event = new KeyboardEvent("keydown", {
+        key: "ArrowRight",
+        bubbles: true,
+        cancelable: true,
+        ...modifier,
+      });
+      grid.element.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(document.activeElement).toBe(buttons[0]!.element);
   });
 
   it("禁用的格子走不到", async () => {
-    layOutInThreeColumns();
+    layOutInColumns();
     const wrapper = mountGrid(undefined, { disabled: ["滤芯"] });
     await nextTick();
     const grid = wrapper.get('[role="group"]');

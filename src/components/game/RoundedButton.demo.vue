@@ -63,6 +63,9 @@ function onSubmit(event: Event) {
           {{ saving ? "提交中" : "提交" }}
           <template #icon><Check /></template>
         </RoundedButton>
+        <RoundedButton :loading="saving" :show-icon="false" @click="save">
+          {{ saving ? "保存中" : "保存" }}
+        </RoundedButton>
         <RoundedButton disabled>不可用</RoundedButton>
         <RoundedButton variant="default" disabled>不可用（浅）</RoundedButton>
       </div>

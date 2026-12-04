@@ -77,6 +77,7 @@ watchEffect((onCleanup) => {
 <template>
   <div
     aria-hidden="true"
+    style="pointer-events: none"
     :data-visible="visible ? '' : undefined"
     :class="['ef-scroll-hint', { 'is-visible': visible }]"
   >
@@ -96,7 +97,6 @@ watchEffect((onCleanup) => {
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
-  pointer-events: none;
   color: var(--ef-ink-secondary);
   opacity: 0;
   transition: opacity var(--ef-duration-base) var(--ef-ease-standard);
@@ -107,6 +107,8 @@ watchEffect((onCleanup) => {
 .ef-scroll-hint__label {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-micro);
+  line-height: 1;
+  font-feature-settings: "tnum" 1;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }

@@ -192,6 +192,9 @@ function handleKeyDown(event: KeyboardEvent) {
   event.preventDefault();
   if (next !== current) controls[next]?.focus();
 }
+
+/* Vue 的 ref 拿到的是组件实例；把根节点也挂出来，量尺寸、滚动、聚焦时不用再绕 $el。 */
+defineExpose({ el: gridRef });
 </script>
 
 <template>
@@ -207,7 +210,9 @@ function handleKeyDown(event: KeyboardEvent) {
 </template>
 
 <style scoped lang="scss">
-.ef-item-grid {
+/* 默认列数、间距和留白都压在零特异性里：按参考的习惯用 class 改网格时，
+   使用方自己的类总能盖过来，不用提高选择器权重。 */
+:where(.ef-item-grid) {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
   gap: 0.5rem;

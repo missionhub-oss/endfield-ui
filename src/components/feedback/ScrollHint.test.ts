@@ -21,6 +21,7 @@ describe("ScrollHint", () => {
     mockPage(2000);
     const wrapper = mount(ScrollHint);
     expect(wrapper.attributes("aria-hidden")).toBe("true");
+    expect(wrapper.element.style.pointerEvents).toBe("none");
     expect(wrapper.classes()).toContain("ef-scroll-hint");
     expect(wrapper.text()).toContain("SCROLL");
   });

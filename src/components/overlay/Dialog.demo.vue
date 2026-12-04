@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /*
- * Dialog 演示：归档、三档宽度、破坏性确认、表单、长内容与两处装饰。
+ * Dialog 演示：归档、三档宽度、破坏性确认、表单、焦点落点、长内容与两处装饰。
  */
+import { ref } from "vue";
 import Dialog from "./Dialog.vue";
 import DialogClose from "./DialogClose.vue";
 import Button from "../action/Button.vue";
@@ -9,6 +10,16 @@ import Input from "../form/Input.vue";
 import Field from "../form/Field.vue";
 
 const sizes = ["sm", "md", "lg"] as const;
+const noteRef = ref<HTMLTextAreaElement | null>(null);
+const returnRef = ref<HTMLButtonElement | null>(null);
+
+function focusNote() {
+  return noteRef.value;
+}
+
+function focusReturn() {
+  return returnRef.value;
+}
 const rows = Array.from({ length: 24 }, (_, index) => ({
   label: `第 ${index + 1} 批`,
   value: (index * 37 + 120) % 900,
@@ -95,6 +106,35 @@ const rows = Array.from({ length: 24 }, (_, index) => ({
     </section>
 
     <section>
+      <h3>自定义焦点落点</h3>
+      <div class="row">
+        <Dialog
+          title="填写交接备注"
+          description="打开时直接落在备注；关闭后焦点回到外面的按钮。"
+          :initial-focus="focusNote"
+          :final-focus="focusReturn"
+        >
+          <template #trigger><Button variant="light">填写备注</Button></template>
+          <div class="stack">
+            <Field label="名称">
+              <Input model-value="北区仓储站" />
+            </Field>
+            <Field label="备注">
+              <textarea ref="noteRef" class="textarea" rows="3" />
+            </Field>
+          </div>
+          <template #footer>
+            <DialogClose><Button variant="light">取消</Button></DialogClose>
+            <DialogClose><Button>保存</Button></DialogClose>
+          </template>
+        </Dialog>
+        <button ref="returnRef" class="return-target" type="button">
+          关闭后回到这里
+        </button>
+      </div>
+    </section>
+
+    <section>
       <h3>内容很长时只有正文滚动</h3>
       <div class="row">
         <Dialog title="盘点记录" description="标题和行动区固定，中间滚动。">
@@ -168,6 +208,13 @@ h3 {
   border: 1px solid var(--ef-line);
   background: var(--ef-surface-sunken);
   color: var(--ef-ink);
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+}
+.return-target {
+  border: 1px dashed var(--ef-line);
+  background: transparent;
+  color: var(--ef-ink-secondary);
   padding: 0.5rem 0.75rem;
   font: inherit;
 }

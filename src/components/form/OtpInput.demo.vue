@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /*
  * OtpInput 演示：三档尺寸、分组、字母数字、掩码、字段校验、描边、
- * 错误/禁用/只读、窄容器，以及“粘贴一整串”的示例。
+ * 错误/禁用/只读、窄容器；也可以在任意格子里直接粘贴一整串。
  */
 import { computed, ref } from "vue";
 import OtpInput from "./OtpInput.vue";
 import Field from "./Field.vue";
 
-const code = ref("2041");
+const code = ref("");
 const state = ref<"idle" | "wrong" | "right">("idle");
-const alpha = ref("N7");
+const alpha = ref("n7");
 const submitted = ref<string | null>(null);
 
 const error = computed(() =>
@@ -20,14 +20,12 @@ function complete(value: string) {
   state.value = value === "204157" ? "right" : "wrong";
 }
 
-/* 真实粘贴由组件自己处理；这里放一个按钮，方便在没有剪贴板时看结果 */
-function simulatePaste() {
-  code.value = "204157";
-}
-
 function submit(event: Event) {
   event.preventDefault();
-  submitted.value = code.value;
+  // 读表单里的隐藏字段，才能暴露 name / 拼值的回归
+  submitted.value = String(
+    new FormData(event.target as HTMLFormElement).get("code") ?? "",
+  );
 }
 </script>
 
@@ -87,10 +85,13 @@ function submit(event: Event) {
           />
         </Field>
         <div class="row">
-          <button type="button" class="demo-button ghost" @click="simulatePaste">
-            模拟粘贴 204157
+          <button
+            type="submit"
+            class="demo-button"
+            :disabled="state !== 'right'"
+          >
+            确认交接
           </button>
-          <button type="submit" class="demo-button">确认交接</button>
           <output class="status">
             {{ submitted === null ? "// 还没有提交" : `// 提交的是 ${submitted}` }}
           </output>
@@ -164,9 +165,9 @@ h3 {
   cursor: pointer;
 }
 .demo-button:hover { background: var(--ef-button-hover); }
-.demo-button.ghost {
-  background: var(--ef-surface-muted);
-  color: var(--ef-ink);
+.demo-button:disabled {
+  cursor: not-allowed;
+  background: var(--ef-line);
+  color: var(--ef-ink-disabled);
 }
-.demo-button.ghost:hover { background: var(--ef-line); }
 </style>

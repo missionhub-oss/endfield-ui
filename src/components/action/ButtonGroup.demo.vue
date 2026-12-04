@@ -8,23 +8,27 @@ import ButtonGroup from "./ButtonGroup.vue";
 
 <template>
   <div class="demo">
-    <ButtonGroup>
+    <ButtonGroup aria-label="表单操作">
       <Button variant="light">取消</Button>
       <Button>保存草稿</Button>
       <Button variant="action">发布</Button>
     </ButtonGroup>
 
-    <ButtonGroup align="between">
+    <ButtonGroup align="between" aria-label="向导步骤">
       <Button variant="back">上一页</Button>
       <Button>下一页</Button>
     </ButtonGroup>
 
-    <ButtonGroup align="start" gap="sm">
+    <ButtonGroup align="start" gap="sm" aria-label="领取数量">
       <Button variant="light">领取 ×1</Button>
       <Button variant="action">领取 ×10</Button>
     </ButtonGroup>
 
-    <ButtonGroup orientation="vertical">
+    <ButtonGroup
+      orientation="vertical"
+      aria-label="窄栏里的操作"
+      class="demo-narrow"
+    >
       <Button variant="light">以后再说</Button>
       <Button>继续前进</Button>
     </ButtonGroup>
@@ -33,4 +37,6 @@ import ButtonGroup from "./ButtonGroup.vue";
 
 <style scoped>
 .demo { display: grid; gap: 2rem; max-width: 22rem; }
+/* 对照参考的 max-w-56：竖排演示放在 14rem 窄栏里。 */
+.demo-narrow { max-width: 14rem; }
 </style>

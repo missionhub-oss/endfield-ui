@@ -76,8 +76,9 @@ export type ComboboxProps = ComboboxSingleProps | ComboboxMultipleProps;
  *
  * 搜索、焦点、键盘、定位、typeahead 都交给 reka-ui 的 Combobox。
  */
-import { computed, onMounted, ref, useAttrs, watch } from "vue";
+import { computed, nextTick, onMounted, ref, useAttrs, watch } from "vue";
 import {
+  ComboboxAnchor,
   ComboboxCancel,
   ComboboxContent,
   ComboboxGroup,
@@ -192,9 +193,10 @@ const allOptions = computed<ComboboxOption[]>(() =>
     : [...(props.items as readonly ComboboxOption[])],
 );
 
-/* 本地检索：文字、别名一起匹配；不分大小写，也把重音折掉 */
+/* 本地检索：文字、别名各自匹配；不分大小写，也把重音和全半角折掉 */
 function fold(text: string) {
   return text
+    .normalize("NFKC")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLocaleLowerCase();
@@ -203,7 +205,10 @@ function fold(text: string) {
 function matches(option: ComboboxOption, query: string) {
   const needle = fold(query.trim());
   if (needle === "") return true;
-  return fold(optionText(option)).includes(needle);
+  return (
+    fold(option.label).includes(needle) ||
+    (option.keywords ?? []).some((keyword) => fold(keyword).includes(needle))
+  );
 }
 
 const visibleOptions = computed<ComboboxOption[]>(() => {
@@ -323,12 +328,62 @@ function clearSelection() {
   setOpen(false);
 }
 
-function onBackspace(event: KeyboardEvent) {
-  if (!props.multiple || selectedValues.value.length === 0) return;
+function chipElements() {
+  return Array.from(
+    boxRef.value?.querySelectorAll<HTMLElement>(".ef-combobox__chip") ?? [],
+  );
+}
+
+function focusChip(index: number) {
+  const list = chipElements();
+  const target = list[Math.max(0, Math.min(index, list.length - 1))];
+  target?.focus();
+}
+
+/* 输入框空着时退格删最后一个；光标在最前时 ← 走进小块 */
+function onInputKeydown(event: KeyboardEvent) {
+  if (control.disabled.value || !props.multiple) return;
+  if (selectedValues.value.length === 0) return;
   const input = event.target as HTMLInputElement;
-  if (event.key !== "Backspace" || input.value !== "") return;
+  if (event.key === "Backspace" && input.value === "") {
+    event.preventDefault();
+    remove(selectedValues.value[selectedValues.value.length - 1]!);
+    return;
+  }
+  if (
+    event.key === "ArrowLeft" &&
+    (input.selectionStart ?? 0) === 0 &&
+    (input.selectionEnd ?? 0) === 0
+  ) {
+    event.preventDefault();
+    focusChip(selectedOptions.value.length - 1);
+  }
+}
+
+/* 小块之间用左右方向键走，退格 / Delete 删掉当前块 */
+function onChipKeydown(event: KeyboardEvent, index: number) {
+  if (control.disabled.value || event.target !== event.currentTarget) return;
+  const last = selectedOptions.value.length - 1;
+  if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    if (index > 0) focusChip(index - 1);
+    else focusInput();
+    return;
+  }
+  if (event.key === "ArrowRight") {
+    event.preventDefault();
+    if (index < last) focusChip(index + 1);
+    else focusInput();
+    return;
+  }
+  if (event.key !== "Backspace" && event.key !== "Delete") return;
   event.preventDefault();
-  remove(selectedValues.value[selectedValues.value.length - 1]!);
+  remove(selectedOptions.value[index]!.value);
+  nextTick(() => {
+    const remaining = chipElements();
+    if (remaining.length === 0) focusInput();
+    else remaining[Math.min(index, remaining.length - 1)]?.focus();
+  });
 }
 
 /* 单选有值时，聚焦输入框就整段选中，直接打字是替换而不是追加 */
@@ -370,13 +425,36 @@ const inputAttrs = computed(() => {
 
 const boxRef = ref<HTMLElement>();
 const panelTheme = ref<string>();
+const panelChoice = ref<string>();
 
-function syncPanelTheme() {
-  const themed = boxRef.value?.closest("[data-theme]");
-  panelTheme.value = themed?.getAttribute("data-theme") ?? undefined;
+/* 浮层被 Teleport 到 body，抄声明处的主题时先把 inverse 解析成实际的亮 / 暗 */
+function syncPanelScope() {
+  const root = document.documentElement;
+  const themed = boxRef.value?.closest<HTMLElement>("[data-theme]") ?? null;
+  const inverted = themed?.dataset.theme === "inverse";
+  let base = themed;
+  while (base?.dataset.theme === "inverse") {
+    base = base.parentElement?.closest<HTMLElement>("[data-theme]") ?? null;
+  }
+  const baseTheme = (base ?? root).dataset.theme === "dark" ? "dark" : "light";
+  const theme = inverted
+    ? baseTheme === "dark"
+      ? "light"
+      : "dark"
+    : baseTheme;
+  panelTheme.value = inverted || (themed && themed !== root) ? theme : undefined;
+
+  const choice = boxRef.value?.closest<HTMLElement>("[data-choice]");
+  panelChoice.value =
+    choice && choice !== root ? choice.dataset.choice : undefined;
 }
 
-onMounted(syncPanelTheme);
+onMounted(syncPanelScope);
+
+/* 面板每次打开都重新抄一次：受控 open 打开时也要拿到当前位置的主题和菱形开关 */
+watch(openState, (open) => {
+  if (open) syncPanelScope();
+});
 
 const panelThemeAttr = computed(() =>
   props.panelVariant === "strong" ? "dark" : panelTheme.value,
@@ -384,8 +462,7 @@ const panelThemeAttr = computed(() =>
 
 function onOpenUpdate(next: boolean) {
   setOpen(next);
-  if (next) syncPanelTheme();
-  else searchText.value = "";
+  if (!next) searchText.value = "";
 }
 
 function focusInput() {
@@ -398,7 +475,9 @@ function onChipsMouseDown(event: MouseEvent) {
   const target = event.target as HTMLElement;
   if (target.closest("button, input")) return;
   event.preventDefault();
-  focusInput();
+  const chip = target.closest<HTMLElement>(".ef-combobox__chip");
+  if (chip && !control.disabled.value) chip.focus();
+  else focusInput();
 }
 
 const iconSize = computed(() =>
@@ -421,133 +500,142 @@ const iconSize = computed(() =>
     @update:model-value="onModelUpdate"
     @update:open="onOpenUpdate"
   >
-    <div
-      ref="boxRef"
-      v-bind="boxAttrs"
-      class="ef-combobox__box"
-      :class="[
-        `ef-combobox__box--${variant}`,
-        `ef-combobox__box--${size}`,
-        { 'is-multiple': multiple },
-      ]"
-      :data-variant="variant"
-      :data-size="size"
-      :data-invalid="control.invalid.value ? '' : undefined"
-      :data-disabled="control.disabled.value ? '' : undefined"
-    >
-      <!-- 多选：已选项排成小块，输入框跟在最后一块后面换行 -->
+    <ComboboxAnchor as-child>
       <div
-        v-if="multiple"
-        class="ef-combobox__chips"
-        @mousedown="onChipsMouseDown"
+        ref="boxRef"
+        v-bind="boxAttrs"
+        class="ef-combobox__box"
+        :class="[
+          `ef-combobox__box--${variant}`,
+          `ef-combobox__box--${size}`,
+          { 'is-multiple': multiple },
+        ]"
+        :data-variant="variant"
+        :data-size="size"
+        :data-invalid="control.invalid.value ? '' : undefined"
+        :data-disabled="control.disabled.value ? '' : undefined"
       >
-        <span
-          v-for="option in selectedOptions"
-          :key="option.value"
-          class="ef-combobox__chip"
-          :data-disabled="control.disabled.value ? '' : undefined"
+        <!-- 多选：已选项排成小块，输入框跟在最后一块后面换行 -->
+        <div
+          v-if="multiple"
+          class="ef-combobox__chips"
+          @mousedown="onChipsMouseDown"
         >
-          <span class="ef-combobox__chip-label">{{ option.label }}</span>
-          <button
-            type="button"
-            class="ef-combobox__chip-remove"
-            :aria-label="removeLabel(option.label)"
-            :disabled="control.disabled.value"
-            @mousedown.prevent
-            @click="remove(option.value)"
+          <span
+            v-for="(option, index) in selectedOptions"
+            :key="option.value"
+            class="ef-combobox__chip"
+            tabindex="-1"
+            :aria-label="option.label"
+            :data-disabled="control.disabled.value ? '' : undefined"
+            @keydown="onChipKeydown($event, index)"
           >
-            <Close :size="12" />
-          </button>
-        </span>
+            <span class="ef-combobox__chip-label">{{ option.label }}</span>
+            <button
+              type="button"
+              class="ef-combobox__chip-remove"
+              tabindex="-1"
+              :aria-label="removeLabel(option.label)"
+              :disabled="control.disabled.value"
+              @mousedown.prevent
+              @click="remove(option.value)"
+            >
+              <Close :size="12" />
+            </button>
+          </span>
 
+          <ComboboxInput
+            v-bind="inputAttrs"
+            :id="control.id.value"
+            :placeholder="selectedOptions.length ? undefined : placeholder"
+            :display-value="displayOption"
+            :aria-invalid="control.invalid.value || undefined"
+            :aria-describedby="control.describedBy.value"
+            :aria-required="control.required.value || undefined"
+            class="ef-combobox__input ef-combobox__input--multiple"
+            @input="onSearchInput"
+            @keydown="onInputKeydown"
+            @focus="onInputFocus"
+          />
+        </div>
+
+        <!-- 单选：输入框占满整行 -->
         <ComboboxInput
+          v-else
           v-bind="inputAttrs"
           :id="control.id.value"
-          :placeholder="selectedOptions.length ? undefined : placeholder"
+          :placeholder="placeholder"
           :display-value="displayOption"
           :aria-invalid="control.invalid.value || undefined"
           :aria-describedby="control.describedBy.value"
           :aria-required="control.required.value || undefined"
-          class="ef-combobox__input ef-combobox__input--multiple"
+          class="ef-combobox__input ef-combobox__input--single"
           @input="onSearchInput"
-          @keydown="onBackspace"
           @focus="onInputFocus"
         />
+
+        <div class="ef-combobox__actions">
+          <StatusDanger
+            v-if="control.invalid.value"
+            :size="iconSize"
+            class="ef-combobox__invalid"
+          />
+
+          <ComboboxCancel
+            v-if="hasSelection"
+            tabindex="0"
+            :aria-label="clearLabel"
+            class="ef-combobox__action ef-combobox__clear"
+            @mousedown.prevent
+            @click="clearSelection"
+          >
+            <Close :size="iconSize - 2" />
+          </ComboboxCancel>
+
+          <ComboboxTrigger
+            :aria-label="toggleLabel"
+            class="ef-combobox__action ef-combobox__trigger"
+          >
+            <span class="ef-combobox__chevron">
+              <TriangleRight :size="iconSize - 4" />
+            </span>
+          </ComboboxTrigger>
+        </div>
       </div>
-
-      <!-- 单选：输入框占满整行 -->
-      <ComboboxInput
-        v-else
-        v-bind="inputAttrs"
-        :id="control.id.value"
-        :placeholder="placeholder"
-        :display-value="displayOption"
-        :aria-invalid="control.invalid.value || undefined"
-        :aria-describedby="control.describedBy.value"
-        :aria-required="control.required.value || undefined"
-        class="ef-combobox__input ef-combobox__input--single"
-        @input="onSearchInput"
-        @focus="onInputFocus"
-      />
-
-      <div class="ef-combobox__actions">
-        <StatusDanger
-          v-if="control.invalid.value"
-          :size="iconSize"
-          class="ef-combobox__invalid"
-        />
-
-        <ComboboxCancel
-          v-if="hasSelection"
-          tabindex="0"
-          :aria-label="clearLabel"
-          class="ef-combobox__action ef-combobox__clear"
-          @mousedown.prevent
-          @click="clearSelection"
-        >
-          <Close :size="iconSize - 2" />
-        </ComboboxCancel>
-
-        <ComboboxTrigger
-          :aria-label="toggleLabel"
-          class="ef-combobox__action ef-combobox__trigger"
-        >
-          <span class="ef-combobox__chevron">
-            <TriangleRight :size="iconSize - 4" />
-          </span>
-        </ComboboxTrigger>
-      </div>
-    </div>
+    </ComboboxAnchor>
 
     <ComboboxPortal>
       <ComboboxContent
         class="ef-combobox__panel"
         :data-theme="panelThemeAttr"
         :data-variant="panelVariant"
+        :data-choice="panelChoice"
         position="popper"
         side="bottom"
         align="start"
         :side-offset="4"
         :body-lock="false"
       >
-        <!-- 读屏的状态区；只在加载时占位置 -->
+        <!-- 读屏的状态区常驻：没有内容时不占位置，只在有字时给内边距 -->
         <div
-          v-if="loading"
           class="ef-combobox__status"
+          :class="{ 'has-content': loading }"
           role="status"
           aria-live="polite"
         >
-          <span class="ef-combobox__spinner" aria-hidden="true" />
-          <span>{{ loadingText }}</span>
+          <template v-if="loading">
+            <span class="ef-combobox__spinner" aria-hidden="true" />
+            <span>{{ loadingText }}</span>
+          </template>
         </div>
 
         <!-- 一个都没匹配上：这条说明不是选项，不进入方向键 -->
         <div
-          v-if="!loading && isEmpty"
           class="ef-combobox__empty"
+          :class="{ 'has-content': !loading && isEmpty }"
           role="status"
         >
-          {{ emptyText }}
+          {{ loading ? "" : isEmpty ? emptyText : "" }}
         </div>
 
         <div
@@ -646,10 +734,6 @@ const iconSize = computed(() =>
   transition: border-color var(--ef-duration-fast) var(--ef-ease-standard),
     background-color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring-within;
-
-  @media (forced-colors: active) {
-    border: 1px solid Canvas;
-  }
 }
 
 /* 单选定高；多选只定最小高度，小块多了换行 */
@@ -720,14 +804,16 @@ const iconSize = computed(() =>
   transition-timing-function: var(--ef-ease-exit);
 }
 
-.ef-combobox__box--sunken:hover:not(:focus-within) {
+.ef-combobox__box--sunken:hover:not(:focus-within):not([data-invalid]) {
   border-bottom-color: var(--ef-ink-secondary);
 }
-.ef-combobox__box--outline:hover:not(:focus-within) {
+.ef-combobox__box--outline:hover:not(:focus-within):not([data-invalid]) {
   border-color: var(--ef-ink-secondary);
 }
 
+/* 错误态不画聚焦墨线，红边在聚焦期间也留着 */
 .ef-combobox__box[data-invalid] { border-color: var(--ef-danger); }
+.ef-combobox__box[data-invalid]::before { display: none; }
 
 .ef-combobox__box[data-disabled] {
   cursor: not-allowed;
@@ -788,6 +874,7 @@ const iconSize = computed(() =>
   padding-left: 0.5rem;
   color: var(--ef-ink);
   font-size: var(--ef-text-sm);
+  @include focus-ring-inset;
 
   @media (forced-colors: active) {
     border: 1px solid ButtonText;
@@ -845,7 +932,6 @@ const iconSize = computed(() =>
 
 .ef-combobox__invalid {
   flex-shrink: 0;
-  margin-inline: 0.25rem 0.25rem;
   color: var(--ef-danger);
 }
 
@@ -902,11 +988,39 @@ const iconSize = computed(() =>
   box-shadow: var(--ef-shadow-sm);
   outline: none;
   transform-origin: var(--reka-popper-transform-origin, top left);
-  animation: ef-combobox-panel-in var(--ef-duration-base) var(--ef-ease-exit);
+  animation:
+    ef-combobox-panel-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
+    ef-combobox-panel-slide-in var(--ef-duration-base) var(--ef-ease-exit);
+}
+
+/* 从触发框所在的那一侧进来；退场只淡出，不往回缩 */
+.ef-combobox__panel[data-side="bottom"] {
+  --ef-combobox-enter-x: 0;
+  --ef-combobox-enter-y: calc(var(--ef-motion-shift) * -1);
+}
+.ef-combobox__panel[data-side="top"] {
+  --ef-combobox-enter-x: 0;
+  --ef-combobox-enter-y: var(--ef-motion-shift);
+}
+.ef-combobox__panel[data-side="right"] {
+  --ef-combobox-enter-x: calc(var(--ef-motion-shift) * -1);
+  --ef-combobox-enter-y: 0;
+}
+.ef-combobox__panel[data-side="left"] {
+  --ef-combobox-enter-x: var(--ef-motion-shift);
+  --ef-combobox-enter-y: 0;
+}
+.ef-combobox__panel[data-side="inline-end"] {
+  --ef-combobox-enter-x: calc(var(--ef-motion-shift) * -1);
+  --ef-combobox-enter-y: 0;
+}
+.ef-combobox__panel[data-side="inline-start"] {
+  --ef-combobox-enter-x: var(--ef-motion-shift);
+  --ef-combobox-enter-y: 0;
 }
 
 .ef-combobox__panel[data-state="closed"] {
-  animation: ef-combobox-panel-out var(--ef-duration-fast) var(--ef-ease-standard)
+  animation: ef-combobox-panel-fade-out var(--ef-duration-fast) var(--ef-ease-standard)
     forwards;
 }
 
@@ -930,16 +1044,13 @@ const iconSize = computed(() =>
     28px 3px,
     0 3px
   );
-  transition: scale var(--ef-duration-base) var(--ef-ease-exit);
+  animation: ef-combobox-strip-in var(--ef-duration-base) var(--ef-ease-exit);
 }
-
-.ef-combobox__panel[data-state="closed"]::before { scale: 0 1; }
 
 .ef-combobox__status {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
   font-size: var(--ef-text-sm);
   color: var(--ef-ink-secondary);
 }
@@ -954,9 +1065,13 @@ const iconSize = computed(() =>
 }
 
 .ef-combobox__empty {
-  padding: 0.5rem 0.75rem;
   font-size: var(--ef-text-sm);
   color: var(--ef-ink-secondary);
+}
+
+.ef-combobox__status.has-content,
+.ef-combobox__empty.has-content {
+  padding: 0.5rem 0.75rem;
 }
 
 .ef-combobox__viewport {
@@ -996,7 +1111,7 @@ const iconSize = computed(() =>
   }
 
   /* 单选当前项：浅底 + 左缘墨线 */
-  &[data-state="checked"] {
+  &[data-state="checked"]:not(.is-multiple) {
     background: var(--ef-surface-muted);
     font-weight: 500;
 
@@ -1011,13 +1126,12 @@ const iconSize = computed(() =>
   }
 
   /* 当前项又被键盘走到：再深一档，否则看不出“移到了哪” */
-  &[data-state="checked"][data-highlighted] {
+  &[data-state="checked"][data-highlighted]:not(.is-multiple) {
     background: var(--ef-line);
   }
 
-  /* 多选：选中只加粗，行首的小方格负责表达 */
+  /* 多选：选中只加粗，行首的小方格负责表达；悬停 / 键盘高亮照旧提亮 */
   &.is-multiple[data-state="checked"] {
-    background: transparent;
     font-weight: 500;
 
     &::before { display: none; }
@@ -1066,8 +1180,23 @@ const iconSize = computed(() =>
   color: var(--ef-ink-disabled);
 }
 
-/* strong 面板：当前项黄底墨字，焦点环往里收且换成墨色 */
-.ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-state="checked"] {
+/* 菱形主题：方格缩到 12px 转 45°，已选是实心的，不画勾 */
+[data-choice="diamond"] .ef-combobox__check-box {
+  width: 0.75rem;
+  height: 0.75rem;
+  rotate: 45deg;
+}
+
+[data-choice="diamond"] .ef-combobox__check-box svg {
+  display: none;
+}
+
+[data-choice="diamond"] .ef-combobox__item[data-disabled] .ef-combobox__check[data-checked] .ef-combobox__check-box {
+  background: var(--ef-ink-disabled);
+}
+
+/* strong 面板：只有单选当前项是黄底墨字；其余项照旧只用轻微提亮 */
+.ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-state="checked"]:not(.is-multiple) {
   background: var(--ef-action);
   color: var(--ef-on-action);
 
@@ -1079,26 +1208,26 @@ const iconSize = computed(() =>
   }
 }
 
-.ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-highlighted] {
+.ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-state="checked"][data-highlighted]:not(.is-multiple) {
   background: var(--ef-action-pressed);
 }
 
-.ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-state="checked"][data-highlighted] {
-  background: var(--ef-action-pressed);
+@keyframes ef-combobox-panel-fade-in {
+  from { opacity: 0; }
 }
 
-@keyframes ef-combobox-panel-in {
+@keyframes ef-combobox-panel-slide-in {
   from {
-    opacity: 0;
-    translate: 0 calc(var(--ef-motion-shift) * -1);
+    translate: var(--ef-combobox-enter-x, 0) var(--ef-combobox-enter-y, 0);
   }
 }
 
-@keyframes ef-combobox-panel-out {
-  to {
-    opacity: 0;
-    translate: 0 calc(var(--ef-motion-shift) * -1);
-  }
+@keyframes ef-combobox-panel-fade-out {
+  to { opacity: 0; }
+}
+
+@keyframes ef-combobox-strip-in {
+  from { scale: 0 1; }
 }
 
 @keyframes ef-combobox-spin {
@@ -1113,11 +1242,12 @@ const iconSize = computed(() =>
 }
 
 @media (forced-colors: active) {
-  .ef-combobox__box:focus-within::before { background: Highlight; }
+  .ef-combobox__box--sunken::before { background: Highlight; }
   .ef-combobox__invalid { color: CanvasText; }
   .ef-combobox__panel::before { display: none; }
 
-  .ef-combobox__item[data-state="checked"]::before {
+  /* 只有单选当前项画左缘的选中色条；多选靠行首方格表达 */
+  .ef-combobox__panel[data-variant] .ef-combobox__item[data-state="checked"]:not(.is-multiple)::before {
     display: block;
     background: Highlight;
   }
@@ -1131,6 +1261,16 @@ const iconSize = computed(() =>
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
+  }
+
+  .ef-combobox__item[data-disabled] .ef-combobox__check-box {
+    border-color: GrayText;
+    background: Canvas;
+    color: GrayText;
+  }
+
+  [data-choice="diamond"] .ef-combobox__item[data-disabled] .ef-combobox__check[data-checked] .ef-combobox__check-box {
+    background: GrayText;
   }
 
   .ef-combobox__item[data-disabled] { color: GrayText; }

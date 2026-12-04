@@ -20,7 +20,7 @@ const paused = ref(false);
 
     <section>
       <h3>过长的单行文字</h3>
-      <div class="stack">
+      <div class="stack stack--notice">
         <div class="notice">
           <span class="notice__label">// 通知</span>
           <Marquee :paused="paused" class="notice__marquee">
@@ -29,11 +29,9 @@ const paused = ref(false);
             </span>
           </Marquee>
         </div>
-        <div>
-          <Button variant="light" size="sm" :aria-pressed="paused" @click="paused = !paused">
-            {{ paused ? "继续滚动" : "暂停滚动" }}
-          </Button>
-        </div>
+        <Button variant="light" size="sm" :aria-pressed="paused" @click="paused = !paused">
+          {{ paused ? "继续滚动" : "暂停滚动" }}
+        </Button>
       </div>
     </section>
 
@@ -65,12 +63,21 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.stack { display: grid; gap: 1rem; max-width: 30rem; }
+.stack { display: grid; gap: 1rem; }
+/* 参考故事的通知栏：max-w-md 且按钮与通知栏 gap-3，顶部对齐 */
+.stack--notice {
+  display: flex;
+  max-width: 28rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
 .huge {
   font-family: var(--ef-font-display);
   font-size: var(--ef-text-5xl);
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--ef-surface-muted);

@@ -2,6 +2,25 @@
 import type { Component } from "vue";
 
 export type ListRowSize = "sm" | "md";
+
+/* 这些 DOM 属性属于行容器本身；to、replace 等路由属性交给可点元素 */
+const ROOT_ATTRS = new Set<string>([
+  "accesskey", "autocapitalize", "autofocus", "contenteditable", "dir",
+  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
+  "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype",
+  "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "tabindex",
+  "title", "translate", "writingsuggestions",
+]);
+
+const isRootAttr = (name: string) =>
+  // RouterLink 的 prop 恰好也是 aria- 开头，但它属于链接组件
+  name !== "aria-current-value" &&
+  (name === "class" ||
+    name === "style" ||
+    name.startsWith("data-") ||
+    name.startsWith("aria-") ||
+    name.startsWith("on") ||
+    ROOT_ATTRS.has(name));
 </script>
 
 <script setup lang="ts">
@@ -12,13 +31,18 @@ export type ListRowSize = "sm" | "md";
  *   <ListRow end="42.5 m">管廊北段</ListRow>
  *   <ListRow selected end="118.0 m" @click="…">第三岩层</ListRow>
  *   <ListRow href="#north" end="42.5 m" description="// 采样">管廊北段</ListRow>
+ *   <ListRow :as="RouterLink" to="/records/7" end="2026.10.05">排水泵检修记录</ListRow>
  *   <ListRow completed end="2026.10.05">校准传感器</ListRow>
  *
  * 左缘的黄条只表示“选中”，不要拿它表示类目。
  * 行带的选中是整行换主题：深色行变成白底墨字。
  */
-import { computed, inject, ref, useSlots } from "vue";
+import { computed, inject, ref, useAttrs, useSlots } from "vue";
+import GhostText from "../motif/GhostText.vue";
 import { listVariantKey, type ListVariant } from "./List.vue";
+
+/* class / style 与 DOM 属性留在 <li>；链接/按钮行只把路由属性交给那个元素 */
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -47,7 +71,8 @@ const props = withDefaults(
     disabled?: boolean;
   }>(),
   {
-    selected: false,
+    // 显式给 undefined，避免 Vue 把未传的布尔 prop 转成 false
+    selected: undefined,
     completed: false,
     completedWord: "DONE",
     size: "md",
@@ -56,8 +81,24 @@ const props = withDefaults(
 );
 
 const slots = useSlots();
+const attrs = useAttrs();
 const variant = inject(listVariantKey, ref<ListVariant>("plain"));
 const band = computed(() => variant.value === "band");
+
+const rootClass = computed(() => attrs.class);
+const rootStyle = computed(() => attrs.style);
+const restAttrs = computed(() => {
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+});
+
+/* 调用方给单行指定的主题优先；没传时行带自己决定深浅 */
+const rowTheme = computed<string | undefined>(() => {
+  const override = restAttrs.value["data-theme"] as string | undefined;
+  if (override !== undefined) return override;
+  if (!band.value) return undefined;
+  return props.selected ? "light" : "dark";
+});
 
 const isLink = computed(() => props.href !== undefined || props.as !== undefined);
 const isButton = computed(() => !isLink.value && props.onClick !== undefined);
@@ -69,6 +110,23 @@ const tag = computed(() => {
   if (isLink.value) return "a";
   if (isButton.value) return "button";
   return "div";
+});
+
+const liAttrs = computed(() => {
+  if (!isLink.value && !isButton.value) return restAttrs.value;
+  const attrsOnRoot: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(restAttrs.value)) {
+    if (isRootAttr(name)) attrsOnRoot[name] = value;
+  }
+  return attrsOnRoot;
+});
+const controlAttrs = computed(() => {
+  if (!isLink.value && !isButton.value) return {};
+  const attrsOnControl: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(restAttrs.value)) {
+    if (!isRootAttr(name)) attrsOnControl[name] = value;
+  }
+  return attrsOnControl;
 });
 
 const hasStart = computed(
@@ -86,18 +144,51 @@ function handleClick(event: MouseEvent) {
   }
   props.onClick?.(event);
 }
+
+/*
+ * 只把当前形态真正用得上的属性交给链接/按钮。
+ * 显式绑 undefined 会覆盖自定义链接组件自己的 href，所以按条件拼对象；
+ * 其余属性（例如路由库的 to）原样落到 as 组件上。
+ */
+const controlProps = computed(() => ({
+  ...controlAttrs.value,
+  ...(tag.value === "button"
+    ? { type: "button", disabled: props.disabled }
+    : {}),
+  ...(isLink.value && props.href !== undefined && !props.disabled
+    ? { href: props.href }
+    : {}),
+  ...(isLink.value && props.target !== undefined
+    ? { target: props.target }
+    : {}),
+  ...(isLink.value && props.rel !== undefined ? { rel: props.rel } : {}),
+  ...(isLink.value && props.disabled
+    ? { role: "link", "aria-disabled": "true" }
+    : {}),
+  ...(isLink.value && props.selected ? { "aria-current": "true" } : {}),
+  // 只有声明了 selected 的行才是“可切换”的
+  ...(tag.value === "button" && props.selected !== undefined
+    ? { "aria-pressed": props.selected }
+    : {}),
+  ...((isButton.value ||
+    (isLink.value && (props.disabled || props.onClick !== undefined)))
+    ? { onClick: handleClick }
+    : {}),
+}));
 </script>
 
 <template>
   <li
-    class="ef-list-row"
-    :class="{ 'ef-list-row--band': band }"
-    :data-theme="band ? (selected ? 'light' : 'dark') : undefined"
+    v-bind="liAttrs"
+    :class="['ef-list-row', { 'ef-list-row--band': band }, rootClass]"
+    :style="rootStyle"
+    :data-theme="rowTheme"
     :data-selected="selected ? '' : undefined"
     :data-completed="completed ? '' : undefined"
   >
     <component
       :is="tag"
+      v-bind="controlProps"
       class="ef-list-row__control"
       :class="{
         'is-selected': selected,
@@ -107,16 +198,6 @@ function handleClick(event: MouseEvent) {
         'is-band': band,
       }"
       :data-size="size"
-      :href="isLink && !disabled ? href : undefined"
-      :target="isLink ? target : undefined"
-      :rel="isLink ? rel : undefined"
-      :type="tag === 'button' ? 'button' : undefined"
-      :disabled="tag === 'button' ? disabled : undefined"
-      :role="isLink && disabled ? 'link' : undefined"
-      :aria-disabled="isLink && disabled ? 'true' : undefined"
-      :aria-current="isLink && selected ? 'true' : undefined"
-      :aria-pressed="tag === 'button' ? selected : undefined"
-      @click="handleClick"
     >
       <span v-if="hasStart" class="ef-list-row__start">
         <slot name="start">{{ start }}</slot>
@@ -137,14 +218,14 @@ function handleClick(event: MouseEvent) {
       </span>
 
       <!-- 排在标题和行尾数值之间，不压在任何文字上；行很窄时让给标题 -->
-      <span
+      <GhostText
         v-if="completed && completedWord !== null"
+        variant="outline"
         class="ef-list-row__word"
         :data-size="size"
-        aria-hidden="true"
       >
         {{ completedWord }}
-      </span>
+      </GhostText>
 
       <span
         v-if="hasEnd"
@@ -164,7 +245,8 @@ function handleClick(event: MouseEvent) {
 @use "../../styles/mixins" as *;
 
 .ef-list-row {
-  line-height: 1.4;
+  /* 标题继承 1.5；说明与行尾在各自字阶里覆盖 */
+  line-height: 1.5;
   container-type: inline-size;
 }
 
@@ -201,7 +283,11 @@ function handleClick(event: MouseEvent) {
   }
 
   &.is-interactive {
-    transition: background-color var(--ef-duration-fast) var(--ef-ease-standard);
+    transition-property:
+      color, background-color, border-color, outline-color, text-decoration-color,
+      fill, stroke;
+    transition-duration: var(--ef-duration-fast);
+    transition-timing-function: var(--ef-ease-standard);
     @include focus-ring-inset;
   }
 
@@ -255,6 +341,8 @@ function handleClick(event: MouseEvent) {
   display: block;
   overflow: hidden;
   font-size: var(--ef-text-xs);
+  /* text-xs 的行高 */
+  line-height: 1.25;
   color: var(--ef-ink-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -262,18 +350,10 @@ function handleClick(event: MouseEvent) {
   &.is-disabled { color: var(--ef-ink-disabled); }
 }
 
-/* 描边词不能比一行文字高，否则会把行撑开 */
+/* 描边词的排印与装饰规则来自 GhostText，这里只管显示时机和字号 */
 .ef-list-row__word {
   display: none;
   flex-shrink: 0;
-  color: transparent;
-  font-family: var(--ef-font-display);
-  font-weight: 800;
-  line-height: 1;
-  text-transform: uppercase;
-  white-space: nowrap;
-  -webkit-text-stroke: 1.5px
-    var(--ghost-ink, color-mix(in srgb, var(--ef-ink) 22%, transparent));
 }
 
 .ef-list-row__word[data-size="sm"] { font-size: var(--ef-text-lg); }
@@ -289,6 +369,8 @@ function handleClick(event: MouseEvent) {
   align-items: center;
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-sm);
+  /* text-sm 的行高 */
+  line-height: 1.4;
   color: var(--ef-ink-secondary);
   @include tabular;
 
@@ -298,9 +380,8 @@ function handleClick(event: MouseEvent) {
 
 .ef-list-row__spoken { @include sr-only; }
 
-@media (forced-colors: active) {
-  .ef-list-row__control.is-selected {
-    border: 2px solid Highlight;
-  }
+/* 装饰层在高对比与打印下整个去掉；写在组件末尾以压过容器查询的显示 */
+@media (forced-colors: active), print {
+  .ef-list-row__word { display: none; }
 }
 </style>

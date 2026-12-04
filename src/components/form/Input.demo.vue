@@ -32,10 +32,16 @@ const qty = ref("12");
       <template #end>单位</template>
     </Input>
 
+    <Input v-model="qty" invalid aria-label="带单位与图标的错误数量">
+      <template #start><Crosshair :size="16" /></template>
+      <template #end>件</template>
+    </Input>
+
     <Input v-model="text" invalid aria-label="错误示例" placeholder="错误态" />
     <Input model-value="禁用" disabled aria-label="禁用示例" />
     <Input model-value="只读" readonly aria-label="只读示例" />
     <Input model-value="只读但保留底线" readonly readonly-line aria-label="只读保留底线示例" />
+    <Input model-value="SEVENTH-7" readonly invalid aria-label="只读错误示例" />
 
     <div class="stack">
       <Field label="默认" help="悬停时底边深一档，聚焦时墨线从左往右擦出。">
@@ -58,6 +64,11 @@ const qty = ref("12");
     <div class="stack outline">
       <Field label="描边 / 错误" error="代号只能包含字母。">
         <Input variant="outline" model-value="SEVENTH-7" invalid aria-label="描边错误字段" />
+      </Field>
+      <Field label="描边 / 错误 + 单位" error="数量不能超过库存 64 件。">
+        <Input variant="outline" model-value="128" invalid inputmode="numeric" aria-label="描边错误数量">
+          <template #end>件</template>
+        </Input>
       </Field>
       <Field label="描边 / 禁用">
         <Input variant="outline" model-value="SEVENTH" disabled aria-label="描边禁用字段" />

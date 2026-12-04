@@ -15,23 +15,40 @@ export type DropdownMenuGroupProps = {
 </script>
 
 <script setup lang="ts">
-import {
-  DropdownMenuGroup as RekaDropdownMenuGroup,
-  DropdownMenuLabel as RekaDropdownMenuLabel,
-} from "reka-ui";
+import { useId, useSlots } from "vue";
+import { Primitive } from "reka-ui";
 
 defineOptions({ inheritAttrs: false });
 
-defineProps<DropdownMenuGroupProps>();
+const props = defineProps<DropdownMenuGroupProps>();
+const slots = useSlots();
+
+/* 参考只在标题非空时渲染 GroupLabel：空字符串不占位，也不给组留一个空名字 */
+function hasLabel() {
+  return Boolean(props.label) || Boolean(slots.label);
+}
+
+/* 组名指向可见标题；标题自身隐藏，避免组名被读两遍。没有标题就不写 aria-labelledby */
+const labelId = useId();
 </script>
 
 <template>
-  <RekaDropdownMenuGroup v-bind="$attrs">
-    <RekaDropdownMenuLabel v-if="label !== undefined || $slots.label" class="ef-menu-group__label">
+  <Primitive
+    role="group"
+    :aria-labelledby="hasLabel() ? labelId : undefined"
+    v-bind="$attrs"
+  >
+    <Primitive
+      v-if="hasLabel()"
+      :id="labelId"
+      as="div"
+      aria-hidden="true"
+      class="ef-menu-group__label"
+    >
       <slot name="label">{{ label }}</slot>
-    </RekaDropdownMenuLabel>
+    </Primitive>
     <slot />
-  </RekaDropdownMenuGroup>
+  </Primitive>
 </template>
 
 <style scoped lang="scss">

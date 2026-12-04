@@ -2,12 +2,19 @@
  * Combobox 的行为测试：检索（含别名）、选择、清除、多选小块、空状态、加载、禁用与表单提交。
  */
 import { mount, enableAutoUnmount, flushPromises } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { h, nextTick } from "vue";
 import Combobox from "./Combobox.vue";
 import Field from "./Field.vue";
 
 enableAutoUnmount(afterEach);
+
+beforeEach(() => {
+  // jsdom 没有 scrollIntoView：Reka 的列表在有高亮项时要把它滚进可视区，这里补个空实现
+  if (!HTMLElement.prototype.scrollIntoView) {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+  }
+});
 
 const stations = [
   { value: "n07", label: "北区七号站", keywords: ["N-07"] },

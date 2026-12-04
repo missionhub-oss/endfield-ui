@@ -1,17 +1,21 @@
 <script lang="ts">
+import type { VNodeChild } from "vue";
+
 /* 公开类型：布尔开关的属性。 */
 export type RoundedSwitchProps = {
   modelValue?: boolean;
   defaultValue?: boolean;
-  /** 左格文字，默认 ON。 */
-  onText?: string;
-  /** 右格文字，默认 OFF。 */
-  offText?: string;
+  /** 左格内容，默认 ON；#on 插槽优先。 */
+  onText?: VNodeChild;
+  /** 右格内容，默认 OFF；#off 插槽优先。 */
+  offText?: VNodeChild;
   /** 没有传 ariaLabel 时，用它当开关的可访问名称。 */
   label?: string;
   ariaLabel?: string;
-  /** 带 name 时提交 "true" 或 "false"。 */
+  /** 带 name 时提交 "true" 或 "false"；禁用时不提交。 */
   name?: string;
+  /** 外部表单 id；开关不在 <form> 里时用。 */
+  form?: string;
   required?: boolean;
   disabled?: boolean;
 };
@@ -25,28 +29,58 @@ export type RoundedSwitchProps = {
  *   <RoundedSwitch aria-label="自动同步" default-value />
  *   <RoundedSwitch v-model="sync" aria-label="自动同步" on-text="开启" off-text="关闭" />
  *
+ *   <Field label="自动同步" help="只同步这台设备。">
+ *     <RoundedSwitch v-model="sync" />
+ *   </Field>
+ *
+ * 槽位：
+ *   #on   左格内容，默认 onText
+ *   #off  右格内容，默认 offText
+ *
  * 外观与 RoundedToggle 同源：深灰轨道、浅色选中片、两格等宽。
  * 选中时片在左（ON），关闭时在右（OFF）；片宽 50% + 0.5em，两片叠接。
  * 语义是一组布尔单选，不是两个独立开关；方向键与 Home / End 同分段选择。
+ * 在 Field 里自动继承标签、描述、错误态、禁用和必填。
  */
-import { computed, ref, type ComponentPublicInstance } from "vue";
+import { computed, ref, useAttrs, type ComponentPublicInstance } from "vue";
 import { useControllableState } from "../../composables/useControllableState";
+import { useFieldContext, useFieldControl } from "../../composables/useField";
 import { useSpringHighlight } from "./useSpringHighlight";
 import { roundedGroupTarget } from "./roundedGroupKeyboard";
+
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(defineProps<RoundedSwitchProps>(), {
   modelValue: undefined,
   defaultValue: false,
   onText: "ON",
   offText: "OFF",
-  required: false,
-  disabled: false,
+  required: undefined,
+  disabled: undefined,
 });
 
 const emit = defineEmits<{
   "update:modelValue": [value: boolean];
   checkedChange: [checked: boolean];
 }>();
+
+const attrs = useAttrs();
+const field = useFieldContext();
+/* 传 getter 而不是 props 的快照：useFieldControl 里的 computed 每次求值
+   都会重读 props，运行期切换 disabled / required 才会一路传到模板。 */
+const {
+  disabled,
+  required,
+  invalid: fieldInvalid,
+  describedBy: fieldDescribedBy,
+} = useFieldControl({
+  get disabled() {
+    return props.disabled;
+  },
+  get required() {
+    return props.required;
+  },
+});
 
 const [checked, setChecked] = useControllableState<boolean>({
   value: () => props.modelValue,
@@ -62,15 +96,16 @@ const target = computed(() =>
 );
 const highlight = useSpringHighlight(target);
 
+const root = ref<HTMLDivElement | null>(null);
 const buttons = ref<(HTMLButtonElement | null)[]>([]);
-const labels = computed(() => [props.onText, props.offText]);
+const optionSlots = ["on", "off"] as const;
 
 function setButton(node: Element | ComponentPublicInstance | null, index: number) {
   buttons.value[index] = node instanceof HTMLButtonElement ? node : null;
 }
 
 const activeIndex = computed(() => {
-  if (props.disabled) return -1;
+  if (disabled.value) return -1;
   return checked.value ? 0 : 1;
 });
 
@@ -79,25 +114,112 @@ function tabIndexFor(index: number) {
 }
 
 function selectAt(index: number, focus = false) {
-  if (props.disabled) return;
+  if (disabled.value) return;
   const next = index === 0;
   if (checked.value !== next) setChecked(next);
   if (focus) buttons.value[index]?.focus();
 }
 
-function onKeydown(event: KeyboardEvent, index: number) {
-  const next = roundedGroupTarget(event, index, 2, () => !props.disabled);
+/* 方向键在选项上先处理；Home / End 留给根节点，使用方的 keydown 才能拦 */
+function onOptionKeydown(event: KeyboardEvent, index: number) {
+  if (event.key === "Home" || event.key === "End") return;
+  const next = roundedGroupTarget(event, index, 2, () => !disabled.value);
   if (next !== null) selectAt(next, true);
 }
+
+/* 参考实现先跑使用方的 onKeyDown，再用 defaultPrevented 决定要不要兜边界 */
+function onRootKeydown(event: KeyboardEvent) {
+  const external = attrs.onKeydown as
+    | ((event: KeyboardEvent) => void)
+    | ((event: KeyboardEvent) => void)[]
+    | undefined;
+  if (Array.isArray(external)) external.forEach((handler) => handler(event));
+  else external?.(event);
+
+  if (event.defaultPrevented) return;
+  if (event.key !== "Home" && event.key !== "End") return;
+  const next = roundedGroupTarget(
+    event,
+    checked.value ? 0 : 1,
+    2,
+    () => !disabled.value,
+  );
+  if (next !== null) selectAt(next, true);
+}
+
+/* 富内容走插槽；onText / offText 仍可放节点，用函数组件原样画出来 */
+const OnContent = () => props.onText;
+const OffContent = () => props.offText;
+
+const nativeInvalid = computed(() => {
+  const raw = attrs["aria-invalid"];
+  if (raw === "" || raw === "true" || raw === true) return true;
+  if (raw === "false" || raw === false) return false;
+  return undefined;
+});
+
+const invalid = computed(
+  () => fieldInvalid.value || nativeInvalid.value === true,
+);
+
+const ariaRequired = computed(() => {
+  if (required.value) return true;
+  const raw = attrs["aria-required"];
+  return raw === "" || raw === "true" || raw === true ? true : undefined;
+});
+
+const describedBy = computed(() => {
+  const external = attrs["aria-describedby"];
+  return (
+    [typeof external === "string" ? external : undefined, fieldDescribedBy.value]
+      .filter(Boolean)
+      .join(" ") || undefined
+  );
+});
+
+const labelledBy = computed(() => {
+  const external = attrs["aria-labelledby"];
+  if (typeof external === "string" && external) return external;
+  /* group 模式由 fieldset / legend 命名，内部单选组不再重复挂标签 */
+  if (field?.value.group) return undefined;
+  return field?.value.labelId;
+});
+
+const accessibleLabel = computed(() => {
+  const external = attrs["aria-label"];
+  return (
+    (typeof external === "string" ? external : undefined) ??
+    props.ariaLabel ??
+    props.label
+  );
+});
+
+/* 去掉 keydown，避免根节点合并监听后和手动调用重一遍 */
+const rootAttrs = computed(() => {
+  const { onKeydown: _onKeydown, ...rest } = attrs;
+  return rest;
+});
+
+defineExpose({
+  el: root,
+  focus: () => buttons.value[activeIndex.value]?.focus(),
+  blur: () => buttons.value[activeIndex.value]?.blur(),
+});
 </script>
 
 <template>
   <div
+    ref="root"
+    v-bind="rootAttrs"
     class="ef-rounded-switch"
     role="radiogroup"
-    :aria-label="ariaLabel ?? label"
-    :aria-required="required || undefined"
+    :aria-label="accessibleLabel"
+    :aria-labelledby="labelledBy"
+    :aria-describedby="describedBy"
+    :aria-invalid="invalid || undefined"
+    :aria-required="ariaRequired || undefined"
     :data-disabled="disabled ? '' : undefined"
+    @keydown="onRootKeydown"
   >
     <span
       ref="highlight"
@@ -107,27 +229,34 @@ function onKeydown(event: KeyboardEvent, index: number) {
     />
 
     <button
-      v-for="(text, index) in labels"
-      :key="index"
+      v-for="(slotName, index) in optionSlots"
+      :key="slotName"
       :ref="(node) => setButton(node, index)"
       type="button"
       role="radio"
       class="ef-rounded-switch__option"
+      data-rounded-option=""
       :disabled="disabled"
       :tabindex="tabIndexFor(index)"
       :aria-checked="checked === (index === 0)"
       :data-checked="checked === (index === 0) ? '' : undefined"
       @click="selectAt(index)"
-      @keydown="onKeydown($event, index)"
+      @keydown="onOptionKeydown($event, index)"
     >
-      <span>{{ text }}</span>
+      <span>
+        <slot :name="slotName">
+          <component :is="index === 0 ? OnContent : OffContent" />
+        </slot>
+      </span>
     </button>
 
     <input
       v-if="name"
       type="hidden"
       :name="name"
+      :form="form"
       :value="checked ? 'true' : 'false'"
+      :disabled="disabled || undefined"
     />
   </div>
 </template>

@@ -47,46 +47,50 @@ const classes = computed(() => [
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-.ef-tag {
+/* :where 把内建样式压到 0 优先级：参考把 className 合并在内建类之后，
+   使用方按 Story 写 font-tech / font-bold / text-* / bg-* 时能真的盖过它。 */
+:where(.ef-tag) {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.ef-tag--sm { height: 1.25rem; padding-inline: 0.375rem; font-size: var(--ef-text-xs); }
-.ef-tag--md { height: 1.75rem; padding-inline: 0.625rem; font-size: var(--ef-text-sm); }
+:where(.ef-tag--sm) { height: 1.25rem; padding-inline: 0.375rem; font-size: var(--ef-text-xs); }
+:where(.ef-tag--md) { height: 1.75rem; padding-inline: 0.625rem; font-size: var(--ef-text-sm); }
 
-.ef-tag--solid {
+:where(.ef-tag--solid) {
   border-radius: var(--ef-radius-xs);
   background: var(--ef-control);
   color: var(--ef-on-control);
 }
-.ef-tag--outline {
-  border: 1px solid var(--ef-line-strong);
+/* 细边留在正常优先级：外部 reset 的 * { border: 0 } 不该把 outline 的边抹掉 */
+.ef-tag--outline { border: 1px solid var(--ef-line-strong); }
+:where(.ef-tag--outline) {
   background: var(--ef-surface);
   color: var(--ef-ink);
 }
-.ef-tag--inverse {
+:where(.ef-tag--inverse) {
   background: var(--ef-surface-inverse);
   color: var(--ef-ink-inverse);
 }
-.ef-tag--muted {
+:where(.ef-tag--muted) {
   background: var(--ef-surface-sunken);
   color: var(--ef-ink);
 }
-.ef-tag--accent {
+:where(.ef-tag--accent) {
   background: var(--ef-action);
   color: var(--ef-on-action);
 }
-.ef-tag--gain {
+:where(.ef-tag--gain) {
   background: var(--ef-gain);
   color: var(--ef-neutral-900);
 }
 
-.ef-tag--numeric {
+/* 数字体：写在基础规则之后，同为零优先级时靠顺序盖过 500 字重 */
+:where(.ef-tag--numeric) {
   font-family: var(--ef-font-tech);
   font-weight: 700;
   @include tabular;

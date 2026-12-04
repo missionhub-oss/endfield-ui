@@ -1,5 +1,5 @@
 /*
- * RoundedButton 行为测试：渲染、点击、加载拦截、禁用。
+ * RoundedButton 行为测试：渲染、点击、加载拦截、禁用、ARIA 合并与 classNames。
  * 悬停闪动是视觉，交给演示页人工看。
  */
 import { mount } from "@vue/test-utils";
@@ -35,5 +35,36 @@ describe("RoundedButton", () => {
     });
     expect(wrapper.attributes("data-variant")).toBe("default");
     expect(wrapper.attributes("data-icon-position")).toBe("left");
+  });
+
+  it("loading 时 aria-busy / aria-disabled 压过调用方的 false", () => {
+    const wrapper = mount(RoundedButton, {
+      props: { loading: true },
+      attrs: { "aria-busy": "false", "aria-disabled": "false" },
+    });
+    expect(wrapper.attributes("aria-busy")).toBe("true");
+    expect(wrapper.attributes("aria-disabled")).toBe("true");
+  });
+
+  it("classNames 支持字符串和按变体返回类的函数", async () => {
+    const wrapper = mount(RoundedButton, {
+      props: {
+        classNames: {
+          button: "custom-button",
+          text: (isPrimary: boolean) =>
+            isPrimary ? "text-primary" : "text-default",
+        },
+      },
+      slots: { default: "确认" },
+    });
+    expect(wrapper.classes()).toContain("custom-button");
+    expect(wrapper.find(".ef-rounded-button-text").classes()).toContain(
+      "text-primary",
+    );
+
+    await wrapper.setProps({ variant: "default" });
+    expect(wrapper.find(".ef-rounded-button-text").classes()).toContain(
+      "text-default",
+    );
   });
 });

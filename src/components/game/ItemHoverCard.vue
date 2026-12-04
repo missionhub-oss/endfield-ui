@@ -5,13 +5,21 @@
  * 它是 ItemHoverCardLayer 的单物品版本：外面多一个触发 span，
  * 里面的孩子可以是按钮、卡片、任意内容。
  */
+import type { HTMLAttributes } from "vue";
 import type { ItemHoverCardLayerProps } from "./ItemHoverCardLayer.vue";
 import type { ItemTooltipItem } from "./ItemTooltipCard.vue";
+
+/** React 版沿用 className；Vue 里 class 和 className 都合到触发 span。 */
+export type ItemHoverCardTriggerProps = Omit<HTMLAttributes, "children"> & {
+  className?: string;
+};
 
 export interface ItemHoverCardProps
   extends Omit<ItemHoverCardLayerProps, "resolveItem" | "root" | "rootRef"> {
   /** 当前触发元素对应的物品数据。 */
   item: ItemTooltipItem;
+  /** 透传到触发 span 的原生属性；class / style 与组件自己的合并。 */
+  triggerProps?: ItemHoverCardTriggerProps;
 }
 
 export type { ItemTooltipItem };
@@ -30,11 +38,11 @@ export type { ItemTooltipItem };
  * data-item-tooltip-id 的 span，再复用 ItemHoverCardLayer 的代理逻辑，
  * 所以悬停、聚焦、Esc、↓ 进入面板的行为与网格版完全一致。
  */
-import { ref, useId, type StyleValue } from "vue";
+import { computed, ref, useId, type StyleValue } from "vue";
 import ItemHoverCardLayer from "./ItemHoverCardLayer.vue";
 import type { ItemTooltipCardProps } from "./ItemTooltipCard.vue";
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     item: ItemTooltipItem;
     disabled?: boolean;
@@ -46,6 +54,7 @@ withDefaults(
     className?: string;
     style?: StyleValue;
     cardProps?: Omit<ItemTooltipCardProps, "item">;
+    triggerProps?: ItemHoverCardTriggerProps;
   }>(),
   {
     disabled: false,
@@ -64,17 +73,30 @@ const emit = defineEmits<{
 const trigger = ref<HTMLElement | null>(null);
 const itemId = useId();
 
+/* triggerProps 落到触发 span；class/style 合并，工具 id 始终用组件自己的 */
+const triggerAttrs = computed(() => {
+  const {
+    class: triggerClass,
+    className,
+    style,
+    ...rest
+  } = props.triggerProps ?? {};
+
+  return {
+    ...rest,
+    class: ["ef-item-hover-trigger", triggerClass, className],
+    style,
+    "data-item-tooltip-id": itemId,
+  };
+});
+
 function forwardOpenChange(open: boolean, id: string | null) {
   emit("openChange", open, id);
 }
 </script>
 
 <template>
-  <span
-    ref="trigger"
-    class="ef-item-hover-trigger"
-    :data-item-tooltip-id="itemId"
-  >
+  <span ref="trigger" v-bind="triggerAttrs">
     <slot />
 
     <!-- 触发 span 挂上以后再建监听层，root 才是真实元素 -->

@@ -1,15 +1,19 @@
 /*
- * Panel 的行为测试：标题层级、标题带主题、描边开关、属性行的 dl / dt / dd 语义。
- * 视觉由演示页与像素审查负责；这里只保证结构和状态不退化。
+ * Panel 的行为测试：标题层级、标题带主题、描边开关、属性行的 dl / dt / dd 语义，
+ * 以及默认描边在 SFC 里的优先级契约。
+ * 视觉由演示页与像素审查负责；这里只保证结构、状态和会被构建顺序影响的样式声明不退化。
  */
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import { h } from "vue";
+import type { PanelProps } from "../../types/props";
 import Panel from "./Panel.vue";
 import PanelBody from "./PanelBody.vue";
 import PanelHeader from "./PanelHeader.vue";
 import PanelRow from "./PanelRow.vue";
 import PanelRows from "./PanelRows.vue";
+/* css: false 时样式不进 DOM，默认描边契约直接锁在 SFC 上 */
+import source from "./Panel.vue?raw";
 
 describe("Panel", () => {
   it("标题默认是 h3，level 可改", () => {
@@ -62,6 +66,48 @@ describe("Panel", () => {
     });
     expect(wrapper.classes()).not.toContain("ef-panel--bordered");
     expect(wrapper.attributes("data-bordered")).toBeUndefined();
+  });
+
+  it("默认描边保留，且规则不会被后置的全局 reset 抹掉", () => {
+    const wrapper = mount(Panel, {
+      slots: { default: () => h(PanelBody, null, { default: () => "内容" }) },
+    });
+    expect(wrapper.classes()).toContain("ef-panel--bordered");
+    expect(wrapper.attributes("data-bordered")).toBe("");
+
+    // 构建产物里组件 CSS 排在 reset 之前；描边若落进 :where（0 特异性），
+    // 会被 `* { border: 0 solid }` 清掉。锁住非零特异性的规则与线条令牌。
+    expect(source).not.toMatch(/:where\(\.ef-panel--bordered\)/);
+    expect(source).toMatch(
+      /:global\(\.ef-panel--bordered\)\s*\{[^}]*border:\s*var\(--ef-panel-border,\s*1px solid var\(--ef-line\)\)/,
+    );
+  });
+
+  it("公开 Props 类型包含原生 div 属性", () => {
+    // PanelProps / $props 漏掉原生属性时，这两句无法通过类型检查。
+    const props = {
+      bordered: false,
+      id: "panel",
+      role: "region",
+      "aria-label": "测绘",
+      "data-testid": "panel",
+    } satisfies PanelProps;
+    const instanceProps = {
+      id: "panel",
+      role: "region",
+      "aria-label": "测绘",
+      "data-testid": "panel",
+    } satisfies InstanceType<typeof Panel>["$props"];
+    expect(props.id).toBe(instanceProps.id);
+  });
+
+  it("原生属性落到根节点", () => {
+    const wrapper = mount(Panel, {
+      attrs: { id: "panel", role: "region", "aria-label": "测绘" },
+    });
+    expect(wrapper.attributes("id")).toBe("panel");
+    expect(wrapper.attributes("role")).toBe("region");
+    expect(wrapper.attributes("aria-label")).toBe("测绘");
   });
 
   it("属性行输出 dl / dt / dd 语义", () => {

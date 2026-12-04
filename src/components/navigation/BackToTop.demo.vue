@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /*
- * BackToTop 演示：滚动容器里、小一档、整页固定。
- * 容器里的那个用 class 把位置改成 absolute。
+ * BackToTop 演示：滚动容器里、小一档、整页固定、跟着一栏走。
+ * 容器里的那个用页面自己的 class 把位置改成 absolute。
  */
 import { ref } from "vue";
 import BackToTop from "./BackToTop.vue";
@@ -26,7 +26,7 @@ const paragraphs = [
     <section>
       <h3>在滚动容器里</h3>
       <div class="frame-wrap">
-        <div ref="scroller" class="frame" tabindex="0" role="region" aria-label="测绘手记">
+        <div ref="scroller" class="frame" role="region" aria-label="测绘手记">
           <article>
             <h4>测绘手记</h4>
             <p v-for="text in paragraphs" :key="text">{{ text }}</p>
@@ -39,16 +39,16 @@ const paragraphs = [
           :target="scroller"
           :threshold="120"
           aria-label="回到这一栏的顶部"
-          class="absolute right-3 bottom-3"
+          class="to-corner"
         />
       </div>
-      <p class="note">传 target 看容器，class 把位置改成 absolute。</p>
+      <p class="note">传 target 看容器，再用页面自己的 class 把位置改成 absolute（离外框边线 13px）。</p>
     </section>
 
     <section>
       <h3>小一档（40px）</h3>
       <div class="frame-wrap">
-        <div ref="scrollerSmall" class="frame" tabindex="0" role="region" aria-label="测绘手记（小）">
+        <div ref="scrollerSmall" class="frame" role="region" aria-label="测绘手记（小）">
           <article>
             <h4>测绘手记</h4>
             <p v-for="text in paragraphs" :key="text">{{ text }}</p>
@@ -59,7 +59,7 @@ const paragraphs = [
           :threshold="120"
           size="sm"
           aria-label="回到这一栏的顶部"
-          class="absolute right-3 bottom-3"
+          class="to-corner"
         />
       </div>
     </section>
@@ -70,6 +70,23 @@ const paragraphs = [
         不传 target 时看整页滚动，滚过 400px 后出现在视口右下角；点了平滑回顶，焦点也回到页面开头。
       </p>
       <BackToTop />
+    </section>
+
+    <section>
+      <h3>跟着一栏走（sticky）</h3>
+      <p class="note">
+        页面分栏、或祖先带 transform、filter、容器查询时，fixed 不再相对视口。这时把它放在这一栏的最后，位置改成 sticky：贴着视口下沿跟着走，滚到栏末停在原位。
+      </p>
+      <div class="column">
+        <article>
+          <h4>测绘手记</h4>
+          <p v-for="text in paragraphs" :key="text">{{ text }}</p>
+          <p v-for="index in 10" :key="`sticky-${index}`">
+            {{ `补充记录 ${index}：这一栏比视口长，往下滚时按钮贴住视口下沿，滚到栏末才停下。` }}
+          </p>
+        </article>
+        <BackToTop class="to-sticky" aria-label="回到这一页的顶部" />
+      </div>
     </section>
   </div>
 </template>
@@ -85,10 +102,36 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.frame-wrap { position: relative; width: 22rem; max-width: 100%; border: 1px solid var(--ef-line); }
+.frame-wrap {
+  position: relative;
+  width: 20rem;
+  max-width: 100%;
+  border: 1px solid var(--ef-line);
+}
 .frame { height: 20rem; overflow-y: auto; padding: 1rem; }
 article { display: grid; gap: 0.75rem; }
 h4 { margin: 0; font-size: var(--ef-text-base); font-weight: 700; }
 article p { margin: 0; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
 .note { margin: 0; max-width: 40rem; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
+
+/* 库不做布局工具类：容器里的位置由使用方自己的 class 给，12px + 1px 边线 = 13px */
+.to-corner {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+}
+
+/* 祖先有 transform / filter / 容器查询时 fixed 会改参照物，改用 sticky 贴住视口下沿 */
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 36rem;
+  max-width: 100%;
+}
+.to-sticky {
+  position: sticky;
+  bottom: 1rem;
+  align-self: flex-end;
+}
 </style>

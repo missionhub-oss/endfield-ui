@@ -1,5 +1,5 @@
 <script lang="ts">
-/* 公开类型：取景角臂长与四角读数。 */
+/* 公开类型：取景角臂长、四角读数与组件 Props。 */
 export type ViewfinderSize = "sm" | "md";
 export type ViewfinderCorner =
   | "topLeft"
@@ -7,6 +7,17 @@ export type ViewfinderCorner =
   | "bottomLeft"
   | "bottomRight";
 export type ViewfinderReadouts = Partial<Record<ViewfinderCorner, string | number>>;
+
+export type ViewfinderProps = {
+  /** 取景角的臂长：16px 或 24px。 */
+  size?: ViewfinderSize;
+  /** 正中放一个小准星，标出焦点。 */
+  crosshair?: boolean;
+  /** 挂上时取景角落位一次；默认不动。晚一点播用 --bracket-delay。 */
+  animate?: boolean;
+  /** 四角读数；比插槽优先级低。必须写真实数据，没有就不放。 */
+  readouts?: ViewfinderReadouts;
+};
 </script>
 
 <script setup lang="ts">
@@ -25,16 +36,7 @@ export type ViewfinderReadouts = Partial<Record<ViewfinderCorner, string | numbe
 import { computed, useSlots } from "vue";
 
 const props = withDefaults(
-  defineProps<{
-    /** 取景角的臂长：16px 或 24px。 */
-    size?: ViewfinderSize;
-    /** 正中放一个小准星，标出焦点。 */
-    crosshair?: boolean;
-    /** 挂上时取景角落位一次；默认不动。晚一点播用 --bracket-delay。 */
-    animate?: boolean;
-    /** 四角读数；比插槽优先级低。必须写真实数据，没有就不放。 */
-    readouts?: ViewfinderReadouts;
-  }>(),
+  defineProps<ViewfinderProps>(),
   { size: "sm", crosshair: false, animate: false },
 );
 
@@ -147,6 +149,7 @@ function hasReadout(corner: ViewfinderCorner) {
     translate: -50% -50%;
     color: var(--ef-accent-ink);
     pointer-events: none;
+    user-select: none;
   }
 
   /* 四角读数：真信息，读屏可读；不挡鼠标。 */
@@ -167,6 +170,14 @@ function hasReadout(corner: ViewfinderCorner) {
 
   /* 强制色下背景图与准星会被系统抹掉，读数和内容保留。 */
   @media (forced-colors: active) {
+    .ef-viewfinder__brackets,
+    .ef-viewfinder__crosshair {
+      display: none;
+    }
+  }
+
+  /* 打印时取景角与准星是装饰，不该落在纸上；读数保留。 */
+  @media print {
     .ef-viewfinder__brackets,
     .ef-viewfinder__crosshair {
       display: none;

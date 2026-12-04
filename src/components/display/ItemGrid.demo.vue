@@ -2,25 +2,46 @@
 /*
  * ItemGrid 演示：整个矩阵只占一个 Tab 停靠点，进去之后方向键走格子。
  */
-import { ref } from "vue";
+import { h, ref } from "vue";
+import { createIcon } from "../../icons";
 import ItemGrid from "./ItemGrid.vue";
 import ItemSlot from "./ItemSlot.vue";
+import Kbd from "./Kbd.vue";
+
+/* 演示用的原创资源图标：简单的几何形，不对应任何官方素材 */
+const OreIcon = createIcon("OreIcon", () =>
+  h("path", {
+    d: "M7 4h10l5 8-5 8H7l-5-8z",
+    fill: "currentColor",
+    stroke: "none",
+  }),
+);
+const FuelIcon = createIcon("FuelIcon", () =>
+  h("path", {
+    d: "M12 3l8 9-8 9-8-9z",
+    fill: "currentColor",
+    stroke: "none",
+  }),
+);
+const CrateIcon = createIcon("CrateIcon", () =>
+  h("path", { d: "M4 4h16v16H4zM4 12h16", "stroke-width": 3 }),
+);
 
 const items = [
-  { name: "碎石", count: 999, rarity: 1, gem: 0 },
-  { name: "滤芯", count: 14, rarity: 1, gem: 1 },
-  { name: "绝缘胶带", count: 60, rarity: 1, gem: 2 },
-  { name: "合金锭", count: 128, rarity: 2, gem: 3 },
-  { name: "备用电池", count: 8, rarity: 2, gem: 0 },
-  { name: "冷却液", count: 40, rarity: 2, gem: 1 },
-  { name: "应急口粮", count: 25, rarity: 2, gem: 2 },
-  { name: "高能燃料", count: 36, rarity: 3, gem: 3 },
-  { name: "定位信标", count: 1, rarity: 3, gem: 0 },
-  { name: "加固板材", count: 22, rarity: 3, gem: 1 },
-  { name: "信号中继器", count: 3, rarity: 3, gem: 2 },
-  { name: "密封货箱", count: 2, rarity: 4, gem: 3 },
-  { name: "校准核心", count: 1, rarity: 4, gem: 0 },
-  { name: "测绘底图", count: 5, rarity: 4, gem: 1 },
+  { name: "碎石", count: 999, rarity: 1, icon: OreIcon },
+  { name: "滤芯", count: 14, rarity: 1, icon: CrateIcon },
+  { name: "绝缘胶带", count: 60, rarity: 1, icon: CrateIcon },
+  { name: "合金锭", count: 128, rarity: 2, icon: OreIcon },
+  { name: "备用电池", count: 8, rarity: 2, icon: FuelIcon },
+  { name: "冷却液", count: 40, rarity: 2, icon: FuelIcon },
+  { name: "应急口粮", count: 25, rarity: 2, icon: CrateIcon },
+  { name: "高能燃料", count: 36, rarity: 3, icon: FuelIcon },
+  { name: "定位信标", count: 1, rarity: 3, icon: FuelIcon },
+  { name: "加固板材", count: 22, rarity: 3, icon: CrateIcon },
+  { name: "信号中继器", count: 3, rarity: 3, icon: OreIcon },
+  { name: "密封货箱", count: 2, rarity: 4, icon: CrateIcon },
+  { name: "校准核心", count: 1, rarity: 4, icon: OreIcon },
+  { name: "测绘底图", count: 5, rarity: 4, icon: CrateIcon },
 ] as const;
 
 const selected = ref("合金锭");
@@ -40,7 +61,7 @@ const selected = ref("合金锭");
           :selected="selected === item.name"
           @click="selected = item.name"
         >
-          <span class="gem" :class="`gem--${item.gem}`" />
+          <component :is="item.icon" :size="32" />
         </ItemSlot>
         <!-- 不可用的格子和没有 onClick 的格子方向键走不到 -->
         <ItemSlot
@@ -51,17 +72,26 @@ const selected = ref("合金锭");
           disabled
           @click="() => {}"
         >
-          <span class="gem gem--b" />
+          <FuelIcon :size="32" />
         </ItemSlot>
         <ItemSlot name="未登记的样本" unowned />
       </ItemGrid>
-      <p class="note">// {{ selected }}</p>
+      <p class="hint">
+        <Kbd>←</Kbd>
+        <Kbd>↑</Kbd>
+        <Kbd>↓</Kbd>
+        <Kbd>→</Kbd>
+        <span>移动</span>
+        <Kbd>Enter</Kbd>
+        <span>选中</span>
+        <span class="note">// {{ selected }}</span>
+      </p>
     </section>
   </div>
 </template>
 
 <style scoped>
-.demo { display: grid; gap: 1rem; max-width: 34rem; }
+.demo { display: grid; gap: 1rem; max-width: 28rem; }
 h3 {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
@@ -69,20 +99,18 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
+.hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin-top: 0.75rem;
+  font-size: var(--ef-text-xs);
+  color: var(--ef-ink-secondary);
+}
 .note {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
   color: var(--ef-ink-secondary);
 }
-.gem {
-  display: block;
-  width: 66%;
-  height: 66%;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--ef-neutral-200), var(--ef-neutral-500));
-}
-.gem--0 { background: linear-gradient(135deg, color-mix(in srgb, var(--ef-special) 40%, var(--ef-neutral-0)), var(--ef-special)); }
-.gem--1 { background: linear-gradient(135deg, color-mix(in srgb, var(--ef-data) 40%, var(--ef-neutral-0)), var(--ef-data)); }
-.gem--2 { background: linear-gradient(135deg, color-mix(in srgb, var(--ef-rarity-3) 40%, var(--ef-neutral-0)), var(--ef-rarity-3)); }
-.gem--3 { background: linear-gradient(135deg, color-mix(in srgb, var(--ef-rarity-4) 40%, var(--ef-neutral-0)), var(--ef-rarity-4)); }
 </style>

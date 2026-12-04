@@ -148,10 +148,23 @@ describe("Accordion", () => {
     await nextTick();
     expect(button.attributes("aria-expanded")).toBe("true");
 
-    await button.trigger("keydown", { key: " " });
+    await button.trigger("keyup", { key: " " });
     await nextTick();
     await nextTick();
     expect(button.attributes("aria-expanded")).toBe("false");
+  });
+
+  it("方向键不在标题之间移动焦点", async () => {
+    const wrapper = mount(Accordion, { attachTo: document.body, slots: accordionSlots() });
+    const first = triggerAt(wrapper, 0);
+    const second = triggerAt(wrapper, 1);
+    first.element.focus();
+    await nextTick();
+
+    await first.trigger("keydown", { key: "ArrowDown" });
+    /* 参考不用方向键在标题之间走：焦点留在原处，页面才能正常滚动 */
+    expect(document.activeElement).toBe(first.element);
+    expect(document.activeElement).not.toBe(second.element);
   });
 
   it("禁用的一节点不开；它仍然能被聚焦，读屏读得到", async () => {

@@ -22,7 +22,7 @@ const agree = ref(false);
       <Input v-model="bad" />
     </Field>
 
-    <Field label="已停用的字段" help="这段说明也会变浅。" disabled>
+    <Field label="已停用的字段" help="这段说明也会变浅。" required disabled>
       <Input disabled model-value="不可修改" />
     </Field>
 

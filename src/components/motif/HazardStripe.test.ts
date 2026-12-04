@@ -13,6 +13,14 @@ describe("HazardStripe", () => {
     expect(wrapper.attributes("data-size")).toBe("md");
   });
 
+  it("外部传入 aria-hidden 也不能让装饰层暴露", () => {
+    const wrapper = mount(HazardStripe, {
+      attrs: { "aria-hidden": "false", class: "overlay" },
+    });
+    expect(wrapper.attributes("aria-hidden")).toBe("true");
+    expect(wrapper.classes()).toContain("overlay");
+  });
+
   it("细的一档高 6px", async () => {
     const wrapper = mount(HazardStripe, { props: { size: "sm" } });
     expect(wrapper.classes()).toContain("ef-hazard-stripe--sm");

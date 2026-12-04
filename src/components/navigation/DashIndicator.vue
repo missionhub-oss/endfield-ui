@@ -2,12 +2,21 @@
 /*
  * 进度短横的公开类型。
  */
-export type DashIndicatorProps = {
+import type { HTMLAttributes } from "vue";
+
+/* 组件自己的 props；运行时只声明这些，其余原生 span 属性继续走 attrs。 */
+type DashIndicatorOwnProps = {
   /** 一共几项。 */
   count: number;
   /** 当前是第几项，从 0 起。 */
   index: number;
 };
+
+/*
+ * 公开类型：连同原生 <span> 的属性一起接受，title / data-* / aria-* / role 都有补全。
+ * 默认 role 是 img，和参考一样可以在使用处覆盖。
+ */
+export type DashIndicatorProps = DashIndicatorOwnProps & HTMLAttributes;
 </script>
 
 <script setup lang="ts">
@@ -22,7 +31,7 @@ export type DashIndicatorProps = {
  */
 import { computed, useAttrs } from "vue";
 
-const props = defineProps<DashIndicatorProps>();
+const props = defineProps<DashIndicatorOwnProps>();
 
 defineOptions({ inheritAttrs: false });
 
@@ -45,10 +54,10 @@ const label = computed(
 
 <template>
   <span
-    v-bind="attrs"
     class="ef-dash-indicator"
     role="img"
     :aria-label="label"
+    v-bind="attrs"
   >
     <span
       v-for="position in total"
@@ -63,7 +72,8 @@ const label = computed(
 </template>
 
 <style scoped lang="scss">
-.ef-dash-indicator {
+/* :where 把特异性让给使用方：外部 class / inline style 能覆盖这里的布局与尺寸 */
+:where(.ef-dash-indicator) {
   /* 放不下时各根等比收窄：短横本来就能收，卡住的是这一层自己的最小宽度 */
   display: inline-flex;
   max-width: 100%;
@@ -72,9 +82,9 @@ const label = computed(
   gap: 0.25rem;
 }
 
-.ef-dash-indicator__dash {
+:where(.ef-dash-indicator__dash) {
   width: 1rem;
-  height: 2px;
+  height: 0.125rem;
   flex-shrink: 1;
   background: var(--ef-line-strong);
   transition:
@@ -83,7 +93,7 @@ const label = computed(
 }
 
 /* 当前一根除了换色还加长一倍，不只靠颜色 */
-.ef-dash-indicator__dash.is-current {
+:where(.ef-dash-indicator__dash.is-current) {
   width: 2rem;
   background: var(--ef-accent-ink);
 }

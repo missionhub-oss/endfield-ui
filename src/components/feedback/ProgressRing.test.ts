@@ -1,9 +1,21 @@
 /*
- * ProgressRing 的行为测试：语义、比例、夹值、中心内容与不确定进度。
+ * ProgressRing 的行为测试：语义、比例、夹值、中心内容、不确定进度、
+ * 公开类型与高对比模式。
  */
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import ProgressRing from "./ProgressRing.vue";
+import type { ProgressRingProps } from "./ProgressRing.vue";
+import source from "./ProgressRing.vue?raw";
+
+/* 公开类型要带上原生 div 属性：aria-label / id / 事件都应能直接写 */
+const publicProps: ProgressRingProps = {
+  value: 64,
+  "aria-label": "同步进度",
+  id: "sync-ring",
+  onClick: () => {},
+};
+void publicProps;
 
 describe("ProgressRing", () => {
   it("输出 progressbar 语义与当前值", () => {
@@ -85,5 +97,29 @@ describe("ProgressRing", () => {
     expect(wrapper.attributes("style")).toContain("width: 72px");
     expect(wrapper.attributes("style")).toContain("height: 72px");
     expect(wrapper.find("circle").attributes("stroke-width")).toBe("6");
+  });
+
+  it("高对比模式：轨道 CanvasText 1px，弧 Highlight 保持原线宽", () => {
+    const wrapper = mount(ProgressRing, {
+      props: { value: 25 },
+      attrs: { "aria-label": "进度" },
+    });
+    expect(wrapper.find("circle.ef-progress-ring__track").exists()).toBe(true);
+    expect(wrapper.find("circle.ef-progress-ring__arc").exists()).toBe(true);
+
+    /* jsdom 不解析 scoped SCSS，直接核对样式块里的声明 */
+    expect(source).toContain("@media (forced-colors: active)");
+    const forced = source.slice(
+      source.indexOf("@media (forced-colors: active)"),
+    );
+    const track = forced.match(
+      /\.ef-progress-ring__track\s*\{([^}]*)\}/,
+    )?.[1];
+    const arc = forced.match(/\.ef-progress-ring__arc\s*\{([^}]*)\}/)?.[1];
+
+    expect(track).toContain("stroke: CanvasText");
+    expect(track).toContain("stroke-width: 1px");
+    expect(arc).toContain("stroke: Highlight");
+    expect(arc).not.toContain("stroke-width");
   });
 });

@@ -1,10 +1,13 @@
 <script lang="ts">
-/* 公开类型：尺寸与属性。 */
+import type { HTMLAttributes, VNodeChild } from "vue";
+
+/* 公开类型：尺寸、条目内容与属性。 */
 export type NavigatorSize = "sm" | "md";
 
-export type NavigatorProps = {
-  /** 各条目的名称，按顺序。 */
-  items: string[];
+/* 组件自己的 props；运行时只声明这些，其余原生 div 属性继续走 attrs 透传。 */
+type NavigatorOwnProps = {
+  /** 各条目的名称，按顺序；可以是字符串、数字或任意 VNode。 */
+  items: VNodeChild[];
   /** 受控的当前条目，从 0 起。 */
   index?: number;
   /** 非受控时的初始条目，默认 0。 */
@@ -18,6 +21,14 @@ export type NavigatorProps = {
   /** 读屏听到的当前位置，默认“第 1 项，共 4 项”。 */
   positionLabel?: (position: number, count: number) => string;
 };
+
+/*
+ * 公开类型：连同原生 <div> 的属性一起接受，aria-label / title / data-* / class / style 都有补全。
+ * change 由组件自己发出，从原生属性里去掉，避免和 onChange 混淆。
+ */
+export interface NavigatorProps
+  extends NavigatorOwnProps,
+    /* @vue-ignore */ Omit<HTMLAttributes, "onChange"> {}
 </script>
 
 <script setup lang="ts">
@@ -31,7 +42,7 @@ export type NavigatorProps = {
  * 用 aria-label 说明翻的是什么。两端是白色圆钮，中间是黄色计数 + 条目名；
  * 所有名称叠在同一格里，按最宽的那个定宽，翻动时按钮不跑位。
  */
-import { computed } from "vue";
+import { computed, defineComponent, type PropType } from "vue";
 import { ChevronLeft } from "../../icons/ChevronLeft";
 import { ChevronRight } from "../../icons/ChevronRight";
 import { useControllableState } from "../../composables/useControllableState";
@@ -49,6 +60,20 @@ const emit = defineEmits<{
   "update:index": [index: number];
   change: [index: number];
 }>();
+
+/* 名称既可能是字符串也可能是 VNode；交给一层渲染组件，避免插值把节点转成字符串 */
+const ItemContent = defineComponent({
+  name: "EfNavigatorItemContent",
+  props: {
+    item: {
+      type: null as unknown as PropType<VNodeChild>,
+      required: true,
+    },
+  },
+  setup(itemProps) {
+    return () => itemProps.item;
+  },
+});
 
 const count = computed(() => props.items.length);
 
@@ -123,7 +148,7 @@ const classes = computed(() => [
           :data-current="position === current ? '' : undefined"
           :class="{ 'is-hidden': position !== current }"
         >
-          {{ item }}
+          <ItemContent :item="item" />
         </span>
       </span>
     </div>
@@ -145,7 +170,9 @@ const classes = computed(() => [
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-.ef-navigator {
+/* 根节点和尺寸规则用 :where() 归零特异性：使用方的 .flex / .h-10 / .text-lg
+   才能像参考的 tailwind-merge 一样覆盖内建布局与尺寸 */
+:where(.ef-navigator) {
   display: inline-flex;
   max-width: 100%;
   align-items: center;
@@ -154,18 +181,21 @@ const classes = computed(() => [
   color: var(--ef-ink);
 }
 
-.ef-navigator--sm {
+/* 行高跟参考的 text-sm / text-base 走，不继承 reset 的 1.5 */
+:where(.ef-navigator--sm) {
   height: 2.5rem;
   gap: 0.25rem;
   padding: 0.25rem;
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
 }
 
-.ef-navigator--md {
+:where(.ef-navigator--md) {
   height: 3.5rem;
   gap: 0.5rem;
   padding: 0.5rem;
   font-size: var(--ef-text-base);
+  line-height: 1.6;
 }
 
 .ef-navigator__stage {
@@ -183,6 +213,7 @@ const classes = computed(() => [
   color: var(--ef-accent-ink);
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
+  line-height: 1.25;
   font-weight: 700;
   @include tabular;
 }

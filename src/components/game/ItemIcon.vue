@@ -25,11 +25,17 @@ export interface ItemIconLayers {
 export interface ItemIconImageProps {
   src: string;
   alt: string;
-  className: string;
+  className?: string;
   style?: StyleValue;
-  loading: "lazy" | "eager";
+  /** 主图失败时由适配器调用，渲染和参考的 fallback 相同的内容。 */
+  fallback?: () => unknown;
+  loading?: "lazy" | "eager";
+  /* role 是 Vue 版补充的层标识；参考用 key 区分，不传给 DOM。 */
   role: "background" | "art" | "overlay" | "content" | "mark";
 }
+
+/** 自定义图片渲染器：对应参考的 renderImage。 */
+export type ItemIconImageRenderer = (props: ItemIconImageProps) => unknown;
 
 /** 空图层：合并时当底，避免每个调用点重复写空串。 */
 export const EMPTY_ITEM_ICON_LAYERS: Readonly<Required<ItemIconLayers>> = {
@@ -128,10 +134,14 @@ export function pickItemIconLayers(
  * 图层顺序：背景 → 主体 → 覆盖（screen 混合）→ 瓶内内容（缩到 80/180）→ 角标。
  * 只有主体图带 alt；其余层是装饰，失败就静默消失。主图失败时显示 #fallback。
  *
- * 想接自己的图片组件（懒加载、CDN 适配）时用 #image 插槽；
+ * 想接自己的图片组件（懒加载、CDN 适配）时用 #image 插槽，并显式传 image-slot；
+ * 适配器会拿到 fallback，主图加载失败时由它决定何时显示。
  * 想换主图失败后的样子时用 #fallback。
  */
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, useSlots, watch } from "vue";
+
+/* 原生自定义元素是 light DOM：显式把宿主上的 class/style 绑到内部根节点 */
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -141,7 +151,11 @@ const props = withDefaults(
     alt: string;
     /** 原生 img 的 loading。 */
     loading?: "lazy" | "eager";
-    /** 使用方提供了 #image 插槽时置 true；原生自定义元素里插槽会晚到，所以用显式布尔。 */
+    /**
+     * 使用方确实提供了 #image 适配器时置 true。
+     * 包装层的空转发槽也会让 slots.image 存在，所以不能靠插槽自动判断；
+     * 原生自定义元素里插槽晚到，同样必须显式传 image-slot。
+     */
     imageSlot?: boolean;
   }>(),
   { loading: "lazy", imageSlot: false },
@@ -151,6 +165,14 @@ defineSlots<{
   fallback?: () => unknown;
   image?: (props: ItemIconImageProps) => unknown;
 }>();
+
+const slots = useSlots();
+
+/*
+ * 只认显式 imageSlot：ItemCard / ItemTooltipCard 会无条件转发 #image，
+ * 槽函数始终存在，自动判断会把默认图与回退一起吞掉。
+ */
+const showImageSlot = computed(() => props.imageSlot);
 
 /* 变换类型收窄一次，模板里就不用反复判断脏值 */
 const trans = computed(() => coerceItemIconTrans(props.layers.iconTrans));
@@ -182,6 +204,11 @@ const layerSrc = computed(() => ({
   mark: props.layers.iconMarkUrl ?? "",
 }));
 
+/* 空白地址等同于没有：参考在 ItemImage 里先 trim 再判断 */
+function hasSrc(src: string) {
+  return src.trim().length > 0;
+}
+
 /* 失败按“层”记，不按 URL：同一个 URL 用在两层时互不牵连 */
 const failed = reactive<Record<string, string>>({});
 const layerRoles = ["bg", "art", "overlay", "content", "mark"] as const;
@@ -212,11 +239,11 @@ function markFailed(role: string, src: string) {
 </script>
 
 <template>
-  <span class="ef-composite-item-icon">
+  <span class="ef-composite-item-icon" v-bind="$attrs">
     <!-- 背景：底板、稀有度框一类，不承担语义 -->
-    <template v-if="layerSrc.bg && !hasFailed('bg', layerSrc.bg)">
+    <template v-if="hasSrc(layerSrc.bg) && !hasFailed('bg', layerSrc.bg)">
       <slot
-        v-if="imageSlot"
+        v-if="showImageSlot"
         name="image"
         :src="layerSrc.bg"
         alt=""
@@ -236,20 +263,21 @@ function markFailed(role: string, src: string) {
       />
     </template>
 
-    <!-- 主体：唯一带 alt 的一层；空地址或加载失败都走回退插槽 -->
-    <template v-if="layerSrc.art && !hasFailed('art', layerSrc.art)">
+    <!-- 主体：唯一带 alt 的一层。适配器接管空地址和失败，并拿到 fallback；原生 img 走回退插槽 -->
+    <template v-if="showImageSlot">
       <slot
-        v-if="imageSlot"
         name="image"
         :src="layerSrc.art"
         :alt="alt"
         class-name="ef-composite-item-icon__layer ef-composite-item-icon__art"
         :style="artStyle"
+        :fallback="slots.fallback"
         :loading="loading"
         role="art"
       />
+    </template>
+    <template v-else-if="hasSrc(layerSrc.art) && !hasFailed('art', layerSrc.art)">
       <img
-        v-else
         :src="layerSrc.art"
         :alt="alt"
         class="ef-composite-item-icon__layer ef-composite-item-icon__art"
@@ -265,10 +293,10 @@ function markFailed(role: string, src: string) {
 
     <!-- 覆盖层：screen 混合，叠在主体上 -->
     <template
-      v-if="layerSrc.overlay && !hasFailed('overlay', layerSrc.overlay)"
+      v-if="hasSrc(layerSrc.overlay) && !hasFailed('overlay', layerSrc.overlay)"
     >
       <slot
-        v-if="imageSlot"
+        v-if="showImageSlot"
         name="image"
         :src="layerSrc.overlay"
         alt=""
@@ -292,10 +320,10 @@ function markFailed(role: string, src: string) {
 
     <!-- 瓶内内容：固定缩到 80/180，放在主体之上 -->
     <template
-      v-if="layerSrc.content && !hasFailed('content', layerSrc.content)"
+      v-if="hasSrc(layerSrc.content) && !hasFailed('content', layerSrc.content)"
     >
       <slot
-        v-if="imageSlot"
+        v-if="showImageSlot"
         name="image"
         :src="layerSrc.content"
         alt=""
@@ -318,9 +346,9 @@ function markFailed(role: string, src: string) {
     </template>
 
     <!-- 角标：职业、属性一类，最上层 -->
-    <template v-if="layerSrc.mark && !hasFailed('mark', layerSrc.mark)">
+    <template v-if="hasSrc(layerSrc.mark) && !hasFailed('mark', layerSrc.mark)">
       <slot
-        v-if="imageSlot"
+        v-if="showImageSlot"
         name="image"
         :src="layerSrc.mark"
         alt=""
@@ -350,7 +378,13 @@ function markFailed(role: string, src: string) {
   display: block;
   overflow: hidden;
 }
+</style>
 
+<style lang="scss">
+/*
+ * 图层样式必须保持全局：使用方的 #image 适配器会渲染自己的 <img>，
+ * 那属于使用方模板，scoped 选择器够不到。类名都带组件前缀，不会外溢。
+ */
 .ef-composite-item-icon__layer {
   position: absolute;
   inset: 0;

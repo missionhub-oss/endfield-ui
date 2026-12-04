@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * Viewfinder 演示：准星与读数、压在深色画面上、入场动画。
+ * Viewfinder 演示：默认框架、准星与读数、压在深色画面上、入场动画。
  * 演示页会自动发现这个文件，不需要登记。
  */
 import Viewfinder from "./Viewfinder.vue";
@@ -8,6 +8,15 @@ import Viewfinder from "./Viewfinder.vue";
 
 <template>
   <div class="demo">
+    <section>
+      <h3>默认框架</h3>
+      <!-- 默认 sm、无准星、无读数：只留四角取景框 -->
+      <Viewfinder data-theme="light" class="frame">
+        <div class="scene scene--light" />
+      </Viewfinder>
+      <p class="note">默认 sm、无准星、无读数，只留四角取景框。</p>
+    </section>
+
     <section>
       <h3>准星与读数</h3>
       <!-- 读数写的都是这张占位图的真实信息：画幅、比例、第几组轮廓 -->

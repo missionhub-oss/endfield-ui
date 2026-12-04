@@ -1,10 +1,45 @@
 /*
- * Alert 的行为测试：role、色调、标题与操作、关闭事件、收起后卸载。
+ * Alert 的行为测试：role、色调、标题与操作、关闭事件、收起与中途重开、暴露根节点。
  */
 import { mount } from "@vue/test-utils";
 import { nextTick } from "vue";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import Alert from "./Alert.vue";
+
+async function flush() {
+  await nextTick();
+  await nextTick();
+}
+
+/* jsdom 不跑过渡：给根节点挂一条不会自己结束的动画，手动放行 */
+function stubAnimations() {
+  let release!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const animation = {
+    effect: { getComputedTiming: () => ({ iterations: 1 }) },
+    finished,
+  } as unknown as Animation;
+
+  const proto = Element.prototype as unknown as {
+    getAnimations?: () => Animation[];
+  };
+  const original = proto.getAnimations;
+  proto.getAnimations = () => [animation];
+
+  return {
+    async release() {
+      release();
+      await finished;
+      await flush();
+    },
+    restore() {
+      if (original) proto.getAnimations = original;
+      else Reflect.deleteProperty(proto, "getAnimations");
+    },
+  };
+}
 
 describe("Alert", () => {
   it("info 与 success 是 status，warning 与 danger 是 alert", async () => {
@@ -51,13 +86,19 @@ describe("Alert", () => {
     expect(wrapper.find("button").text()).toBe("重试");
   });
 
-  it("传了 closable 才有关闭钮，点击时抛出 close", async () => {
+  it("传了 @close 或 closable 才有关闭钮，点击时抛出 close", async () => {
     const wrapper = mount(Alert, { slots: { default: "内容" } });
     expect(wrapper.find("button").exists()).toBe(false);
 
     await wrapper.setProps({ closable: true });
     await wrapper.find("button").trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
+
+    const listened = mount(Alert, {
+      attrs: { onClose: vi.fn() },
+      slots: { default: "内容" },
+    });
+    expect(listened.find("button").exists()).toBe(true);
   });
 
   it("open 一开始就是假的：什么都不渲染；置真就在", async () => {
@@ -78,5 +119,67 @@ describe("Alert", () => {
     await nextTick();
     expect(wrapper.find('[role="status"]').exists()).toBe(false);
     expect(wrapper.emitted("exited")).toHaveLength(1);
+  });
+
+  it("收起中：inert、高度与透明度归零，收完才卸载并抛出 exited", async () => {
+    const motion = stubAnimations();
+    try {
+      const wrapper = mount(Alert, { props: { open: true }, slots: { default: "内容" } });
+      const root = wrapper.element as HTMLElement;
+
+      await wrapper.setProps({ open: false });
+      await flush();
+
+      expect(wrapper.find('[role="status"]').exists()).toBe(true);
+      expect(root.hasAttribute("inert")).toBe(true);
+      expect(root.hasAttribute("aria-hidden")).toBe(false);
+      expect(root.classList.contains("is-leaving")).toBe(true);
+      expect(root.style.height).toBe("0px");
+      expect(root.style.opacity).toBe("0");
+      expect(wrapper.emitted("exited")).toBeUndefined();
+
+      await motion.release();
+      expect(wrapper.find('[role="status"]').exists()).toBe(false);
+      expect(wrapper.emitted("exited")).toHaveLength(1);
+    } finally {
+      motion.restore();
+    }
+  });
+
+  it("收到一半又打开：样式与 inert 撤销，不卸载", async () => {
+    const motion = stubAnimations();
+    try {
+      const wrapper = mount(Alert, {
+        props: { open: true },
+        attrs: { style: "margin-bottom: 8px" },
+        slots: { default: "内容" },
+      });
+      const root = wrapper.element as HTMLElement;
+
+      await wrapper.setProps({ open: false });
+      await flush();
+      expect(root.style.marginBottom).toBe("0px");
+
+      await wrapper.setProps({ open: true });
+      await flush();
+
+      expect(wrapper.find('[role="status"]').exists()).toBe(true);
+      expect(root.hasAttribute("inert")).toBe(false);
+      expect(root.classList.contains("is-leaving")).toBe(false);
+      expect(root.style.height).toBe("");
+      expect(root.style.opacity).toBe("");
+      expect(root.style.marginBottom).toBe("8px");
+
+      await motion.release();
+      expect(wrapper.find('[role="status"]').exists()).toBe(true);
+      expect(wrapper.emitted("exited")).toBeUndefined();
+    } finally {
+      motion.restore();
+    }
+  });
+
+  it("把根节点露出来", () => {
+    const wrapper = mount(Alert, { slots: { default: "内容" } });
+    expect((wrapper.vm as unknown as { root: HTMLElement }).root).toBe(wrapper.element);
   });
 });

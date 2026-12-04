@@ -14,12 +14,20 @@ export type AlertTone = "info" | "success" | "warning" | "danger";
  *     <template #action><Button variant="text" size="sm">查看</Button></template>
  *     代号不能为空。
  *   </Alert>
- *   <Alert closable @close="open = false">新的勘探路线建议已开放征集。</Alert>
+ *   <Alert @close="open = false">新的勘探路线建议已开放征集。</Alert>
  *
- * tone 只点在左缘色条和图标上，底色保持中性。传了 closable 才出现关闭钮；
+ * tone 只点在左缘色条和图标上，底色保持中性。传了 @close（或显式 closable）就出现关闭钮；
  * 关闭只是事件，显示与否由使用方决定：把 :open 交给提示条就会先收起再卸载。
  */
-import { computed, nextTick, onBeforeUnmount, ref, useAttrs, watch } from "vue";
+import {
+  computed,
+  getCurrentInstance,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  useAttrs,
+  watch,
+} from "vue";
 import { Close } from "../../icons/Close";
 import { StatusDanger } from "../../icons/StatusDanger";
 import { StatusInfo } from "../../icons/StatusInfo";
@@ -38,7 +46,7 @@ const props = withDefaults(
     closeLabel?: string;
     /** 置为 false 时先收起、淡出，再卸载。默认 true。 */
     open?: boolean;
-    /** 传了才出现关闭钮。 */
+    /** 显式显示关闭钮；监听 @close 也会显示。 */
     closable?: boolean;
     /** 替换默认图标；传 null 去掉。 */
     icon?: Component | null;
@@ -54,6 +62,10 @@ const emit = defineEmits<{
 }>();
 
 const attrs = useAttrs();
+
+/* @close 的监听器在 emits 里声明，仍然留在 vnode.props 上；有它就显示关闭钮 */
+const instance = getCurrentInstance();
+const hasClose = !!instance?.vnode.props?.onClose;
 
 /* class 单独合；其余属性（id、data-*、role…）落到根上 */
 const rootAttrs = computed(() => {
@@ -183,6 +195,9 @@ onBeforeUnmount(() => {
   cancelWait?.();
   undoLeave?.();
 });
+
+/* Vue 的模板 ref 拿到的是组件实例，把根节点单独露出来 */
+defineExpose({ root });
 </script>
 
 <template>
@@ -198,7 +213,6 @@ onBeforeUnmount(() => {
       $attrs.class,
     ]"
     :inert="leaving || undefined"
-    :aria-hidden="leaving || undefined"
     v-bind="rootAttrs"
   >
     <span aria-hidden="true" class="ef-alert__icon">
@@ -221,7 +235,7 @@ onBeforeUnmount(() => {
     </div>
 
     <button
-      v-if="closable"
+      v-if="closable || hasClose"
       type="button"
       :aria-label="closeLabel"
       class="ef-alert__close"
@@ -243,6 +257,7 @@ onBeforeUnmount(() => {
   border-left: 4px solid var(--ef-line);
   background: var(--ef-surface-raised);
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   color: var(--ef-ink);
 }
 

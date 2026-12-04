@@ -27,7 +27,10 @@ const props = withDefaults(
 const classes = computed(() => [
   "ef-button-group",
   `ef-button-group--${props.orientation}`,
-  `ef-button-group--align-${props.align}`,
+  // 参考竖排分支不读取 align，只保留横排的左右对齐。
+  ...(props.orientation === "horizontal"
+    ? [`ef-button-group--align-${props.align}`]
+    : []),
   `ef-button-group--gap-${props.gap}`,
 ]);
 </script>
@@ -41,6 +44,10 @@ const classes = computed(() => [
 <style scoped lang="scss">
 .ef-button-group {
   display: flex;
+}
+
+/* 横排才换行并纵向居中，参考的竖排分支保持默认 nowrap。 */
+.ef-button-group--horizontal {
   flex-wrap: wrap;
   align-items: center;
 }

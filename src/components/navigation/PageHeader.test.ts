@@ -70,6 +70,20 @@ describe("PageHeader", () => {
     expect(wrapper.get(".ef-page-header__back").text()).toBe("");
   });
 
+  it("breadcrumb 属性在没有插槽时直接显示", () => {
+    const wrapper = createHeader({ breadcrumb: "站点 / 档案" });
+    expect(wrapper.text()).toContain("站点 / 档案");
+  });
+
+  it("原生属性照常落到 header 上", () => {
+    const wrapper = mount(PageHeader, {
+      props: { title: "档案" },
+      attrs: { id: "page", "aria-label": "档案页" },
+    });
+    expect(wrapper.attributes("id")).toBe("page");
+    expect(wrapper.attributes("aria-label")).toBe("档案页");
+  });
+
   it("divider 加一条底线；sticky 吸顶并自带实底和底线", async () => {
     const wrapper = createHeader({ divider: true });
     expect(wrapper.classes()).toContain("ef-page-header--divider");
@@ -105,6 +119,20 @@ describe("PageHeader", () => {
 
   it("入场：没有微文字行时从标题起", () => {
     const wrapper = createHeader({ description: "按站点和月份归档。" });
+    expect(wrapper.get("h1").classes()).not.toContain(
+      "ef-page-header__enter--delay-1",
+    );
+    expect(wrapper.get(".ef-page-header__description").classes()).toContain(
+      "ef-page-header__enter--delay-1",
+    );
+  });
+
+  it("入场：meta 是空字符串时也当作没有，标题不延迟", () => {
+    const wrapper = createHeader({
+      meta: "",
+      description: "按站点和月份归档。",
+    });
+    expect(wrapper.get(".ef-page-header__meta").text()).toBe("");
     expect(wrapper.get("h1").classes()).not.toContain(
       "ef-page-header__enter--delay-1",
     );

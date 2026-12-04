@@ -57,7 +57,7 @@ import { ToolbarRoot } from "reka-ui";
 const props = withDefaults(
   defineProps<{
     /** 这条工具栏管什么，例如“表格工具”。必填，写成 aria-label。 */
-    ariaLabel?: string;
+    ariaLabel: string;
     /** 带子高 32 / 40px（里面的钮 28 / 36px），默认 md。触屏用 md。 */
     size?: ToolbarSize;
     /** sunken 凹陷的底（默认）；outline 四边描边，放在凹陷底色的区域里时用。 */

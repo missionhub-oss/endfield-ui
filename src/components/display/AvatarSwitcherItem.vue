@@ -13,6 +13,9 @@ import { computed, inject, onBeforeUnmount, reactive, watch } from "vue";
 import { avatarSwitcherKey } from "./AvatarSwitcher.vue";
 import Avatar from "./Avatar.vue";
 
+/* label 上的其余属性（class/style、data-* 和 aria-*）显式落到根节点，和参考里的 {...props} 一致 */
+defineOptions({ inheritAttrs: false });
+
 const props = withDefaults(
   defineProps<{
     value: string;
@@ -50,6 +53,7 @@ const avatarSize = computed(() => context.size.value);
 
 <template>
   <label
+    v-bind="$attrs"
     class="ef-avatar-switcher-item"
     :data-current="checked ? '' : undefined"
     :data-disabled="disabled ? '' : undefined"

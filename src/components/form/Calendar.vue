@@ -158,7 +158,9 @@ watch(
     const start = committed.value?.[0] ?? null;
     if (start === null) return;
     focused.value = start;
-    setMonth(monthOf(start));
+    // 还是同一个月就不重复通知：参考的受控钩子对等值直接短路
+    const nextMonth = monthOf(start);
+    if (nextMonth !== month.value) setMonth(nextMonth);
   },
 );
 
@@ -266,6 +268,9 @@ function focusDate(date: string) {
 
 function commit(next: string | DateRange) {
   lastKey.value = keyOf(next); // 自己选的不算“外面换值”
+  // 参考的受控钩子用 Object.is 短路：单日再点同一天不算新选择；
+  // 范围每次都是 orderDates 生成的新数组，即使内容相同也要通知（DateRangePicker 靠 change 关面板）
+  if (typeof next === "string" && next === value.value) return;
   setValue(next);
 }
 
@@ -498,7 +503,6 @@ const anchorNote = computed(() => {
   border-radius: var(--ef-radius-sm);
   background: var(--ef-surface-sunken);
   color: var(--ef-ink-secondary);
-  cursor: pointer;
   transition: background-color var(--ef-duration-fast) var(--ef-ease-standard),
     color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring;
@@ -529,6 +533,15 @@ const anchorNote = computed(() => {
 
   @media (forced-colors: active) {
     border: 1px solid ButtonText;
+
+    /* 禁用的翻月钮跟可用态区分开：和 IconButton 的禁用态一样用系统灰字色 */
+    &:disabled {
+      border-color: GrayText;
+    }
+    /* 32px 的点击区加上 1px 的线后从里沿起算，多补 1px 才还是 40px */
+    &::after {
+      inset: -5px;
+    }
   }
 }
 
@@ -544,6 +557,8 @@ const anchorNote = computed(() => {
   line-height: 1.25;
   font-weight: 400;
   color: var(--ef-ink-tertiary);
+  /* 重置把 th 的 UA 居中改成了继承；这里恢复表头居中，和日期列对齐 */
+  text-align: center;
 }
 
 .ef-calendar__cell {
@@ -559,13 +574,13 @@ const anchorNote = computed(() => {
   align-items: center;
   justify-content: center;
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--ef-ink);
   font-family: var(--ef-font-tech);
   line-height: 1.4;
   font-size: var(--ef-text-sm);
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
   transition: background-color var(--ef-duration-fast) var(--ef-ease-standard),
     color var(--ef-duration-fast) var(--ef-ease-standard);
 
@@ -642,7 +657,7 @@ const anchorNote = computed(() => {
 }
 
 .ef-calendar__body[data-turn] {
-  animation: ef-calendar-shift-in var(--ef-duration-base) var(--ef-ease-exit);
+  animation: ef-calendar-shift-in var(--ef-duration-base) var(--ef-ease-exit) both;
 }
 .ef-calendar__body[data-turn="next"] {
   --shift-x: 0.5rem;

@@ -1,10 +1,12 @@
 <script lang="ts">
+import type { HTMLAttributes } from "vue";
+
 /*
  * 页头的公开类型。
  */
 export type PageHeaderLevel = 1 | 2 | 3;
 
-export type PageHeaderProps = {
+interface PageHeaderOwnProps {
   /** 页面的标题。也可以用 #title 插槽。 */
   title?: string;
   /** 标题的层级，默认 1（<h1>）。页头用在抽屉、分栏里时改小。 */
@@ -13,13 +15,23 @@ export type PageHeaderProps = {
   meta?: string;
   /** 标题下面的一段说明。 */
   description?: string;
+  /** 最上面的层级路径；纯文本快捷方式，富内容用 #breadcrumb 插槽。 */
+  breadcrumb?: string;
   /** 底下加一条分隔线。 */
   divider?: boolean;
   /** 吸在滚动容器的顶上，带实底和底下那条线。 */
   sticky?: boolean;
   /** 挂上时播放一次入场；sticky 时不播。 */
   animate?: boolean;
-};
+}
+
+/*
+ * 原生 header 属性放在被忽略的基类型里：编译后只有业务 prop 生成运行时声明，
+ * id、aria-*、data-* 等仍走 attrs 透传，同时类型消费方可以安全地写它们。
+ */
+export interface PageHeaderProps
+  extends PageHeaderOwnProps,
+    /* @vue-ignore */ HTMLAttributes {}
 </script>
 
 <script setup lang="ts">
@@ -37,7 +49,7 @@ export type PageHeaderProps = {
  *   </PageHeader>
  *
  * 槽位：
- *   #breadcrumb  最上面的层级路径（本库不在这里 import 面包屑）
+ *   #breadcrumb  最上面的层级路径（本库不在这里 import 面包屑）；纯文本也可以用 breadcrumb 属性
  *   #meta / #title / #description  对应三行字，插槽优先
  *   #back        标题左边的返回，通常放 PageHeaderBack
  *   #actions     右边的行动区
@@ -54,9 +66,8 @@ const props = withDefaults(defineProps<PageHeaderProps>(), {
 
 const slots = useSlots();
 
-const hasMeta = computed(
-  () => props.meta !== undefined || Boolean(slots.meta),
-);
+/* 空字符串按没有算：参考用 meta ? 判断，空行不推后标题和说明的入场 */
+const hasMeta = computed(() => Boolean(props.meta) || Boolean(slots.meta));
 
 const headingTag = computed(() => `h${props.level}` as const);
 
@@ -89,7 +100,7 @@ const descriptionClass = computed(() => ({
     ]"
     :data-sticky="sticky ? '' : undefined"
   >
-    <slot name="breadcrumb" />
+    <slot name="breadcrumb"><template v-if="breadcrumb !== undefined">{{ breadcrumb }}</template></slot>
 
     <div class="ef-page-header__content">
       <p :class="['ef-page-header__meta', metaClass]"><slot name="meta"><template v-if="meta !== undefined">{{ meta }}</template></slot></p>
@@ -131,14 +142,21 @@ const descriptionClass = computed(() => ({
   padding-bottom: 1.5rem;
 }
 
-/* 吸顶时带实底和底线；top 由使用方用 --ef-page-header-top 改 */
+/* 吸顶时带实底和底线；top 默认 0，可以用 class 或 --ef-page-header-top 改 */
 .ef-page-header--sticky {
   position: sticky;
-  top: var(--ef-page-header-top, 0);
   z-index: var(--ef-z-float);
   border-bottom: 1px solid var(--ef-line);
   background: var(--ef-surface);
   padding-block: 1rem;
+}
+
+/*
+ * top 用 :where 把特异性降到 0：消费方的 `.top-14` 无论加载顺序都能覆盖，
+ * 和参考用 className 改 top 的用法对齐；也可以设置 --ef-page-header-top。
+ */
+:where(.ef-page-header--sticky) {
+  top: var(--ef-page-header-top, 0);
 }
 
 /* --- 三行字与标题行 ------------------------------------------------ */
@@ -152,6 +170,9 @@ const descriptionClass = computed(() => ({
 .ef-page-header__meta {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
+  /* 参考 text-xs 的行高 1.25；数字用等宽字形，条数变化时不抖 */
+  line-height: 1.25;
+  font-feature-settings: "tnum" 1;
   color: var(--ef-ink-secondary);
 }
 
@@ -198,6 +219,8 @@ const descriptionClass = computed(() => ({
 .ef-page-header__description {
   max-width: 65ch;
   font-size: var(--ef-text-sm);
+  /* 参考 text-sm 的行高 1.4，多行说明比全局 1.5 紧一点 */
+  line-height: 1.4;
   color: var(--ef-ink-secondary);
 }
 

@@ -25,7 +25,7 @@ export type FlyoutBarItemProps = {
 </script>
 
 <script setup lang="ts">
-import { computed, inject, type Component } from "vue";
+import { computed, inject, ref, type Component } from "vue";
 import { RovingFocusItem as RekaRovingFocusItem } from "reka-ui";
 import { FLYOUT_CONTEXT_KEY } from "./overlay-style";
 
@@ -44,21 +44,50 @@ const flyout = inject(FLYOUT_CONTEXT_KEY, null);
 const isLink = computed(() => props.href !== undefined || props.as !== undefined);
 const tag = computed(() => props.as ?? (props.href !== undefined ? "a" : "button"));
 const shouldClose = computed(() => props.closeOnClick ?? !isLink.value);
-const ariaLabel = computed(() => props["aria-label"]);
+
+/* defineProps 里的 "aria-label" 在运行时是 camelCase 的 ariaLabel */
+const ariaLabel = computed(
+  () => (props as unknown as { ariaLabel?: string }).ariaLabel,
+);
+
+/* Reka 的 RovingFocus 只挪焦点，不写 data-highlighted；这里补上悬停/聚焦的高亮态 */
+const hovered = ref(false);
+const focused = ref(false);
+const highlighted = computed(
+  () => !props.disabled && (hovered.value || focused.value),
+);
+
+function onPointerEnter() {
+  if (!props.disabled) hovered.value = true;
+}
+
+function onPointerLeave() {
+  hovered.value = false;
+}
+
+function onFocus() {
+  if (!props.disabled) focused.value = true;
+}
+
+function onBlur() {
+  focused.value = false;
+}
+
+/* 禁用项仍留在焦点顺序里；点击在捕获阶段拦下，消费者的 @click 也不会执行 */
+function onClickCapture(event: MouseEvent) {
+  if (!props.disabled) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
 
 function onClick(event: MouseEvent) {
-  if (props.disabled) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    return;
-  }
   emit("select", event);
   if (shouldClose.value) flyout?.close();
 }
 </script>
 
 <template>
-  <RekaRovingFocusItem as-child :focusable="!disabled">
+  <RekaRovingFocusItem as-child>
     <component
       :is="tag"
       v-bind="$attrs"
@@ -67,12 +96,17 @@ function onClick(event: MouseEvent) {
       :aria-label="ariaLabel"
       :aria-disabled="disabled || undefined"
       :data-disabled="disabled ? '' : undefined"
-      :href="tag === 'a' && !disabled ? href : undefined"
-      :target="tag === 'a' ? target : undefined"
-      :rel="tag === 'a' ? rel : undefined"
+      :data-highlighted="highlighted ? '' : undefined"
+      :href="isLink && !disabled ? href : undefined"
+      :target="isLink ? target : undefined"
+      :rel="isLink ? rel : undefined"
       :type="tag === 'button' ? 'button' : undefined"
-      :disabled="tag === 'button' ? disabled : undefined"
+      @click.capture="onClickCapture"
       @click="onClick"
+      @pointerenter="onPointerEnter"
+      @pointerleave="onPointerLeave"
+      @focus="onFocus"
+      @blur="onBlur"
     >
       <slot />
     </component>
@@ -84,5 +118,8 @@ function onClick(event: MouseEvent) {
 
 .ef-flyout-item {
   @include flyout-item;
+
+  /* 参考的 text-sm 是 .875rem/1.4；共享 reset 的 1.5 会让换行项更高 */
+  line-height: 1.4;
 }
 </style>

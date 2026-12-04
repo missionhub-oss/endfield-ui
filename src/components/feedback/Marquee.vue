@@ -12,23 +12,43 @@
  * 用在巨字和过长的单行文字上；系统开启“减少动态效果”时静止在起点。
  * 纯装饰的巨字给它加 aria-hidden；会动的内容要给一个停下来的办法（paused）。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type HTMLAttributes,
+} from "vue";
 
-const props = withDefaults(
-  defineProps<{
-    /** 走完一程的秒数，默认 20。内容越长给得越大。 */
-    duration?: number;
-    /** 首尾两份内容之间的间隔，任意 CSS 长度，默认 `2rem`。 */
-    gap?: string;
-    /** 鼠标悬停或焦点落到里面时暂停，默认开。 */
-    pauseOnHover?: boolean;
-    /** 由使用方控制的暂停。 */
-    paused?: boolean;
-    /** 只在内容放不下时才动；放得下就是一行普通的文字。 */
-    overflowOnly?: boolean;
-  }>(),
-  { duration: 20, gap: "2rem", pauseOnHover: true, paused: false, overflowOnly: false },
-);
+/*
+ * 业务 prop 单独成一层，原生 div 属性放在被忽略的基类型里：
+ * 编译后只有业务 prop 会生成运行时声明，aria-*、id、data-* 等仍走 attrs 透传。
+ */
+interface MarqueeOwnProps {
+  /** 走完一程的秒数，默认 20。内容越长给得越大。 */
+  duration?: number;
+  /** 首尾两份内容之间的间隔，任意 CSS 长度，默认 `2rem`。 */
+  gap?: string;
+  /** 鼠标悬停或焦点落到里面时暂停，默认开。 */
+  pauseOnHover?: boolean;
+  /** 由使用方控制的暂停。 */
+  paused?: boolean;
+  /** 只在内容放不下时才动；放得下就是一行普通的文字。 */
+  overflowOnly?: boolean;
+}
+
+interface MarqueeProps
+  extends MarqueeOwnProps,
+    /* @vue-ignore */ HTMLAttributes {}
+
+const props = withDefaults(defineProps<MarqueeProps>(), {
+  duration: 20,
+  gap: "2rem",
+  pauseOnHover: true,
+  paused: false,
+  overflowOnly: false,
+});
 
 const root = ref<HTMLElement | null>(null);
 const copy = ref<HTMLElement | null>(null);
@@ -119,9 +139,9 @@ onBeforeUnmount(() => observer?.disconnect());
   animation: ef-marquee 20s linear infinite;
 }
 
-/* 悬停或键盘焦点落到里面时暂停 */
+/* 悬停时暂停；根自身或内部任一元素获得焦点时也暂停 */
 .ef-marquee:hover .ef-marquee__track.is-pausable,
-.ef-marquee .ef-marquee__track.is-pausable:focus-within,
+.ef-marquee:focus-within .ef-marquee__track.is-pausable,
 .ef-marquee__track.is-paused {
   animation-play-state: paused;
 }

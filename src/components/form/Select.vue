@@ -2,24 +2,26 @@
 /*
  * Select 的公开类型。
  *
- * label 用字符串：触发器在面板没打开时也要靠 items 找到当前项的文字，
- * 富文本标签请改用自定义 items 之外的 SelectItem 插槽。
+ * label 和 placeholder 可以是文字、组件或任意节点：图标、富文本都能直接进来，
+ * 触发器会按原样渲染。触发器在面板没打开时也要靠 items 找到当前项。
  */
+import type { Component, FunctionalComponent, VNodeChild } from "vue";
+
 export type SelectSize = "sm" | "md" | "lg";
 export type SelectVariant = "sunken" | "outline";
 export type SelectPanelVariant = "plain" | "strong";
 
 export type SelectOption = {
   value: string;
-  label: string;
+  label: VNodeChild | Component;
   disabled?: boolean;
 };
 
 type SelectBaseProps = {
   /** 全部选项。自定义面板时也要传，触发器靠它显示当前项。 */
   items: readonly SelectOption[];
-  /** 什么都没选时显示的文字。 */
-  placeholder?: string;
+  /** 什么都没选时显示的文字、节点或组件。 */
+  placeholder?: VNodeChild | Component;
   /** 表单字段名：选中的值随表单提交。 */
   name?: string;
   variant?: SelectVariant;
@@ -63,8 +65,18 @@ export type SelectProps = SelectSingleProps | SelectMultipleProps;
  *
  * 选项只有两三个、又该一眼看到时，用页签或单选按钮，不用它。
  * 需要自己分组时把默认内容换成 SelectGroup / SelectItem / SelectSeparator。
+ * 需要测量或聚焦触发按钮时，组件实例暴露 `trigger`（真实的 button 元素）。
  */
-import { computed, onMounted, provide, ref, useAttrs } from "vue";
+import {
+  Fragment,
+  computed,
+  h,
+  isVNode,
+  provide,
+  ref,
+  useAttrs,
+  type ComponentPublicInstance,
+} from "vue";
 import {
   SelectContent,
   SelectIcon,
@@ -77,6 +89,7 @@ import { StatusDanger } from "../../icons/StatusDanger";
 import { TriangleRight } from "../../icons/TriangleRight";
 import { useFieldControl } from "../../composables/useField";
 import { useControllableState } from "../../composables/useControllableState";
+import { elementOf, useOverlayScope } from "../overlay/overlay-style";
 import SelectItem, {
   SELECT_MULTIPLE_KEY,
   SELECT_PANEL_KEY,
@@ -87,7 +100,7 @@ defineOptions({ inheritAttrs: false });
 const props = withDefaults(
   defineProps<{
     items: readonly SelectOption[];
-    placeholder?: string;
+    placeholder?: VNodeChild | Component;
     name?: string;
     variant?: SelectVariant;
     size?: SelectSize;
@@ -154,9 +167,17 @@ const singleOption = computed(() =>
   props.multiple ? undefined : selectedOptions.value[0],
 );
 
-const joinedLabel = computed(() =>
-  selectedOptions.value.map((item) => item.label).join("、"),
-);
+/* 文字直接输出；组件、VNode 或数组都按原样渲染，不产生额外 DOM */
+const LabelContent: FunctionalComponent<{
+  content: VNodeChild | Component;
+}> = ({ content }) => {
+  if (typeof content === "function") return h(content);
+  if (isVNode(content)) return content;
+  if (content && typeof content === "object" && !Array.isArray(content)) {
+    return h(content as Component);
+  }
+  return Array.isArray(content) ? h(Fragment, null, content) : content;
+};
 
 /* Reka 单选要 string 或 undefined，多选要数组 */
 const rootModel = computed<string | string[] | undefined>(() =>
@@ -183,16 +204,19 @@ const triggerAttrs = computed(() => {
   return rest;
 });
 
-const boxRef = ref<HTMLElement>();
-const panelTheme = ref<string>();
+const boxRef = ref<HTMLElement | null>(null);
+const triggerRef = ref<ComponentPublicInstance | null>(null);
 
-/* Portal 到 body 会丢掉局部主题；打开前把触发器所在主题抄到面板上 */
-function syncPanelTheme() {
-  const themed = boxRef.value?.closest("[data-theme]");
-  panelTheme.value = themed?.getAttribute("data-theme") ?? undefined;
-}
+/* 浮层到 body 下会离开局部主题/符号开关；每次打开前按触发器所在位置重新取 */
+const anchor = computed(() => boxRef.value);
+const {
+  theme: panelTheme,
+  choice: panelChoice,
+  sync: syncPanelScope,
+} = useOverlayScope(anchor);
 
-onMounted(syncPanelTheme);
+/* 外部测量或聚焦触发按钮时用真正的 button，而不是组件实例 */
+defineExpose({ trigger: computed(() => elementOf(triggerRef.value)) });
 
 const panelThemeAttr = computed(() =>
   props.panelVariant === "strong" ? "dark" : panelTheme.value,
@@ -208,7 +232,7 @@ function onModelUpdate(next: string | string[] | undefined) {
 }
 
 function onOpenUpdate(next: boolean) {
-  if (next) syncPanelTheme();
+  if (next) syncPanelScope();
   emit("update:open", next);
 }
 
@@ -238,6 +262,7 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
       :data-disabled="control.disabled.value ? '' : undefined"
     >
       <SelectTrigger
+        ref="triggerRef"
         v-bind="triggerAttrs"
         :id="control.id.value"
         :aria-invalid="control.invalid.value || undefined"
@@ -249,19 +274,31 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
           <slot name="value" :selected="selectedOptions">
             <template v-if="multiple">
               <span v-if="selectedOptions.length" class="ef-select__joined">
-                <span class="ef-select__joined-labels">{{ joinedLabel }}</span>
+                <span class="ef-select__joined-labels">
+                  <template
+                    v-for="(option, index) in selectedOptions"
+                    :key="option.value"
+                  >
+                    <template v-if="index > 0">、</template>
+                    <LabelContent :content="option.label" />
+                  </template>
+                </span>
                 <!-- 名字放不下会被截断，计数不会：至少知道一共选了几项 -->
                 <span v-if="selectedOptions.length > 1" class="ef-select__count">
                   {{ selectedOptions.length }} 项
                 </span>
               </span>
-              <span v-else class="ef-select__placeholder">{{ placeholder }}</span>
+              <span v-else class="ef-select__placeholder">
+                <LabelContent :content="placeholder" />
+              </span>
             </template>
             <template v-else>
               <span v-if="singleOption" class="ef-select__joined-labels">
-                {{ singleOption.label }}
+                <LabelContent :content="singleOption.label" />
               </span>
-              <span v-else class="ef-select__placeholder">{{ placeholder }}</span>
+              <span v-else class="ef-select__placeholder">
+                <LabelContent :content="placeholder" />
+              </span>
             </template>
           </slot>
         </span>
@@ -283,11 +320,12 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
         class="ef-select__panel"
         :data-theme="panelThemeAttr"
         :data-variant="panelVariant"
+        :data-choice="panelChoice"
+        :aria-multiselectable="multiple ? 'true' : undefined"
         position="popper"
         side="bottom"
         align="start"
         :side-offset="4"
-        :body-lock="false"
       >
         <SelectViewport class="ef-select__viewport">
           <!-- 默认内容：slot 没给时才用 items 自动生成；给了就用调用方的分组结构 -->
@@ -298,7 +336,7 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
               :value="item.value"
               :disabled="item.disabled"
             >
-              {{ item.label }}
+              <LabelContent :content="item.label" />
             </SelectItem>
           </slot>
         </SelectViewport>
@@ -387,11 +425,15 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
   transition-timing-function: var(--ef-ease-exit);
 }
 
-/* 悬停只在没有聚焦时生效，否则会盖掉聚焦的墨线 */
-.ef-select__box--sunken:hover:not(:focus-within) {
+/* 悬停只在没有聚焦、错误和禁用时生效，否则会盖掉聚焦墨线或状态边线 */
+.ef-select__box--sunken:hover:not(:focus-within):not([data-invalid]):not(
+    [data-disabled]
+  ) {
   border-bottom-color: var(--ef-ink-secondary);
 }
-.ef-select__box--outline:hover:not(:focus-within) {
+.ef-select__box--outline:hover:not(:focus-within):not([data-invalid]):not(
+    [data-disabled]
+  ) {
   border-color: var(--ef-ink-secondary);
 }
 
@@ -403,6 +445,8 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
   color: var(--ef-ink-disabled);
 }
 
+/* 错误和禁用态不画聚焦墨线：状态边线自己说事 */
+.ef-select__box[data-invalid]::before,
 .ef-select__box[data-disabled]::before { display: none; }
 
 /* --- 触发器内部 ---------------------------------------------------- */
@@ -457,7 +501,14 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
   @include tabular;
 }
 
-.ef-select__placeholder { color: var(--ef-ink-tertiary); }
+.ef-select__placeholder {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--ef-ink-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .ef-select__box[data-disabled] .ef-select__placeholder,
 .ef-select__box[data-disabled] .ef-select__count {
@@ -482,6 +533,9 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
 
 /* --- 面板：1px 边、柔光、左上角一截行动黄 -------------------------- */
 .ef-select__panel {
+  --ef-select-shift-x: 0px;
+  --ef-select-shift-y: calc(var(--ef-motion-shift) * -1);
+
   position: relative;
   z-index: var(--ef-z-overlay);
   min-width: var(--reka-popper-anchor-width, 10rem);
@@ -493,11 +547,30 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
   box-shadow: var(--ef-shadow-sm);
   outline: none;
   transform-origin: var(--reka-popper-transform-origin, top left);
-  animation: ef-select-panel-in var(--ef-duration-base) var(--ef-ease-exit);
+}
+
+/* 面板在哪一侧，就从哪一侧挪过来 4px */
+.ef-select__panel[data-side="top"] {
+  --ef-select-shift-y: var(--ef-motion-shift);
+}
+
+.ef-select__panel[data-side="left"] {
+  --ef-select-shift-x: var(--ef-motion-shift);
+}
+
+.ef-select__panel[data-side="right"] {
+  --ef-select-shift-x: calc(var(--ef-motion-shift) * -1);
+}
+
+/* 进场：淡入 200ms；位移 300ms，和顶部黄条同一拍。退场只淡出 */
+.ef-select__panel[data-state="open"] {
+  animation:
+    ef-select-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
+    ef-select-shift-in var(--ef-duration-base) var(--ef-ease-exit);
 }
 
 .ef-select__panel[data-state="closed"] {
-  animation: ef-select-panel-out var(--ef-duration-fast) var(--ef-ease-standard)
+  animation: ef-select-fade-out var(--ef-duration-fast) var(--ef-ease-standard)
     forwards;
 }
 
@@ -522,10 +595,12 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
     28px 3px,
     0 3px
   );
-  transition: scale var(--ef-duration-base) var(--ef-ease-exit);
 }
 
-.ef-select__panel[data-state="closed"]::before { scale: 0 1; }
+/* 打开时从 0 伸到半宽；没有退场收回规则，面板直接淡出 */
+.ef-select__panel[data-state="open"]::before {
+  animation: ef-select-bar-in var(--ef-duration-base) var(--ef-ease-exit);
+}
 
 /* 选项多时在面板里滚，不把页面撑长 */
 .ef-select__viewport {
@@ -534,23 +609,34 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
   overscroll-behavior: contain;
 }
 
-@keyframes ef-select-panel-in {
+@keyframes ef-select-fade-in {
   from {
     opacity: 0;
-    translate: 0 calc(var(--ef-motion-shift) * -1);
   }
 }
 
-@keyframes ef-select-panel-out {
+@keyframes ef-select-fade-out {
   to {
     opacity: 0;
-    translate: 0 calc(var(--ef-motion-shift) * -1);
+  }
+}
+
+@keyframes ef-select-shift-in {
+  from {
+    translate: var(--ef-select-shift-x) var(--ef-select-shift-y);
+  }
+}
+
+@keyframes ef-select-bar-in {
+  from {
+    transform: scaleX(0);
   }
 }
 
 @media (forced-colors: active) {
   .ef-select__box:focus-within::before { background: Highlight; }
   .ef-select__invalid { color: CanvasText; }
+  .ef-select__panel { border-color: CanvasText; }
   .ef-select__panel::before { display: none; }
 }
 </style>

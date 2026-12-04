@@ -17,6 +17,10 @@ beforeEach(() => {
   document.body.innerHTML = "";
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 const photo = (seed: number) =>
   `data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 72"><rect width="96" height="72" fill="#${seed % 2 === 0 ? "383838" : "484848"}"/><circle cx="70" cy="24" r="10" fill="#fffa00"/></svg>`,
@@ -129,6 +133,62 @@ describe("ImageViewer", () => {
     expect(layer.textContent).toContain("十二件，分两箱。");
     expect(layer.getAttribute("aria-labelledby")).toBeTruthy();
     expect(layer.querySelector("h2")!.textContent).toBe("现场照片");
+  });
+
+  it("有说明时，大图层的描述指向当前这张的说明", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mountViewer();
+    const layer = await openAt("滤芯入库");
+
+    const describedBy = layer.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    const description = document.getElementById(describedBy!);
+    expect(description).not.toBeNull();
+    expect(
+      description!.classList.contains("ef-image-viewer__description"),
+    ).toBe(true);
+    expect(description!.textContent?.trim()).toBe("十二件，分两箱。");
+    expect(warn.mock.calls.flat().join(" ")).not.toContain(
+      "Missing `Description`",
+    );
+
+    layer
+      .querySelector<HTMLButtonElement>('button[aria-label="下一张"]')!
+      .click();
+    await nextTick();
+    expect(document.getElementById(describedBy!)?.textContent?.trim()).toBe(
+      "交接单贴在终端旁边。",
+    );
+  });
+
+  it("没有说明时不绑 aria-describedby，也不触发缺描述警告", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mount(
+      defineComponent({
+        render() {
+          return h(
+            ImageViewer,
+            { "aria-label": "现场照片" },
+            {
+              default: () => [
+                h(ImageViewerItem, {
+                  title: "三号管廊入口",
+                  src: photo(0),
+                  alt: "",
+                }),
+              ],
+            },
+          );
+        },
+      }),
+      { attachTo: document.body },
+    );
+    const layer = await openAt("三号管廊入口");
+
+    expect(layer.hasAttribute("aria-describedby")).toBe(false);
+    expect(warn.mock.calls.flat().join(" ")).not.toContain(
+      "Missing `Description`",
+    );
   });
 
   it("打开时焦点在这一层自己身上；方向键、Home、End 翻页", async () => {

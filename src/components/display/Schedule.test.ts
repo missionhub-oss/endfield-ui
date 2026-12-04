@@ -1,13 +1,19 @@
 /*
- * Schedule 的行为测试：轨道、条目的位置与裁切、日期锚、今天、状态、链接与横向滚动。
+ * Schedule 的行为测试：轨道、条目的位置与裁切、日期锚、今天、状态、链接属性落点与横向滚动。
  * 重叠条目在 jsdom 里量不到像素，这里核对它们确实落在相交的列上。
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { enableAutoUnmount, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, nextTick, type Component } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Schedule from "./Schedule.vue";
 import ScheduleTrack from "./ScheduleTrack.vue";
 import ScheduleItem from "./ScheduleItem.vue";
+
+/* 样式不会进 jsdom，直接读 SFC 的样式块核对变体选择器的特异性 */
+const itemSfc = readFileSync(resolve(process.cwd(), "src/components/display/ScheduleItem.vue"), "utf8");
+const itemStyle = itemSfc.slice(itemSfc.indexOf("<style"), itemSfc.lastIndexOf("</style>"));
 
 enableAutoUnmount(afterEach);
 
@@ -20,6 +26,8 @@ type ItemOptions = {
   href?: string;
   as?: string | Component;
   media?: boolean;
+  attrs?: Record<string, unknown>;
+  onClick?: (event: MouseEvent) => void;
 };
 
 function item(options: ItemOptions) {
@@ -33,6 +41,8 @@ function item(options: ItemOptions) {
       variant: options.variant,
       href: options.href,
       as: options.as,
+      onClick: options.onClick,
+      ...options.attrs,
     },
     options.media ? { media: () => h("img", { alt: "", "data-testid": "media" }) } : undefined,
   );
@@ -176,6 +186,13 @@ describe("Schedule", () => {
     expect(system.find(".ef-schedule-item__dash").exists()).toBe(true);
   });
 
+  it("变体样式保持类级特异性：裸 li 重置盖不过 banner/system", () => {
+    // 变体选择器本身不能再套 :where；否则 0 优先级会被消费方的 li {} 压过
+    expect(itemStyle).not.toMatch(/:where\([^)]*\[data-variant/);
+    expect(itemStyle).toMatch(/(^|\n)\.ef-schedule-item\[data-variant="banner"\]\s*\{/);
+    expect(itemStyle).toMatch(/(^|\n)\.ef-schedule-item\[data-variant="system"\]\s*\{/);
+  });
+
   it("时间重叠的条目落在相交的列上，排在同一个列表里", () => {
     const wrapper = October({ start: "2026-10-05", end: "2026-10-18" }, () => [
       h(ScheduleTrack, { label: "测绘" }, () => [
@@ -217,8 +234,76 @@ describe("Schedule", () => {
         item({ start: "2026-10-09", end: "2026-10-10", title: "补给", href: "/app/supply", as: RouterLink }),
       ]),
     ]);
+    const supply = itemByName(wrapper, "补给");
     expect(itemByName(wrapper, "测绘").get("a").attributes("href")).toBe("#survey");
-    expect(itemByName(wrapper, "补给").get("a").attributes("href")).toBe("/app/supply");
+    expect(supply.get("a").attributes("href")).toBe("/app/supply");
+    // href 是链接自己的属性，不落到 li
+    expect(supply.attributes("href")).toBeUndefined();
+  });
+
+  it("as 路由链接：根属性留在 li，只有路由参数和点击给链接", async () => {
+    const RouterLink = defineComponent({
+      props: { to: { type: String, default: undefined } },
+      setup(props, { slots }) {
+        return () =>
+          h(
+            "a",
+            { href: `#${props.to ?? ""}`, "data-router-link": "" },
+            slots.default?.(),
+          );
+      },
+    });
+    const onMouseenter = vi.fn();
+    let clickTarget: EventTarget | null = null;
+    const onClick = vi.fn((event: MouseEvent) => {
+      clickTarget = event.currentTarget;
+    });
+
+    const wrapper = October({ label: "一周", start: "2026-10-05", end: "2026-10-11" }, () => [
+      h(ScheduleTrack, { label: "活动" }, () => [
+        item({
+          start: "2026-10-05",
+          end: "2026-10-08",
+          title: "测绘",
+          as: RouterLink,
+          onClick,
+          attrs: {
+            to: "/survey/south",
+            id: "survey-item",
+            "data-testid": "survey",
+            "aria-label": "测绘条目",
+            role: "listitem",
+            tabindex: "0",
+            onMouseenter,
+          },
+        }),
+      ]),
+    ]);
+
+    const li = itemByName(wrapper, "测绘");
+    expect(li.attributes("id")).toBe("survey-item");
+    expect(li.attributes("data-testid")).toBe("survey");
+    expect(li.attributes("aria-label")).toBe("测绘条目");
+    expect(li.attributes("role")).toBe("listitem");
+    expect(li.attributes("tabindex")).toBe("0");
+
+    const link = li.get("a");
+    expect(link.attributes("href")).toBe("#/survey/south");
+    expect(link.attributes("data-router-link")).toBe("");
+    expect(link.attributes("id")).toBeUndefined();
+    expect(link.attributes("data-testid")).toBeUndefined();
+    expect(link.attributes("aria-label")).toBeUndefined();
+    expect(link.attributes("role")).toBeUndefined();
+    expect(link.attributes("tabindex")).toBeUndefined();
+
+    await li.trigger("mouseenter");
+    expect(onMouseenter).toHaveBeenCalledTimes(1);
+    await link.trigger("mouseenter");
+    expect(onMouseenter).toHaveBeenCalledTimes(1);
+
+    await link.trigger("click");
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(clickTarget).toBe(link.element);
   });
 
   it("类目竖轨是装饰：名称在这条轨的可访问名称里", () => {
@@ -242,6 +327,66 @@ describe("Schedule", () => {
     expect(scrolling.element.getAttribute("tabindex")).toBe("0");
     expect(scrolling.element.hasAttribute("data-overflowing")).toBe(true);
     expect(scrolling.find('[role="group"][aria-label="十月排期"]').exists()).toBe(false);
+  });
+
+  it("量宽度留 1px 余量：刚好差 1px 不算溢出，超过才成为区域，改宽度会重新量", async () => {
+    let scrollWidth = 321;
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
+      () => scrollWidth,
+    );
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320);
+    const wrapper = October();
+    await nextTick();
+    expect(wrapper.attributes("role")).toBeUndefined();
+    expect(wrapper.attributes("data-overflowing")).toBeUndefined();
+
+    scrollWidth = 322;
+    await wrapper.setProps({ dayWidth: 40 });
+    await nextTick(); // 宽度变量落到 DOM 上后，watch 再量一次
+    expect(wrapper.attributes("role")).toBe("region");
+    expect(wrapper.attributes("tabindex")).toBe("0");
+    expect(wrapper.attributes("data-overflowing")).toBeDefined();
+  });
+
+  it("空档和锚点引线是装饰层，引线落在日期锚那一列；今天线落在今天那一列", () => {
+    const wrapper = October(
+      {
+        label: "跨月",
+        start: "2026-10-20",
+        end: "2026-11-10",
+        today: "2026-10-25",
+      },
+      () => [],
+    );
+    expect(wrapper.get(".ef-schedule__gap").attributes("aria-hidden")).toBe("true");
+    expect(wrapper.get(".ef-schedule__guides").attributes("aria-hidden")).toBe("true");
+    expect(
+      wrapper.findAll(".ef-schedule__guide").map(
+        (guide) => (guide.element as HTMLElement).style.gridColumn,
+      ),
+    ).toEqual(["1", "13"]);
+    expect((wrapper.get("[data-today]").element as HTMLElement).style.gridColumn).toBe(
+      "6",
+    );
+    expect(wrapper.get("[data-today]").element.closest('[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it("原生 div 属性透传到滚动根节点", () => {
+    const wrapper = mount(Schedule, {
+      props: {
+        label: "十月排期",
+        start: "2026-10-01",
+        end: "2026-10-31",
+      },
+      attrs: {
+        id: "october-plan",
+        "data-testid": "plan",
+        "aria-describedby": "plan-hint",
+      },
+    });
+    expect(wrapper.attributes("id")).toBe("october-plan");
+    expect(wrapper.attributes("data-testid")).toBe("plan");
+    expect(wrapper.attributes("aria-describedby")).toBe("plan-hint");
   });
 
   it("部件放在外面会报错", () => {

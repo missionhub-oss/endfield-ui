@@ -41,9 +41,11 @@ const stillScroller = ref<HTMLElement | null>(null);
 
     <section>
       <h3>滚不动时不出现</h3>
-      <div ref="stillScroller" class="frame frame--short">
-        <div class="frame__hero">内容只有一屏</div>
-        <ScrollHint :target="stillScroller" class="frame__hint frame__hint--static" />
+      <div class="frame">
+        <div ref="stillScroller" class="frame__scroller">
+          <div class="frame__hero">内容只有一屏</div>
+        </div>
+        <ScrollHint :target="stillScroller" class="frame__hint" />
       </div>
     </section>
   </div>
@@ -64,7 +66,6 @@ h3 {
   width: 16rem;
   border: 1px solid var(--ef-line);
 }
-.frame--short { height: 18rem; }
 .frame__scroller { height: 18rem; overflow-y: auto; }
 .frame__hero {
   display: flex;
@@ -91,5 +92,4 @@ h3 {
   left: 50%;
   translate: -50% 0;
 }
-.frame__hint--static { position: absolute; }
 </style>

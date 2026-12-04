@@ -5,7 +5,7 @@
  * 用法：
  *   <Popover title="显示" description="只影响这一页。" side="bottom">
  *     <template #trigger><Button variant="light">显示设置</Button></template>
- *     <Checkbox v-model="thumbnails">缩略图</Checkbox>
+ *     <Switch v-model="thumbnails">缩略图</Switch>
  *     <PopoverClose>
  *       <Button size="sm">完成</Button>
  *     </PopoverClose>
@@ -35,6 +35,7 @@ export type PopoverProps = {
 import {
   computed,
   ref,
+  useAttrs,
   useId,
   useSlots,
   watch,
@@ -62,6 +63,7 @@ const emit = defineEmits<{
 }>();
 
 const slots = useSlots();
+const attrs = useAttrs();
 const [open, setOpen] = useControllableState({
   value: () => props.open,
   defaultValue: props.defaultOpen ?? false,
@@ -70,19 +72,23 @@ const [open, setOpen] = useControllableState({
 
 const titleId = useId();
 const descriptionId = useId();
-const hasTitle = computed(() => props.title !== undefined || !!slots.title);
-const hasDescription = computed(() => props.description !== undefined || !!slots.description);
+/* 参考用真值判断：空字符串的标题/说明不渲染，也不参与命名 */
+const hasTitle = computed(() => !!props.title || !!slots.title);
+const hasDescription = computed(() => !!props.description || !!slots.description);
 const header = computed(() => hasTitle.value || hasDescription.value);
 
-/* Reka 默认用触发按钮做名称；有标题时改指向标题，说明同理 */
-const labelledBy = computed(() => (hasTitle.value ? { "aria-labelledby": titleId } : {}));
 const describedBy = computed(() =>
   hasDescription.value ? { "aria-describedby": descriptionId } : {},
 );
+/* 作者自己传的 aria-labelledby 也要保留，Reka 会把这条关系改成触发按钮 */
+const authorLabelledBy = computed(() => {
+  const value = attrs["aria-labelledby"];
+  return typeof value === "string" ? value : undefined;
+});
 
 /*
  * Reka 默认把面板的 aria-labelledby 指回触发按钮。有标题时，等内容真正挂上后
- * 把名称改成标题本身；否则读屏听到的是“显示设置，按钮”，不是面板的标题。
+ * 把名称改成标题本身；没有标题时摘掉这条关系，让作者传的 aria-label 生效。
  * 面板是异步组件 + 每次打开都会重渲染，所以在内容引用和 open 上都挂一次。
  */
 const contentRef = ref<HTMLElement | null>(null);
@@ -95,18 +101,16 @@ const content = (value: Element | ComponentPublicInstance | null) => {
 
 function namePanel(panel: HTMLElement | null) {
   if (!panel) return;
-  const name =
-    props.title ??
-    panel.querySelector(".ef-popover__title")?.textContent?.trim();
-  if (!name) return;
-  panel.setAttribute("aria-label", name);
-  panel.removeAttribute("aria-labelledby");
+  if (hasTitle.value) panel.setAttribute("aria-labelledby", titleId);
+  else if (authorLabelledBy.value) {
+    panel.setAttribute("aria-labelledby", authorLabelledBy.value);
+  } else panel.removeAttribute("aria-labelledby");
 }
 
 watch(
-  [contentRef, open, () => props.title, hasTitle],
+  [contentRef, open, hasTitle, authorLabelledBy],
   () => {
-    if (!open.value || !hasTitle.value) return;
+    if (!open.value) return;
     namePanel(contentRef.value);
   },
   { flush: "post" },
@@ -117,8 +121,92 @@ const triggerRef = ref<ComponentPublicInstance | null>(null);
 const anchor = computed(() => elementOf(triggerRef.value));
 const { theme, choice, sync } = useOverlayScope(anchor);
 watch(open, (next) => {
-  if (next) sync();
+  if (next) {
+    sync();
+    return;
+  }
+  /* 关掉后焦点回到触发钮；面板退场期间还在 DOM 里，先把它交出去 */
+  const active = document.activeElement;
+  if (!active || active === document.body || contentRef.value?.contains(active)) {
+    anchor.value?.focus();
+  }
 });
+
+/* 面板里能按 Tab 到达的元素；和 Reka 一样排掉禁用、隐藏和 inert */
+const TABBABLE = [
+  "a[href]",
+  "area[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type='hidden'])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "summary",
+  "iframe",
+  "object",
+  "embed",
+  "audio[controls]",
+  "video[controls]",
+  "[contenteditable]:not([contenteditable='false'])",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",");
+
+function isVisible(element: HTMLElement, upTo: ParentNode): boolean {
+  if (getComputedStyle(element).visibility === "hidden") return false;
+  let node: HTMLElement | null = element;
+  while (node) {
+    if (getComputedStyle(node).display === "none") return false;
+    if (node === upTo) break;
+    node = node.parentElement;
+  }
+  return true;
+}
+
+function tabStops(root: ParentNode): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE)).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.closest("[inert]") &&
+      isVisible(element, root),
+  );
+}
+
+/*
+ * 面板不是模态，但键盘焦点在它打开期间留在里面：Tab 从末项绕回首项，Shift+Tab
+ * 从首项绕到末项。面板 Teleport 到 body 末尾，放给浏览器会落到页面另一头，
+ * 所以边界由这里接管；剩下交给原生 Tab 顺序。
+ */
+function cycleTab(event: KeyboardEvent) {
+  if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+  const panel = contentRef.value;
+  const active = document.activeElement;
+  if (!panel || !(active instanceof HTMLElement)) return;
+  const stops = tabStops(panel);
+
+  if (!stops.length) {
+    /* 除了面板本身没有可聚焦项：别让 Tab 把它带出去 */
+    if (active !== panel) return;
+    event.preventDefault();
+    event.stopPropagation();
+    panel.focus();
+    return;
+  }
+
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  let target: HTMLElement | undefined;
+  if (active === panel) {
+    target = event.shiftKey ? last : first;
+  } else if (event.shiftKey && active === first) {
+    target = last;
+  } else if (!event.shiftKey && active === last) {
+    target = first;
+  }
+  if (!target) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  target.focus();
+}
 </script>
 
 <template>
@@ -130,19 +218,20 @@ watch(open, (next) => {
     <PopoverPortal>
       <PopoverContent
         :ref="content"
-        v-bind="{ ...$attrs, ...labelledBy, ...describedBy }"
-        :aria-labelledby="hasTitle ? titleId : undefined"
+        v-bind="{ ...$attrs, ...describedBy }"
         class="ef-popover"
         :side="side"
         :align="align"
         :side-offset="4"
+        :collision-padding="5"
         :data-theme="theme"
         :data-choice="choice"
+        @keydown.capture="cycleTab"
       >
         <div v-if="header" class="ef-popover__head">
-          <p v-if="hasTitle" :id="titleId" class="ef-popover__title">
+          <h2 v-if="hasTitle" :id="titleId" class="ef-popover__title">
             <slot name="title">{{ title }}</slot>
-          </p>
+          </h2>
           <p v-if="hasDescription" :id="descriptionId" class="ef-popover__description">
             <slot name="description">{{ description }}</slot>
           </p>
@@ -154,42 +243,80 @@ watch(open, (next) => {
 </template>
 
 <style scoped lang="scss">
-@use "./overlay-shared" as *;
-
-.ef-popover {
-  @include popover-panel;
+/*
+ * 面板根是 Teleport 出来的，拿不到本组件的 scoped 标记，所有外壳规则走 :global。
+ * 每个选择器都整条写进 :global()：Vue 只给 :global 的顶层声明去掉作用域标记，
+ * 嵌套在里面的 & 规则仍会被加上 data-v，Teleport 之后就不命中。
+ * 类名写两遍是为了压过 src/styles/_overlay-roots.scss 里的同名规则。
+ */
+:global(.ef-popover.ef-popover) {
+  /* 参考面板没有高度上限：长内容交给视口，不出现面板内部滚动 */
+  min-width: 10rem;
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
 
   --ef-popover-shift-x: 0px;
   --ef-popover-shift-y: 0px;
 
-  &[data-side="top"] {
-    --ef-popover-shift-y: 4px;
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--ef-duration-fast) var(--ef-ease-standard),
+    translate var(--ef-duration-base) var(--ef-ease-exit);
+}
+
+:global(.ef-popover.ef-popover[data-side="top"]) {
+  --ef-popover-shift-y: 4px;
+}
+
+:global(.ef-popover.ef-popover[data-side="bottom"]) {
+  --ef-popover-shift-y: -4px;
+}
+
+:global(.ef-popover.ef-popover[data-side="left"]) {
+  --ef-popover-shift-x: 4px;
+}
+
+:global(.ef-popover.ef-popover[data-side="right"]) {
+  --ef-popover-shift-x: -4px;
+}
+
+/*
+ * 用过渡而不是关键帧：开关到一半反向时从当前值折回，不跳回起点。
+ * Reka 的 Presence 只按 animationend 卸载，所以开关各挂一段看不见的动画，
+ * 时长和对应的过渡一致，卸载时机仍由 Presence 掌握。
+ */
+:global(.ef-popover.ef-popover[data-state="open"]) {
+  animation: ef-popover-hold-in var(--ef-duration-base) linear;
+}
+
+:global(.ef-popover.ef-popover[data-state="closed"]) {
+  opacity: 0;
+  animation: ef-popover-hold-out var(--ef-duration-fast) linear both;
+}
+
+/* 强调条只在进场时长出来，退场跟着面板一起淡出，不单独缩没 */
+:global(.ef-popover.ef-popover::before) {
+  scale: 1 1;
+  animation: none;
+  transition: scale var(--ef-duration-base) var(--ef-ease-exit);
+}
+
+:global(.ef-popover.ef-popover[data-state="closed"]::before) {
+  scale: 1 1;
+  animation: none;
+}
+
+/* 元素挂上时的起点：淡入 + 从触发处那一侧挪 4px；强调条同时从 0 伸出来 */
+@starting-style {
+  :global(.ef-popover.ef-popover) {
+    opacity: 0;
+    translate: var(--ef-popover-shift-x) var(--ef-popover-shift-y);
   }
 
-  &[data-side="bottom"] {
-    --ef-popover-shift-y: -4px;
-  }
-
-  &[data-side="left"] {
-    --ef-popover-shift-x: 4px;
-  }
-
-  &[data-side="right"] {
-    --ef-popover-shift-x: -4px;
-  }
-
-  &[data-state="open"] {
-    animation:
-      ef-popover-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
-      ef-popover-shift-in var(--ef-duration-base) var(--ef-ease-exit);
-
-    &::before {
-      animation: ef-popover-bar-in var(--ef-duration-base) var(--ef-ease-exit);
-    }
-  }
-
-  &[data-state="closed"] {
-    animation: ef-popover-fade-out var(--ef-duration-fast) var(--ef-ease-standard);
+  :global(.ef-popover.ef-popover::before) {
+    scale: 0 1;
   }
 }
 
@@ -210,27 +337,38 @@ watch(open, (next) => {
   color: var(--ef-ink-secondary);
 }
 
-@keyframes ef-popover-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes ef-popover-fade-out {
+/* 只让 Presence 收到事件，不改任何可见属性 */
+@keyframes ef-popover-hold-in {
+  from,
   to {
-    opacity: 0;
+    outline-color: transparent;
   }
 }
 
-@keyframes ef-popover-shift-in {
-  from {
-    translate: var(--ef-popover-shift-x) var(--ef-popover-shift-y);
+@keyframes ef-popover-hold-out {
+  from,
+  to {
+    outline-color: transparent;
   }
 }
 
-@keyframes ef-popover-bar-in {
-  from {
-    transform: scaleX(0);
+/* 高对比模式不要那条只有装饰作用的实色条 */
+@media (forced-colors: active) {
+  :global(.ef-popover.ef-popover::before) {
+    display: none;
+  }
+}
+
+/* 减少动态效果时直接开关，也避免 Presence 等 200ms 才卸载 */
+@media (prefers-reduced-motion: reduce) {
+  :global(.ef-popover.ef-popover),
+  :global(.ef-popover.ef-popover[data-state="open"]),
+  :global(.ef-popover.ef-popover[data-state="closed"]),
+  :global(.ef-popover.ef-popover::before),
+  :global(.ef-popover.ef-popover[data-state="open"]::before),
+  :global(.ef-popover.ef-popover[data-state="closed"]::before) {
+    animation: none;
+    transition: none;
   }
 }
 </style>

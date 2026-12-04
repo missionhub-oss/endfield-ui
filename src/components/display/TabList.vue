@@ -8,32 +8,41 @@
  *     <Tab value="notice">公告</Tab>
  *   </TabList>
  *
- * 键盘由 Reka 的 TabsList 负责：整栏只占一个 Tab 停靠点，方向键在页签之间
- * 移动并直接切换，Home / End 到首尾，禁用的页签会被跳过。
+ * 键盘由本组件接管：整栏只占一个 Tab 停靠点，方向键在页签之间移动并直接切换，
+ * Home / End 到首尾，禁用的页签会被跳过。写在 <TabList> 或单个 <Tab> 上的
+ * @keydown 先收到事件，preventDefault 后不再切换。
+ * 组件实例通过 defineExpose 暴露 el（tablist 根元素），不再改写父组件的 refs；
+ * 字符串 ref 和函数 ref 都由 Vue 正常处理。
  * 胶囊变体另外测量选中项的位置，把底画在页签栏的 ::after 上，换页签时滑过去。
  */
 import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  onUpdated,
   ref,
   watch,
-  type ComponentPublicInstance,
+  type HTMLAttributes,
 } from "vue";
-import { TabsList } from "reka-ui";
 import { useTabsContext } from "./Tabs.vue";
+
+/* 参考的 TabList 接受 div 的全部属性；运行时仍全部作为 attrs 落到 tablist 上 */
+interface TabListProps extends /* @vue-ignore */ HTMLAttributes {}
+defineProps<TabListProps>();
+
+/* attrs 手动绑到根 div 上：使用方的监听器先跑，class/style 照常合并 */
+defineOptions({ inheritAttrs: false });
 
 const { value, variant } = useTabsContext("TabList");
 
-const listRoot = ref<ComponentPublicInstance | null>(null);
+/* 模板 ref 就在 tablist 根元素上；对外暴露同一个节点，避免再绕组件实例 */
+const listRoot = ref<HTMLDivElement | null>(null);
+defineExpose({ el: listRoot });
+
 const lastItem = ref<Element | null>(null);
 let observer: ResizeObserver | null = null;
-
-/* Reka 的 TabsList 把真实元素暴露在 $el 上，直接量它，避免多包一层 div */
-function listElement(): HTMLElement | null {
-  const el = listRoot.value?.$el;
-  return el instanceof HTMLElement ? el : null;
-}
+let mutationObserver: MutationObserver | null = null;
+let watchedChildren: Element[] = [];
 
 const INDICATOR_VARS = [
   "--indicator-x",
@@ -50,7 +59,7 @@ function clearIndicator(node: HTMLElement) {
 }
 
 function placeIndicator() {
-  const node = listElement();
+  const node = listRoot.value;
   if (!node) return;
 
   /* 只有胶囊需要在栏上画一块滑动的底 */
@@ -89,28 +98,115 @@ function placeIndicator() {
   ].map((value) => `${Math.round(value * 100) / 100}px`);
 
   /* 从一个页签换到另一个才滑；第一次定位、同一项改尺寸都直接到 */
+  const state = node.dataset.indicator;
+  const firstPlacement = state === undefined;
   const slide =
-    node.dataset.indicator === "on" &&
-    lastItem.value !== null &&
-    lastItem.value !== item;
+    state === "on" && lastItem.value !== null && lastItem.value !== item;
   lastItem.value = item;
 
-  if (
-    INDICATOR_VARS.some(
-      (name, index) => node.style.getPropertyValue(name) !== values[index],
-    )
-  ) {
+  const changed = INDICATOR_VARS.some(
+    (name, index) => node.style.getPropertyValue(name) !== values[index],
+  );
+  if (changed) {
     if (!slide) node.dataset.indicatorInstant = "";
     INDICATOR_VARS.forEach((name, index) =>
       node.style.setProperty(name, values[index]!),
     );
-    if (!slide) {
-      /* 强制读一次布局，让“瞬移”生效之后再打开过渡 */
-      node.getBoundingClientRect();
-      delete node.dataset.indicatorInstant;
-    }
   }
+
+  if (firstPlacement) {
+    /*
+     * 第一次挂载、从隐藏恢复：位置直接到位，透明度也不播淡入。
+     * 参考在布局阶段就标好 data-indicator，第一帧已经是实心胶囊；
+     * 先把 on 和 instant 一起落下，量一次布局后再打开过渡。
+     */
+    node.dataset.indicatorInstant = "";
+    node.dataset.indicator = "on";
+    node.getBoundingClientRect();
+    delete node.dataset.indicatorInstant;
+    return;
+  }
+
+  if (!slide && changed) {
+    /* 同一项挪了地方或改了大小：几何直接到，不过渡 */
+    node.getBoundingClientRect();
+    delete node.dataset.indicatorInstant;
+  }
+  /* 从 off 到 on 只留透明度过渡：原地淡入，不从旧位置滑来 */
   node.dataset.indicator = "on";
+}
+
+function syncObservedChildren(node: HTMLElement) {
+  if (!observer) return;
+  const next: Element[] = [node, ...Array.from(node.children)];
+  if (
+    next.length === watchedChildren.length &&
+    next.every((element, index) => element === watchedChildren[index])
+  ) {
+    return;
+  }
+  observer.disconnect();
+  for (const element of next) observer.observe(element);
+  watchedChildren = next;
+}
+
+function startObservers(node: HTMLElement) {
+  if (typeof ResizeObserver === "undefined") return;
+  observer = new ResizeObserver(() => placeIndicator());
+  watchedChildren = [];
+  syncObservedChildren(node);
+}
+
+/* 子项增删不一定会改变栏宽：盯 childList，插在前面也能立刻重新量 */
+function startMutationObserver(node: HTMLElement) {
+  if (typeof MutationObserver === "undefined") return;
+  mutationObserver?.disconnect();
+  mutationObserver = new MutationObserver(() => {
+    placeIndicator();
+    syncObservedChildren(node);
+  });
+  mutationObserver.observe(node, { childList: true });
+}
+
+/* 使用方和单个页签的 @keydown 已经按冒泡先跑，preventDefault 后这里不再切换 */
+function handleListKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented) return;
+
+  const node = listRoot.value;
+  if (!node) return;
+
+  const tabs = Array.from(
+    node.querySelectorAll<HTMLElement>('[role="tab"]:not(:disabled)'),
+  );
+  const index = tabs.indexOf(document.activeElement as HTMLElement);
+  if (index === -1) return;
+
+  let next: number;
+  switch (event.key) {
+    case "ArrowRight":
+      next = (index + 1) % tabs.length;
+      break;
+    case "ArrowLeft":
+      next = (index - 1 + tabs.length) % tabs.length;
+      break;
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = tabs.length - 1;
+      break;
+    default:
+      return;
+  }
+
+  /*
+   * 先取消浏览器默认滚动，再把焦点移到下一项，最后补一次 click。选中只发生在
+   * click 里，和指针、Enter / Space 是同一条路径，Tab 上的 @click.prevent 仍可取消。
+   */
+  event.preventDefault();
+  const target = tabs[next];
+  target?.focus();
+  target?.click();
 }
 
 /* 减少动态效果：全局样式已经把时长压到 0，这里不需要另写分支 */
@@ -121,31 +217,52 @@ watch([value, variant], async () => {
 });
 
 onMounted(async () => {
-  await nextTick();
+  const node = listRoot.value;
+  if (node) {
+    startObservers(node);
+    startMutationObserver(node);
+  }
+
   placeIndicator();
 
-  if (typeof ResizeObserver === "undefined") return;
-  observer = new ResizeObserver(() => placeIndicator());
-  const node = listElement();
+  await nextTick();
+  placeIndicator();
+  const mounted = listRoot.value;
+  if (mounted) syncObservedChildren(mounted);
+});
+
+onUpdated(() => {
+  const node = listRoot.value;
   if (!node) return;
-  observer.observe(node);
-  for (const child of Array.from(node.children)) observer.observe(child);
+  placeIndicator();
+  syncObservedChildren(node);
 });
 
 onBeforeUnmount(() => {
   observer?.disconnect();
   observer = null;
+  mutationObserver?.disconnect();
+  mutationObserver = null;
+  watchedChildren = [];
 });
 </script>
 
 <template>
-  <TabsList
+  <!--
+    普通 div 就是 tablist；外部 ref 落在组件实例上，再通过 defineExpose 的 el
+    拿到这个节点。$attrs 在前，使用方写在 TabList 上的 @keydown 先于这里执行。
+  -->
+  <div
     ref="listRoot"
+    v-bind="$attrs"
+    role="tablist"
+    aria-orientation="horizontal"
     :class="['ef-tab-list', `ef-tab-list--${variant}`]"
     :data-variant="variant"
+    @keydown="handleListKeydown"
   >
     <slot />
-  </TabsList>
+  </div>
 </template>
 
 <style scoped lang="scss">
@@ -193,7 +310,7 @@ onBeforeUnmount(() => {
   transition: opacity var(--ef-duration-fast) var(--ef-ease-standard);
 }
 
-/* 第一次定位不做过渡，避免从 0 滑到当前位置 */
+/* 第一次定位不做过渡，避免从 0 滑到当前位置；也压掉首次出现的淡入 */
 .ef-tab-list--capsule[data-indicator-instant]::after {
   transition: none;
 }

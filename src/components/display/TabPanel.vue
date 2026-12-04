@@ -5,7 +5,8 @@
  * 用法：
  *   <TabPanel value="news" class="p-4">新闻内容</TabPanel>
  *
- * 未选中的面板不卸载：隐藏的空容器留在页面上，让页签的 aria-controls 始终有目标。
+ * 未选中的面板只保留一个隐藏的空容器，让页签的 aria-controls 始终有目标；
+ * 面板内容随选中状态挂载/卸载，隐藏时不保留媒体、计时器和表单状态。
  * 一开始选中的那一块静止；切换过来的那一块只淡入、不位移（页签本身已经有“让位”动作）。
  */
 import { computed } from "vue";
@@ -35,9 +36,8 @@ const classes = computed(() => [
       :id="panelId"
       :aria-labelledby="tabId"
       :class="classes"
-      :data-selected="selected ? '' : undefined"
     >
-      <slot />
+      <slot v-if="selected" />
     </div>
   </TabsContent>
 </template>
@@ -51,6 +51,6 @@ const classes = computed(() => [
 
 /* 只淡入、不位移：面板出现时不要和页签抢动作 */
 .ef-tab-panel--fade {
-  animation: ef-fade-in var(--ef-duration-fast) var(--ef-ease-standard);
+  animation: ef-fade-in var(--ef-duration-fast) var(--ef-ease-exit) both;
 }
 </style>

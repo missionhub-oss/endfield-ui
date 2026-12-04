@@ -13,10 +13,18 @@ export type TextureVariant = "dots" | "grid" | "contour";
  *   <div class="frame"><Texture /></div>
  *   <Texture variant="grid" />
  *   <Texture variant="contour" style="--contour-size: 11rem" />
+ *   <Texture class="relative inset-4" />
  *
  * 三种底纹：dots 印刷网点；grid 工程网格；contour 等高线（贴在右下角）。
+ * 图案本身复用全局工具类 dot-grid / blueprint-grid / contour，
+ * 组件不复制一份，尺寸始终和工具类保持一致。
+ *
+ * 默认定位是兜底，不是锁死：使用方传 relative / fixed / inset-* 或任意
+ * 自定义单类都能覆盖，不需要强制提升权重。
  */
-import { computed } from "vue";
+import { computed, useAttrs } from "vue";
+
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -26,56 +34,64 @@ const props = withDefaults(
   { variant: "dots" },
 );
 
-const classes = computed(() => ["ef-texture", `ef-texture--${props.variant}`]);
+/* 参考实现的 variant 直接映射到三个全局工具类。 */
+const VARIANT_CLASS: Record<TextureVariant, string> = {
+  dots: "dot-grid",
+  grid: "blueprint-grid",
+  contour: "contour",
+};
+
+const attrs = useAttrs();
+
+/* aria-hidden 与 data-variant 固定由组件写，class / style 单独合并。 */
+const rootAttrs = computed(() => {
+  const {
+    class: _class,
+    style: _style,
+    "aria-hidden": _ariaHidden,
+    "data-variant": _dataVariant,
+    ...rest
+  } = attrs;
+  return rest;
+});
+
+const classes = computed(() => [
+  "ef-texture",
+  `ef-texture--${props.variant}`,
+  VARIANT_CLASS[props.variant],
+  attrs.class,
+]);
 </script>
 
 <template>
-  <div :class="classes" :data-variant="variant" aria-hidden="true" />
+  <div
+    v-bind="rootAttrs"
+    aria-hidden="true"
+    :data-variant="variant"
+    :class="classes"
+    :style="$attrs.style"
+  />
 </template>
 
 <style scoped lang="scss">
-/* 定位与事件交给这一层；底色、尺寸由使用方给。 */
-/* :where 让位置可以被使用方的 .relative 等工具类覆盖。 */
+/* 底纹图案由全局工具类提供；这一层只负责装饰语义和默认定位。 */
+/*
+ * 默认定位与 inset 放进 :where，特异性 0：使用方的 relative / fixed /
+ * inset-* 或任意自定义单类（0,1,0）无论样式表顺序都压得过默认值，
+ * 等价参考里 tailwind-merge 删除默认定位类的效果。scoped 只把 [data-v]
+ * 写进 :where 参数，特异性仍是 0。
+ * 代价是宿主用元素选择器写 position 也能压过默认值；要整站统一定位时
+ * 直接覆盖即可，这也正是“任意单类可覆盖”的另一面。
+ */
 :where(.ef-texture) {
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  user-select: none;
 }
 
+/* pointer-events / user-select 是装饰层语义，不随使用方 class 放开。 */
 .ef-texture {
-  &--dots {
-    /* 网点是印刷点，半径默认 1px；间距、颜色、大小都能被使用方覆盖。 */
-    background-image: radial-gradient(
-      circle,
-      var(--dot-color, color-mix(in srgb, var(--ef-ink) 10%, transparent))
-        var(--dot-size, 0.0625rem),
-      transparent calc(var(--dot-size, 0.0625rem) + 0.03125rem)
-    );
-    background-size: var(--dot-gap, 1rem) var(--dot-gap, 1rem);
-  }
-
-  &--grid {
-    /* 工程网格：1px 细线，必须弱于界面里任何一条真实的线。 */
-    --_g: var(--grid-color, color-mix(in srgb, var(--ef-ink) 6%, transparent));
-    background-image:
-      linear-gradient(var(--_g) 1px, transparent 1px),
-      linear-gradient(90deg, var(--_g) 1px, transparent 1px);
-    background-size: var(--grid-gap, 4.5rem) var(--grid-gap, 4.5rem);
-  }
-
-  /*
-   * 等高线：八圈曲线是遮罩，颜色由底色给；贴住右下角，向左上淡出。
-   * 换角时把这一层翻转；换图时覆盖 --contour-image。
-   */
-  &--contour {
-    background-color: var(
-      --contour-color,
-      color-mix(in srgb, var(--ef-ink) 18%, transparent)
-    );
-    -webkit-mask: var(--contour-image, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 480 480' fill='none'%3E%3Cdefs%3E%3CradialGradient id='f' gradientUnits='userSpaceOnUse' cx='480' cy='480' r='480'%3E%3Cstop offset='.5' stop-color='%23000'/%3E%3Cstop offset='1' stop-color='%23000' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cpath stroke='url(%23f)' vector-effect='non-scaling-stroke' d='M358 338C359 343 356 350 353 355C350 359 344 363 340 365C335 368 330 369 325 370C320 371 315 370 311 369C307 368 302 365 299 362C296 359 293 355 291 351C288 347 285 343 283 338C282 333 280 326 281 320C283 315 288 308 292 306C297 303 305 304 311 305C316 306 320 311 324 313C328 314 331 315 335 317C339 319 345 320 349 323C353 327 357 333 358 338ZM398 333C399 343 394 355 389 364C383 372 373 378 364 383C356 387 347 390 338 391C330 393 320 392 312 389C304 387 297 382 291 376C284 371 280 364 275 357C270 350 265 342 262 333C259 324 255 311 258 301C261 291 269 279 278 274C287 270 302 272 311 274C321 276 328 283 336 286C343 290 348 291 356 295C363 298 374 300 381 306C388 312 397 323 398 333ZM455 328C457 344 448 366 439 380C429 393 412 403 398 411C384 419 369 425 355 427C340 429 324 427 310 422C297 418 285 409 274 400C264 391 256 381 248 369C240 357 232 344 227 328C222 312 215 290 220 274C224 258 238 237 253 229C268 222 293 226 309 229C326 232 338 244 350 249C362 255 371 258 384 263C396 269 414 272 426 283C438 294 453 312 455 328ZM491 323C494 343 482 369 471 386C459 403 437 415 420 424C403 434 385 443 367 445C349 447 329 444 313 439C296 433 281 423 268 412C255 401 244 388 235 373C225 358 216 342 211 323C205 304 196 277 201 256C206 236 223 210 242 201C260 192 291 198 311 202C331 206 346 219 361 226C376 233 387 236 403 243C418 250 439 254 454 268C469 281 488 303 491 323ZM565 318C570 346 552 385 535 409C518 433 487 449 462 463C437 477 412 491 386 495C361 498 332 492 308 484C285 476 263 461 245 445C226 430 209 412 195 391C181 369 170 346 162 318C154 290 140 252 147 222C155 193 179 155 206 142C232 129 278 139 307 145C335 151 356 168 378 178C400 188 416 193 438 203C460 213 489 220 510 239C531 258 561 290 565 318ZM655 313C661 352 636 405 612 438C588 471 545 491 511 511C477 531 443 551 409 556C374 561 334 551 301 539C269 528 240 508 214 487C188 466 164 442 145 413C126 384 113 352 102 313C92 274 71 222 81 182C90 142 124 89 160 72C197 54 260 69 299 77C339 86 367 108 397 120C427 133 449 141 479 155C509 169 547 179 577 205C606 232 649 274 655 313ZM757 308C765 359 730 428 699 471C667 514 610 540 566 566C522 593 479 622 433 628C388 634 335 619 293 604C250 588 213 562 179 535C144 508 110 478 86 440C62 402 47 359 33 308C20 257 -9 189 3 136C15 83 59 13 107 -9C155 -32 238 -9 290 1C342 12 379 38 418 55C457 71 486 82 525 101C564 120 613 133 651 168C690 202 749 257 757 308ZM886 303C897 369 850 460 808 515C766 571 692 604 634 638C577 673 522 715 463 723C404 731 335 708 279 687C224 666 177 634 131 598C86 563 39 525 8 476C-23 427 -39 369 -56 303C-74 237 -114 148 -98 79C-83 10 -26 -83 36 -112C99 -141 209 -108 276 -94C344 -80 391 -49 443 -28C494 -7 533 7 583 32C633 57 694 76 744 121C795 166 876 237 886 303Z'/%3E%3C/svg%3E")) var(--contour-position, 100% 100%) / var(--contour-size, 30rem) no-repeat;
-    mask: var(--contour-image, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 480 480' fill='none'%3E%3Cdefs%3E%3CradialGradient id='f' gradientUnits='userSpaceOnUse' cx='480' cy='480' r='480'%3E%3Cstop offset='.5' stop-color='%23000'/%3E%3Cstop offset='1' stop-color='%23000' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cpath stroke='url(%23f)' vector-effect='non-scaling-stroke' d='M358 338C359 343 356 350 353 355C350 359 344 363 340 365C335 368 330 369 325 370C320 371 315 370 311 369C307 368 302 365 299 362C296 359 293 355 291 351C288 347 285 343 283 338C282 333 280 326 281 320C283 315 288 308 292 306C297 303 305 304 311 305C316 306 320 311 324 313C328 314 331 315 335 317C339 319 345 320 349 323C353 327 357 333 358 338ZM398 333C399 343 394 355 389 364C383 372 373 378 364 383C356 387 347 390 338 391C330 393 320 392 312 389C304 387 297 382 291 376C284 371 280 364 275 357C270 350 265 342 262 333C259 324 255 311 258 301C261 291 269 279 278 274C287 270 302 272 311 274C321 276 328 283 336 286C343 290 348 291 356 295C363 298 374 300 381 306C388 312 397 323 398 333ZM455 328C457 344 448 366 439 380C429 393 412 403 398 411C384 419 369 425 355 427C340 429 324 427 310 422C297 418 285 409 274 400C264 391 256 381 248 369C240 357 232 344 227 328C222 312 215 290 220 274C224 258 238 237 253 229C268 222 293 226 309 229C326 232 338 244 350 249C362 255 371 258 384 263C396 269 414 272 426 283C438 294 453 312 455 328ZM491 323C494 343 482 369 471 386C459 403 437 415 420 424C403 434 385 443 367 445C349 447 329 444 313 439C296 433 281 423 268 412C255 401 244 388 235 373C225 358 216 342 211 323C205 304 196 277 201 256C206 236 223 210 242 201C260 192 291 198 311 202C331 206 346 219 361 226C376 233 387 236 403 243C418 250 439 254 454 268C469 281 488 303 491 323ZM565 318C570 346 552 385 535 409C518 433 487 449 462 463C437 477 412 491 386 495C361 498 332 492 308 484C285 476 263 461 245 445C226 430 209 412 195 391C181 369 170 346 162 318C154 290 140 252 147 222C155 193 179 155 206 142C232 129 278 139 307 145C335 151 356 168 378 178C400 188 416 193 438 203C460 213 489 220 510 239C531 258 561 290 565 318ZM655 313C661 352 636 405 612 438C588 471 545 491 511 511C477 531 443 551 409 556C374 561 334 551 301 539C269 528 240 508 214 487C188 466 164 442 145 413C126 384 113 352 102 313C92 274 71 222 81 182C90 142 124 89 160 72C197 54 260 69 299 77C339 86 367 108 397 120C427 133 449 141 479 155C509 169 547 179 577 205C606 232 649 274 655 313ZM757 308C765 359 730 428 699 471C667 514 610 540 566 566C522 593 479 622 433 628C388 634 335 619 293 604C250 588 213 562 179 535C144 508 110 478 86 440C62 402 47 359 33 308C20 257 -9 189 3 136C15 83 59 13 107 -9C155 -32 238 -9 290 1C342 12 379 38 418 55C457 71 486 82 525 101C564 120 613 133 651 168C690 202 749 257 757 308ZM886 303C897 369 850 460 808 515C766 571 692 604 634 638C577 673 522 715 463 723C404 731 335 708 279 687C224 666 177 634 131 598C86 563 39 525 8 476C-23 427 -39 369 -56 303C-74 237 -114 148 -98 79C-83 10 -26 -83 36 -112C99 -141 209 -108 276 -94C344 -80 391 -49 443 -28C494 -7 533 7 583 32C633 57 694 76 744 121C795 166 876 237 886 303Z'/%3E%3C/svg%3E")) var(--contour-position, 100% 100%) / var(--contour-size, 30rem) no-repeat;
-  }
+  pointer-events: none;
+  user-select: none;
 
   /* 装饰层在高对比与打印下整个去掉。 */
   @media (forced-colors: active), print {

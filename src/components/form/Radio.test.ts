@@ -32,6 +32,28 @@ describe("Radio", () => {
     expect(wrapper.classes()).toContain("is-disabled");
   });
 
+  it("非受控时 defaultChecked 决定初始选中", () => {
+    const wrapper = mount(Radio, {
+      props: { value: "a", name: "answer", defaultChecked: true },
+      slots: { default: () => "甲" },
+    });
+    expect((wrapper.get("input").element as HTMLInputElement).checked).toBe(
+      true,
+    );
+  });
+
+  it("原生 aria-invalid 与 style 都落到 input", () => {
+    const wrapper = mount(Radio, {
+      props: { value: "a" },
+      attrs: { "aria-invalid": "true", style: "width: 10rem" },
+      slots: { default: () => "甲" },
+    });
+    const input = wrapper.get("input");
+    expect(input.attributes("aria-invalid")).toBe("true");
+    expect(input.attributes("style")).toContain("width");
+    expect(wrapper.get(".ef-radio").attributes("style")).toBeUndefined();
+  });
+
   it("点击文字也能选中：label 包住 input", () => {
     const wrapper = mount(Radio, {
       props: { value: "a" },

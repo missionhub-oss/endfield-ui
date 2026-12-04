@@ -32,11 +32,11 @@ import {
   inject,
   onBeforeUnmount,
   onBeforeUpdate,
-  onMounted,
   onUpdated,
   provide,
   ref,
   useSlots,
+  watch,
   type VNode,
 } from "vue";
 import {
@@ -52,6 +52,7 @@ import {
 } from "reka-ui";
 import { TriangleRight } from "../../icons/TriangleRight";
 import { useControllableState } from "../../composables/useControllableState";
+import { useOverlayScope } from "../overlay/overlay-style";
 import {
   sideRailKey,
   sideRailSubKey,
@@ -115,37 +116,36 @@ onBeforeUpdate(() => {
   scanned = false;
 });
 
-/* 初始化按当前项展开不算用户操作，不往外发 change */
-let ready = false;
-let lastContains = false;
+/*
+ * 初始值直接按当前项算：当前项在里面时首帧就是展开的，不再等挂载后再 setOpen。
+ * 这样不会多播一次 0→高度的展开过渡，SSR 也不会把当前项藏起来。
+ */
+const initialCurrent = scanCurrent();
+let lastContains = initialCurrent;
 
 const [open, setOpen] = useControllableState<boolean>({
   value: () => props.open ?? undefined,
-  defaultValue: props.defaultOpen ?? false,
+  defaultValue: props.defaultOpen ?? initialCurrent,
   onChange: (next) => {
-    if (!ready) return;
     emit("update:open", next);
     emit("change", next);
   },
-});
-
-onMounted(() => {
-  lastContains = currentInRender;
-  if (props.open === null && props.defaultOpen === null && currentInRender) {
-    setOpen(true);
-  }
-  ready = true;
 });
 
 /* 当前项换到了里面（从别处导航过来）：自己展开，否则它藏着，看不出人在哪 */
 onUpdated(() => {
   if (currentInRender && !lastContains) setOpen(true);
   lastContains = currentInRender;
-  ready = true;
 });
 
 /* 收起的侧轨上，二级菜单自己的开关；它不受 open 控制 */
 const menuOpen = ref(false);
+const menuTrigger = ref<HTMLElement | null>(null);
+const {
+  theme: menuTheme,
+  choice: menuChoice,
+  sync: syncMenuTheme,
+} = useOverlayScope(menuTrigger);
 let closeTimer: number | undefined;
 let hoverOpened = false;
 
@@ -158,6 +158,7 @@ function clearCloseTimer() {
 
 function openMenu() {
   clearCloseTimer();
+  syncMenuTheme();
   hoverOpened = true;
   menuOpen.value = true;
 }
@@ -177,9 +178,18 @@ function handleOpenAutoFocus(event: Event) {
 }
 
 function handleMenuOpenChange(next: boolean) {
+  if (next) syncMenuTheme();
   menuOpen.value = next;
   if (!next) hoverOpened = false;
 }
+
+/* 侧轨展开时收起分支整体卸载；把菜单开关一并复位，避免再次收起时自己弹出 */
+watch(collapsed, (isCollapsed) => {
+  if (isCollapsed) return;
+  clearCloseTimer();
+  hoverOpened = false;
+  menuOpen.value = false;
+});
 
 onBeforeUnmount(clearCloseTimer);
 </script>
@@ -195,9 +205,11 @@ onBeforeUnmount(clearCloseTimer);
     >
       <DropdownMenuTrigger as-child>
         <button
+          ref="menuTrigger"
           type="button"
           class="ef-rail-item"
           :class="{ 'ef-rail-item--current': scanCurrent() }"
+          :data-popup-open="menuOpen ? '' : undefined"
           @pointerenter="openMenu"
           @pointerleave="scheduleMenuClose"
         >
@@ -214,6 +226,8 @@ onBeforeUnmount(clearCloseTimer);
           side="right"
           align="start"
           :side-offset="0"
+          :data-theme="menuTheme"
+          :data-choice="menuChoice"
           @pointerenter="clearCloseTimer"
           @pointerleave="scheduleMenuClose"
           @open-auto-focus="handleOpenAutoFocus"
@@ -272,6 +286,7 @@ onBeforeUnmount(clearCloseTimer);
   color: var(--ef-ink-secondary);
   font-size: var(--ef-text-sm);
   font-weight: 500;
+  line-height: 1.4;
   text-align: left;
   text-decoration: none;
   transition: background-color var(--ef-duration-fast) var(--ef-ease-standard),
@@ -280,6 +295,16 @@ onBeforeUnmount(clearCloseTimer);
 }
 
 .ef-rail-item:hover {
+  background: var(--ef-surface-muted);
+  color: var(--ef-ink);
+}
+
+/*
+ * 收起时浮出来的菜单还开着：这一项保持同样的底，两块连成一条。
+ * 只认显式的 data-popup-open；reka 的 data-state="open" 也会落在展开分支的
+ * CollapsibleTrigger 上，用它会把展开态的父项整行染成悬停色。
+ */
+.ef-rail-item[data-popup-open] {
   background: var(--ef-surface-muted);
   color: var(--ef-ink);
 }
@@ -366,7 +391,14 @@ onBeforeUnmount(clearCloseTimer);
 
 /* --- 收起时的弹出菜单 --------------------------------------------- */
 
-.ef-side-rail-sub__menu {
+/*
+ * 菜单根是 reka-ui 的组件根，Teleport 到 body 后拿不到本组件的 scoped 标记；
+ * 这一层用 :global，里面的菜单项仍然按各自组件的 scoped 样式走。
+ */
+:global(.ef-side-rail-sub__menu) {
+  --ef-side-rail-sub-menu-shift-x: 0px;
+  --ef-side-rail-sub-menu-shift-y: 0px;
+
   position: relative;
   z-index: var(--ef-z-overlay);
   min-width: 10rem;
@@ -379,12 +411,29 @@ onBeforeUnmount(clearCloseTimer);
   color: var(--ef-ink);
   box-shadow: var(--ef-shadow-sm);
   outline: none;
-  transition: opacity var(--ef-duration-fast) var(--ef-ease-standard),
-    translate var(--ef-duration-base) var(--ef-ease-standard);
+}
+
+/* 浮层在触发元素的哪一侧，进场就从哪一侧挪过来 4px */
+:global(.ef-side-rail-sub__menu[data-side="top"]) { --ef-side-rail-sub-menu-shift-y: 4px; }
+:global(.ef-side-rail-sub__menu[data-side="bottom"]) { --ef-side-rail-sub-menu-shift-y: -4px; }
+:global(.ef-side-rail-sub__menu[data-side="left"]) { --ef-side-rail-sub-menu-shift-x: 4px; }
+:global(.ef-side-rail-sub__menu[data-side="right"]) { --ef-side-rail-sub-menu-shift-x: -4px; }
+
+/* 进场：淡入 200ms，同时从触发侧挪过来 4px（300ms，和细条同一拍） */
+:global(.ef-side-rail-sub__menu[data-state="open"]) {
+  animation:
+    ef-side-rail-sub-menu-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
+    ef-side-rail-sub-menu-shift-in var(--ef-duration-base) var(--ef-ease-exit);
+}
+
+/* 退场只淡出——位移只写在进场起点上 */
+:global(.ef-side-rail-sub__menu[data-state="closed"]) {
+  animation: ef-side-rail-sub-menu-fade-out var(--ef-duration-fast)
+    var(--ef-ease-standard) both;
 }
 
 /* 顶部一条半宽的行动色细条 + 朝下的小三角，和下拉菜单同一套 */
-.ef-side-rail-sub__menu::before {
+:global(.ef-side-rail-sub__menu::before) {
   content: "";
   position: absolute;
   top: -1px;
@@ -403,23 +452,47 @@ onBeforeUnmount(clearCloseTimer);
     0 3px
   );
   transform-origin: left;
-  transition: transform var(--ef-duration-base) var(--ef-ease-exit);
   pointer-events: none;
 }
 
-.ef-side-rail-sub__menu[data-state="closed"] {
-  opacity: 0;
-  translate: -4px 0;
+/* 细条随面板展开：只在进场时从 0 拉到半宽 */
+:global(.ef-side-rail-sub__menu[data-state="open"]::before) {
+  animation: ef-side-rail-sub-menu-bar-in var(--ef-duration-base)
+    var(--ef-ease-exit);
 }
 
-.ef-side-rail-sub__menu[data-state="closed"]::before {
-  transform: scaleX(0);
-}
-
-.ef-side-rail-sub__menu-label {
+:global(.ef-side-rail-sub__menu-label) {
   padding: 0.5rem 0.75rem 0.25rem;
   color: var(--ef-ink-tertiary);
   font-size: var(--ef-text-xs);
+  line-height: 1.25;
+}
+
+/* 参考里父项、子项和菜单项都用 text-sm 的 1.4，不继承全局 1.5 */
+.ef-side-rail-sub__list :deep(.ef-side-rail-subitem),
+:global(.ef-side-rail-sub__menu .ef-side-rail-subitem--menu) {
+  line-height: 1.4;
+}
+
+@keyframes ef-side-rail-sub-menu-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes ef-side-rail-sub-menu-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes ef-side-rail-sub-menu-shift-in {
+  from {
+    translate: var(--ef-side-rail-sub-menu-shift-x)
+      var(--ef-side-rail-sub-menu-shift-y);
+  }
+}
+
+@keyframes ef-side-rail-sub-menu-bar-in {
+  from { scale: 0 1; }
+  to { scale: 1 1; }
 }
 
 @media (forced-colors: active) {
@@ -431,11 +504,11 @@ onBeforeUnmount(clearCloseTimer);
     background: CanvasText;
   }
 
-  .ef-side-rail-sub__menu {
+  :global(.ef-side-rail-sub__menu) {
     border-color: CanvasText;
   }
 
-  .ef-side-rail-sub__menu::before {
+  :global(.ef-side-rail-sub__menu::before) {
     display: none;
   }
 }

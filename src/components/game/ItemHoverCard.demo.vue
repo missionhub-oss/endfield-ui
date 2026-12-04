@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /*
- * ItemHoverCard 演示：单个触发元素、禁用开关、窄面板与自定 cardProps。
- * 桌面悬停 180ms 打开；键盘聚焦立即打开，↓ 进入获取途径。
+ * ItemHoverCard 演示：单个触发元素、triggerProps、禁用开关、局部主题容器、
+ * 窄面板与自定 cardProps。桌面悬停 180ms 打开；键盘聚焦立即打开，↓ 进入获取途径。
  */
 import { ref } from "vue";
 import ItemHoverCard from "./ItemHoverCard.vue";
@@ -59,6 +59,36 @@ function onChange(open: boolean) {
     </section>
 
     <section>
+      <h3>triggerProps：只作用于触发元素</h3>
+      <div class="row">
+        <ItemHoverCard
+          :item="item"
+          :trigger-props="{
+            class: 'trigger--outlined',
+            title: '提示只挂在触发 span 上',
+            style: { borderRadius: '2px' },
+          }"
+        >
+          <button type="button" class="trigger">独立触发样式</button>
+        </ItemHoverCard>
+      </div>
+      <p class="note">
+        triggerProps 的 class / style 合到外层 span；卡片自己的 className / style
+        仍走同名 props。
+      </p>
+    </section>
+
+    <section>
+      <h3>局部主题容器</h3>
+      <div class="theme-band" data-theme="dark" data-choice="diamond">
+        <ItemHoverCard :item="item">
+          <button type="button" class="trigger">暗色带里的触发元素</button>
+        </ItemHoverCard>
+        <span class="note">面板 Portal 到 body 后仍按这条带的主题取 token。</span>
+      </div>
+    </section>
+
+    <section>
       <h3>240px 窄面板与自定义详情属性</h3>
       <div class="row">
         <ItemHoverCard
@@ -87,6 +117,15 @@ h3 {
   text-transform: uppercase;
 }
 .row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
+.theme-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--ef-line);
+  background: var(--ef-surface);
+}
 .trigger {
   padding: 0.625rem 1rem;
   border: 1px solid var(--ef-line-strong);
@@ -97,6 +136,7 @@ h3 {
   cursor: pointer;
 }
 .trigger--light { background: var(--ef-neutral-100); color: var(--ef-neutral-900); }
+.trigger--outlined { outline: 1px dashed var(--ef-line-strong); outline-offset: 2px; }
 .plain {
   padding: 0.375rem 0.75rem;
   border: 1px solid var(--ef-line);

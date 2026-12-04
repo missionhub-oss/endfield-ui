@@ -33,8 +33,17 @@ export type StepProps = {
  *
  * 槽位：
  *   #title / #description  对应两行字，插槽优先
+ *
+ * 属性：class / style 和其余透传属性落在整步的 <li> 上。
  */
-import { computed, inject, onBeforeUnmount, useAttrs } from "vue";
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useAttrs,
+} from "vue";
 import { Check } from "../../icons/Check";
 import { StatusDanger } from "../../icons/StatusDanger";
 import { stepsContextKey, type StepStatus } from "./Steps.vue";
@@ -50,12 +59,42 @@ const attrs = useAttrs();
 const ctx = inject(stepsContextKey, null);
 if (!ctx) throw new Error("<Step> 必须放在 <Steps> 里");
 
-/* 用身份换位置：Steps 里的注册表保持渲染顺序，状态每次现算 */
+/* 注册表先给首帧位置兜底；挂载后位置以 DOM 顺序为准，状态每次现算 */
 const token = {};
 const registry = ctx.register(token);
-onBeforeUnmount(registry.unregister);
 
-const index = computed(registry.index);
+/*
+ * 位置以 DOM 为准：带 key 的 v-for 重排时组件实例不会重建，
+ * 注册表顺序会停在挂载时的样子，序号和状态就会错位。
+ */
+const rootEl = ref<HTMLElement | null>(null);
+const index = ref(registry.index());
+
+let positionObserver: MutationObserver | undefined;
+
+function syncIndex() {
+  const el = rootEl.value;
+  const parent = el?.parentElement;
+  if (!el || !parent) return;
+  const at = Array.from(parent.children)
+    .filter((child) => child.classList.contains("ef-step"))
+    .indexOf(el);
+  if (at !== -1) index.value = at;
+}
+
+onMounted(() => {
+  syncIndex();
+  const parent = rootEl.value?.parentElement;
+  if (!parent || typeof MutationObserver === "undefined") return;
+  positionObserver = new MutationObserver(syncIndex);
+  positionObserver.observe(parent, { childList: true });
+});
+
+onBeforeUnmount(() => {
+  registry.unregister();
+  positionObserver?.disconnect();
+});
+
 const status = computed<StepStatus>(() => {
   const at = index.value;
   const current = ctx.current();
@@ -77,7 +116,10 @@ const hitTag = computed(() =>
   interactive.value ? (props.as ?? (isLink.value ? "a" : "button")) : "span",
 );
 
-/* class / style 留在 <li> 上；其余属性交给标题里的链接或按钮 */
+/*
+ * class / style 和其余透传属性都留在 <li> 上，和参考一致。
+ * 自定义 as 是路由组件，路由参数得作为 props 交给它；DOM 属性仍然留在 <li> 上。
+ */
 const rootClass = computed(() => attrs.class);
 const rootStyle = computed(() => attrs.style);
 const otherAttrs = computed(() => {
@@ -85,9 +127,29 @@ const otherAttrs = computed(() => {
   return rest;
 });
 
-/* 只在可点时把其余属性交给标题控件；纯文字时留在 <li> 上 */
-const rootAttrs = computed(() => (interactive.value ? {} : otherAttrs.value));
-const hitAttrs = computed(() => (interactive.value ? otherAttrs.value : {}));
+const isComponentAs = computed(
+  () => typeof props.as === "object" || typeof props.as === "function",
+);
+
+function isRootOwnedAttr(name: string) {
+  return (
+    name === "id" ||
+    name === "role" ||
+    name === "tabindex" ||
+    name.startsWith("data-") ||
+    name.startsWith("aria-") ||
+    name.startsWith("on")
+  );
+}
+
+const hitAttrs = computed(() => {
+  if (!isComponentAs.value) return {};
+  return Object.fromEntries(
+    Object.entries(otherAttrs.value).filter(
+      ([name]) => !isRootOwnedAttr(name),
+    ),
+  );
+});
 
 /* 只绑当前形态用得上的属性，避免 undefined 覆盖自定义链接组件的 href */
 const hitProps = computed(() => ({
@@ -98,7 +160,6 @@ const hitProps = computed(() => ({
     ? { target: props.target }
     : {}),
   ...(isLink.value && props.rel !== undefined ? { rel: props.rel } : {}),
-  ...(isLink.value && hitTag.value !== "a" ? { role: "link" } : {}),
   onClick: handleClick,
 }));
 
@@ -128,7 +189,8 @@ function handleClick(event: MouseEvent) {
 
 <template>
   <li
-    v-bind="rootAttrs"
+    ref="rootEl"
+    v-bind="otherAttrs"
     :class="['ef-step', rootClass]"
     :style="rootStyle"
     :data-status="status"
@@ -168,7 +230,13 @@ function handleClick(event: MouseEvent) {
           { 'ef-step__title--sm': size === 'sm' },
         ]"
       >
+        <!-- 纯文字标题不套控件：标题插槽放块级内容时仍是合法结构 -->
+        <template v-if="!interactive">
+          <span v-if="spoken" class="ef-step__sr">{{ spoken }}：</span>
+          <slot name="title">{{ title }}</slot>
+        </template>
         <component
+          v-else
           :is="hitTag"
           v-bind="hitProps"
           :class="[
@@ -258,8 +326,9 @@ function handleClick(event: MouseEvent) {
   height: 0.75rem;
 }
 
-/* 已完成：墨底黄勾；当前：黄块 + 1px 墨线；未到：空心框 */
+/* 已完成：墨底黄勾、无边框；当前：黄块 + 1px 墨线；未到：空心框 */
 .ef-step__node.is-done {
+  border: 0;
   background: var(--ef-surface-inverse);
   color: var(--ef-accent-ink-inverse);
 }
@@ -278,9 +347,10 @@ function handleClick(event: MouseEvent) {
 
 /* 有误只换节点画法，不改变它本来的状态 */
 .ef-step__node.is-invalid {
-  border-color: var(--ef-danger);
+  border: 1px solid var(--ef-danger);
   background: transparent;
   color: var(--ef-danger);
+  font-weight: 400;
 }
 
 /* 线自己一直是"没到"的颜色；墨色画在 ::before 上，走完时充进去 */
@@ -400,6 +470,7 @@ function handleClick(event: MouseEvent) {
   margin-top: 0.125rem;
   color: var(--ef-ink-secondary);
   font-size: var(--ef-text-xs);
+  line-height: 1.25;
 }
 
 /* 槽位没给说明时不占位 */
@@ -424,6 +495,13 @@ function handleClick(event: MouseEvent) {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
+  }
+
+  /* 有误的节点保持空心框：不跟着已完成/当前步一起填实底 */
+  .ef-step__node.is-invalid {
+    border-color: CanvasText;
+    background: transparent;
+    color: CanvasText;
   }
 
   .ef-step__line {

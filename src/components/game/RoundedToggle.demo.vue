@@ -1,15 +1,17 @@
 <script setup lang="ts">
 /*
- * RoundedToggle 演示：两项 / 三项 / 四项、图标、禁用项、无选中。
+ * RoundedToggle 演示：两项 / 三项 / 四项、常态图标、禁用项、无选中、
+ * 未知值、空选项、长文字截断与整组禁用。
  * 选中片切换时按设计规范的弹簧移动。
  */
 import { ref } from "vue";
 import RoundedToggle from "./RoundedToggle.vue";
-import { Check } from "../../icons/Check";
+import { Crosshair } from "../../icons/Crosshair";
 
 const view = ref("map");
 const mode = ref("standard");
 const range = ref("local");
+const two = ref("on");
 const none = ref<string | null>(null);
 
 const views = [
@@ -24,11 +26,23 @@ const modes = [
   { value: "quick", label: "快速" },
 ];
 
+/* 参考故事里每个选项都带图标，不只是选中项 */
 const ranges = [
   { value: "local", label: "本区", icon: true as const },
   { value: "region", label: "大区", icon: true as const },
   { value: "global", label: "全域", icon: true as const },
   { value: "deep", label: "深层", icon: true as const },
+];
+
+const twoOptions = [
+  { value: "on", label: "ON" },
+  { value: "off", label: "OFF" },
+];
+
+const longOptions = [
+  { value: "a", label: "长文字选项不会撑开整条轨道" },
+  { value: "b", label: "另一个很长的选项标签" },
+  { value: "c", label: "第三个很长的标签" },
 ];
 </script>
 
@@ -43,20 +57,28 @@ const ranges = [
     </section>
 
     <section>
-      <h3>禁用选项</h3>
-      <div class="w-96">
-        <RoundedToggle v-model="mode" aria-label="精度" :options="modes" />
+      <h3>两个选项 · 受控</h3>
+      <div class="w-80">
+        <RoundedToggle v-model="two" aria-label="开关" :options="twoOptions" />
+      </div>
+      <output>当前：{{ two }}</output>
+    </section>
+
+    <section>
+      <h3>常态图标 · 四项</h3>
+      <div class="w-full max-w-lg">
+        <RoundedToggle v-model="range" aria-label="扫描范围" :options="ranges">
+          <template #option-icon>
+            <Crosshair class="demo-icon" />
+          </template>
+        </RoundedToggle>
       </div>
     </section>
 
     <section>
-      <h3>图标与四项</h3>
-      <div class="w-full max-w-lg">
-        <RoundedToggle v-model="range" aria-label="扫描范围" :options="ranges">
-          <template #option-icon="{ checked }">
-            <Check v-if="checked" :size="12" />
-          </template>
-        </RoundedToggle>
+      <h3>禁用选项</h3>
+      <div class="w-96">
+        <RoundedToggle v-model="mode" aria-label="精度" :options="modes" />
       </div>
     </section>
 
@@ -66,6 +88,35 @@ const ranges = [
         <RoundedToggle v-model="none" aria-label="未选择" :options="views" />
       </div>
       <output>值为 {{ none ?? "null" }}，选中片隐藏</output>
+    </section>
+
+    <section>
+      <h3>未知值 · 不画高亮</h3>
+      <div class="w-80">
+        <RoundedToggle
+          model-value="unknown"
+          aria-label="未知值"
+          :options="views"
+        />
+      </div>
+    </section>
+
+    <section>
+      <h3>空选项</h3>
+      <div class="w-80">
+        <RoundedToggle aria-label="空选项" :options="[]" />
+      </div>
+    </section>
+
+    <section>
+      <h3>长文字 · 等宽截断</h3>
+      <div class="w-full max-w-75">
+        <RoundedToggle
+          aria-label="长文字"
+          :options="longOptions"
+          default-value="a"
+        />
+      </div>
     </section>
 
     <section>
@@ -91,5 +142,8 @@ h3 {
 .w-96 { width: 24rem; }
 .w-full { width: 100%; }
 .max-w-lg { max-width: 32rem; }
+.max-w-75 { max-width: 18.75rem; }
+/* 圆片是深灰，图标用参考故事的浅灰；变量由控件根提供 */
+.demo-icon { color: var(--ef-game-surface); }
 output { font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
 </style>

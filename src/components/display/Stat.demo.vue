@@ -87,7 +87,7 @@ h3 {
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem 3rem;
+  gap: 2rem 3rem;
 }
 
 .row--baseline {

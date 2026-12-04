@@ -1,6 +1,21 @@
 <script lang="ts">
 import type { AlertAction } from "./useAlertActions";
 
+/* 遮罩 / 面板 / 内容区的附加类名，可按 open 状态返回不同字符串。 */
+export type AlertClassName = string | ((open: boolean) => string);
+
+export type AlertClassNames = {
+  backdrop?: AlertClassName;
+  alert?: AlertClassName;
+  content?: AlertClassName;
+};
+
+/* 初始 / 归还焦点的目标；false 表示不自动处理，true 或省略走默认。 */
+export type AlertFocusTarget =
+  | boolean
+  | HTMLElement
+  | (() => HTMLElement | null | undefined);
+
 /* 公开类型：紧凑确认卡片的属性。 */
 export type BannerAlertProps = {
   /** 必填的读屏名称，不在画面上额外显示一行标题。 */
@@ -25,6 +40,12 @@ export type BannerAlertProps = {
   width?: string | number;
   /** 卡片高度，数字按 px；正文超出时在内容区滚动。 */
   height?: string | number;
+  /** 打开时先聚焦哪里；false 不自动聚焦。默认聚焦取消，hide-cancel 时聚焦确认。 */
+  initialFocus?: AlertFocusTarget;
+  /** 关闭后把焦点交给哪里；false 不恢复。默认交回触发元素。 */
+  finalFocus?: AlertFocusTarget;
+  /** 遮罩、面板和内容区的附加类名。 */
+  classNames?: AlertClassNames;
   keepMounted?: boolean;
   modal?: boolean;
   container?: string | HTMLElement;
@@ -58,7 +79,14 @@ export type BannerAlertProps = {
  * 确认 / 取消 / 遮罩的回调都可以返回 false 否决关闭，异步期间只接受一次请求。
  * 默认聚焦取消按钮；hide-cancel 时聚焦确认按钮。
  */
-import { computed, ref, watch, type ComponentPublicInstance, type CSSProperties } from "vue";
+import {
+  computed,
+  ref,
+  useAttrs,
+  watch,
+  type ComponentPublicInstance,
+  type CSSProperties,
+} from "vue";
 import {
   DialogContent,
   DialogDescription,
@@ -69,8 +97,9 @@ import {
   DialogTrigger,
 } from "reka-ui";
 import RoundedButton from "./RoundedButton.vue";
-import { AlertCloseIcon, AlertTickIcon } from "./alertIcons";
+import { AlertTickIcon } from "./alertIcons";
 import { useAlertActions } from "./useAlertActions";
+import { usePortalScope } from "../../composables/usePortalScope";
 
 defineOptions({ inheritAttrs: false });
 
@@ -92,14 +121,38 @@ const emit = defineEmits<{
   "update:open": [open: boolean];
 }>();
 
+const attrs = useAttrs();
 const { open, busy, run, setOpen } = useAlertActions(props);
+const { anchorRef: setPortalAnchor, portalRef } = usePortalScope();
 
+const content = ref<ComponentPublicInstance | null>(null);
+const contentBody = ref<HTMLElement | null>(null);
+const actions = ref<HTMLElement | null>(null);
 const cancelButton = ref<ComponentPublicInstance | null>(null);
 const confirmButton = ref<ComponentPublicInstance | null>(null);
+
+/* 焦点在面板内部移动时记下最后一个可恢复的节点 */
+const lastFocus = ref<HTMLElement | null>(null);
+
+function portalAnchor(node: Element | ComponentPublicInstance | null) {
+  const el = node instanceof Element ? node : node?.$el;
+  if (el instanceof Element) setPortalAnchor(el);
+}
 
 /* 状态变化只在这里通知外部；外部改 open 不会再触发一次 setter */
 watch(open, (next) => {
   emit("update:open", next);
+
+  /* 关闭前把闪动帧的当前透明度交给退出关键帧，避免先跳回不透明 */
+  for (const el of [contentBody.value, actions.value]) {
+    if (!el) continue;
+    if (next) el.style.removeProperty("--ef-game-alert-exit-opacity");
+    else
+      el.style.setProperty(
+        "--ef-game-alert-exit-opacity",
+        getComputedStyle(el).opacity,
+      );
+  }
 });
 
 function toCssSize(value: string | number | undefined) {
@@ -112,17 +165,162 @@ const panelStyle = computed<CSSProperties>(() => ({
   height: toCssSize(props.height),
 }));
 
+/* 没有说明时清掉 Reka 自动挂的 aria-describedby，避免指向不存在的节点 */
+const dialogAttrs = computed(() => ({
+  ...attrs,
+  ...(props.description || attrs["aria-describedby"]
+    ? {}
+    : { "aria-describedby": null }),
+}));
+
+function slotClass(value: AlertClassName | undefined) {
+  return typeof value === "function" ? value(open.value) : value;
+}
+
+const backdropClasses = computed(() => [
+  "ef-banner-alert-backdrop",
+  "ef-banner-alert__backdrop",
+  slotClass(props.classNames?.backdrop),
+]);
+const alertClasses = computed(() => [
+  "ef-banner-alert",
+  slotClass(props.classNames?.alert),
+]);
+const contentClasses = computed(() => [
+  "ef-banner-alert__content",
+  slotClass(props.classNames?.content),
+]);
+
 function buttonElement(instance: ComponentPublicInstance | null) {
   const el = instance?.$el;
   return el instanceof HTMLButtonElement ? el : null;
 }
 
+function popupElement() {
+  const el = content.value?.$el;
+  return el instanceof HTMLElement ? el : null;
+}
+
+function focusPopup(fallback?: EventTarget | null) {
+  const el = fallback instanceof HTMLElement ? fallback : popupElement();
+  el?.focus({ preventScroll: true });
+}
+
+/* 函数 / 元素显式指定焦点；false 和 undefined 在调用处单独处理 */
+function resolveFocusTarget(target: AlertFocusTarget | undefined) {
+  if (typeof target === "function") return target() ?? null;
+  return target instanceof HTMLElement ? target : null;
+}
+
 function handleOpenAutoFocus(event: Event) {
+  if (props.initialFocus === false) {
+    event.preventDefault();
+    return;
+  }
+
+  if (props.initialFocus !== undefined && props.initialFocus !== true) {
+    const explicit = resolveFocusTarget(props.initialFocus);
+    event.preventDefault();
+    explicit?.focus({ preventScroll: true });
+    return;
+  }
+
   const target = props.hideCancel ? confirmButton.value : cancelButton.value;
   const el = buttonElement(target);
-  if (!el || el.disabled) return;
   event.preventDefault();
-  el.focus({ preventScroll: true });
+  if (el && !el.disabled) el.focus({ preventScroll: true });
+  else focusPopup(event.currentTarget);
+}
+
+function handleCloseAutoFocus(event: Event) {
+  if (props.finalFocus === false) {
+    event.preventDefault();
+    return;
+  }
+  if (props.finalFocus === undefined || props.finalFocus === true) return;
+
+  const explicit = resolveFocusTarget(props.finalFocus);
+  event.preventDefault();
+  explicit?.focus({ preventScroll: true });
+}
+
+function handleFocusIn(event: FocusEvent) {
+  const popup = event.currentTarget;
+  const target = event.target;
+  if (
+    popup instanceof HTMLElement &&
+    target instanceof HTMLElement &&
+    target !== popup &&
+    popup.contains(target)
+  )
+    lastFocus.value = target;
+}
+
+function hasTabbableContent(popup: HTMLElement) {
+  const candidates = popup.querySelectorAll<HTMLElement>(
+    'a[href],button,input:not([type="hidden"]),select,textarea,[tabindex],[contenteditable="true"]',
+  );
+  return Array.from(candidates).some((node) => {
+    if (
+      node.matches(":disabled") ||
+      (node.hasAttribute("tabindex") && node.tabIndex < 0) ||
+      node.closest('[hidden],[inert],[aria-hidden="true"]')
+    )
+      return false;
+    const style = getComputedStyle(node);
+    return style.display !== "none" && style.visibility !== "hidden";
+  });
+}
+
+/* busy 时按钮被禁用，焦点会掉到 body；把它收回面板，结束时再还回原按钮 */
+watch(
+  [busy, open],
+  ([isBusy, isOpen], [, wasBusy]) => {
+    if (!isOpen) return;
+    const popup = popupElement();
+    if (!popup) return;
+    const active = document.activeElement;
+
+    if (isBusy) {
+      if (
+        active === document.body ||
+        (active instanceof HTMLElement &&
+          popup.contains(active) &&
+          active.matches(":disabled"))
+      )
+        popup.focus({ preventScroll: true });
+      return;
+    }
+
+    if (wasBusy && active === popup) {
+      const previous = lastFocus.value;
+      if (
+        previous &&
+        popup.contains(previous) &&
+        !previous.matches(":disabled")
+      )
+        previous.focus({ preventScroll: true });
+    }
+  },
+  { flush: "post" },
+);
+
+/* 忙碌且没有可 Tab 的控件时，Tab / Shift+Tab 都停在面板上 */
+function handleKeyDown(event: KeyboardEvent) {
+  const popup = event.currentTarget;
+  if (
+    !open.value ||
+    !busy.value ||
+    event.key !== "Tab" ||
+    !(popup instanceof HTMLElement) ||
+    !(event.target instanceof Node) ||
+    !popup.contains(event.target) ||
+    hasTabbableContent(popup)
+  )
+    return;
+
+  event.preventDefault();
+  popup.focus({ preventScroll: true });
 }
 
 function requestDismiss() {
@@ -148,68 +346,93 @@ function handleOpenChange(next: boolean) {
     :unmount-on-hide="!keepMounted"
     @update:open="handleOpenChange"
   >
-    <DialogTrigger v-if="$slots.trigger" as-child>
+    <DialogTrigger v-if="$slots.trigger" as-child :ref="portalAnchor">
       <slot name="trigger" />
     </DialogTrigger>
 
     <DialogPortal :to="container">
-      <DialogOverlay class="ef-banner-alert__backdrop" />
+      <DialogOverlay :class="backdropClasses" />
 
-      <DialogContent
-        v-bind="$attrs"
-        class="ef-banner-alert"
-        role="alertdialog"
-        aria-modal="true"
-        :aria-busy="busy || undefined"
-        :style="panelStyle"
-        @open-auto-focus="handleOpenAutoFocus"
-        @pointer-down-outside.prevent="requestDismiss"
-        @focus-outside.prevent="requestDismiss"
-        @escape-key-down.prevent="handleEscape"
-      >
-        <DialogTitle class="ef-banner-alert__sr">{{ title }}</DialogTitle>
-        <DialogDescription class="ef-banner-alert__sr">{{ description }}</DialogDescription>
-
-        <div class="ef-banner-alert__banner" aria-hidden="true">
-          <span />
-          <span />
-        </div>
-
-        <div class="ef-banner-alert__content">
-          <div class="ef-banner-alert__body"><slot /></div>
-        </div>
-
-        <div
-          class="ef-banner-alert__actions"
-          :data-hide-cancel="hideCancel ? '' : undefined"
+      <div ref="portalRef" class="ef-banner-alert__viewport">
+        <DialogContent
+          ref="content"
+          v-bind="dialogAttrs"
+          :class="alertClasses"
+          role="alertdialog"
+          :aria-modal="modal ? 'true' : undefined"
+          :aria-busy="busy || undefined"
+          tabindex="-1"
+          data-theme="light"
+          :style="panelStyle"
+          @open-auto-focus="handleOpenAutoFocus"
+          @close-auto-focus="handleCloseAutoFocus"
+          @focusin="handleFocusIn"
+          @keydown.capture="handleKeyDown"
+          @pointer-down-outside.prevent="requestDismiss"
+          @focus-outside.prevent="requestDismiss"
+          @escape-key-down.prevent="handleEscape"
         >
-          <RoundedButton
-            v-if="!hideCancel"
-            ref="cancelButton"
-            variant="default"
-            :text="cancelText"
-            :show-icon="showIcon"
-            :disabled="busy"
-            class="ef-banner-alert__button"
-            @click="run('cancel')"
-          >
-            <template #icon><AlertCloseIcon /></template>
-          </RoundedButton>
+          <DialogTitle class="ef-banner-alert__sr">{{ title }}</DialogTitle>
+          <DialogDescription v-if="description" class="ef-banner-alert__sr">
+            {{ description }}
+          </DialogDescription>
 
-          <RoundedButton
-            ref="confirmButton"
-            variant="primary"
-            :text="confirmText"
-            :show-icon="showIcon"
-            :loading="busy"
-            :disabled="busy"
-            class="ef-banner-alert__button"
-            @click="run('confirm')"
+          <div class="ef-banner-alert__banner" aria-hidden="true">
+            <span />
+            <span />
+          </div>
+
+          <div ref="contentBody" :class="contentClasses">
+            <div class="ef-banner-alert__body"><slot /></div>
+          </div>
+
+          <div
+            ref="actions"
+            class="ef-banner-alert__actions"
+            :data-hide-cancel="hideCancel ? '' : undefined"
           >
-            <template #icon><AlertTickIcon /></template>
-          </RoundedButton>
-        </div>
-      </DialogContent>
+            <RoundedButton
+              v-if="!hideCancel"
+              ref="cancelButton"
+              variant="default"
+              :text="cancelText"
+              :show-icon="showIcon"
+              :disabled="busy"
+              class="ef-banner-alert__button"
+              @click="run('cancel')"
+            >
+              <template #icon>
+                <!-- 参考用 1024 视图的填充叉形，不是两条描边 -->
+                <svg
+                  viewBox="0 0 1024 1024"
+                  width="1em"
+                  height="1em"
+                  fill="currentColor"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path
+                    d="M195.2 195.2a64 64 0 0 1 90.496 0L512 421.504 738.304 195.2a64 64 0 0 1 90.496 90.496L602.496 512 828.8 738.304a64 64 0 0 1-90.496 90.496L512 602.496 285.696 828.8a64 64 0 0 1-90.496-90.496L421.504 512 195.2 285.696a64 64 0 0 1 0-90.496z"
+                  />
+                </svg>
+              </template>
+            </RoundedButton>
+
+            <RoundedButton
+              ref="confirmButton"
+              variant="primary"
+              :text="confirmText"
+              :show-icon="showIcon"
+              :loading="busy"
+              :disabled="busy"
+              class="ef-banner-alert__button"
+              @click="run('confirm')"
+            >
+              <template #icon><AlertTickIcon /></template>
+            </RoundedButton>
+          </div>
+        </DialogContent>
+      </div>
     </DialogPortal>
   </DialogRoot>
 </template>
@@ -226,13 +449,22 @@ function handleOpenChange(next: boolean) {
   background: var(--ef-game-scrim);
 }
 
+.ef-banner-alert__viewport {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ef-z-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  /* 空视图层常驻 DOM，不能挡住页面；面板自己重新接收指针 */
+  pointer-events: none;
+}
+
 .ef-banner-alert {
   @include game-palette;
 
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  z-index: var(--ef-z-overlay);
+  position: relative;
   display: flex;
   box-sizing: border-box;
   flex-direction: column;
@@ -240,30 +472,42 @@ function handleOpenChange(next: boolean) {
   max-width: calc(100vw - 2em);
   /* dvh：手机上地址栏伸出时，100vh 比看得见的那块高 */
   max-height: calc(100dvh - 4em);
+  margin: 1em;
   padding: 1.7em 0 1rem;
   border-radius: 0.2em;
   background-color: var(--ef-game-paper-warm);
   box-shadow: 0 0 0.4em rgb(0 0 0 / 30%);
   color: var(--ef-game-ink);
-  translate: -50% -50%;
   transform-origin: top;
   outline: none;
-  overflow: hidden;
+  pointer-events: auto;
+  /* 负 z-index 的装饰层要留在自己的底色之上 */
+  isolation: isolate;
 }
 
 /* 官方底图的原创占位：右下角一片被椭圆遮罩收边的斜纹 */
 .ef-banner-alert::before {
   position: absolute;
-  right: -2em;
-  bottom: -2em;
-  width: 72%;
-  height: 58%;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
   background: repeating-linear-gradient(
     -45deg,
     rgb(42 39 40 / 0.055) 0 1px,
     transparent 1px 7px
   );
   mask-image: radial-gradient(ellipse at 100% 100%, #000 0 38%, transparent 72%);
+  content: "";
+  pointer-events: none;
+}
+
+/* 自定义底图盖在代码占位上；变量为空时这一层不画东西 */
+.ef-banner-alert::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--ef-game-alert-background) bottom right / 90% auto no-repeat;
   content: "";
   pointer-events: none;
 }
@@ -283,15 +527,36 @@ function handleOpenChange(next: boolean) {
   align-items: stretch;
   width: 100%;
   height: 4.5em;
+  border-radius: 0.2em 0.2em 0 0;
+  overflow: hidden;
   pointer-events: none;
 }
 
 .ef-banner-alert__banner > :first-child {
   @include game-banner-left(4.5em);
+
+  position: relative;
 }
 
 .ef-banner-alert__banner > :last-child {
   @include game-banner-right(4.5em);
+}
+
+/* 自定义横幅图盖在代码占位上；变量为空时这一层不画东西 */
+.ef-banner-alert__banner > :first-child::before,
+.ef-banner-alert__banner > :last-child::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+}
+
+.ef-banner-alert__banner > :first-child::before {
+  background: var(--ef-game-alert-banner-left) top left / contain repeat-x;
+}
+
+.ef-banner-alert__banner > :last-child::before {
+  background: var(--ef-game-alert-banner-right) top right / 100% 100% no-repeat;
 }
 
 /* --- 正文与按钮 --------------------------------------------------- */
@@ -306,7 +571,6 @@ function handleOpenChange(next: boolean) {
   margin-inline: 1rem;
   overflow-y: auto;
   overscroll-behavior: contain;
-  @include game-scrollbar;
 }
 
 .ef-banner-alert__body {
@@ -329,8 +593,24 @@ function handleOpenChange(next: boolean) {
   justify-content: center;
 }
 
-.ef-banner-alert__button {
+.ef-banner-alert .ef-banner-alert__button {
   width: 50%;
+  /* 参考按钮允许在 50% 行宽里各缩 8px，避免两个按钮加 gap 溢出行宽 */
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+/* 图标片里的图形按参考重设：主按钮 1.3em，次按钮 1em */
+.ef-banner-alert .ef-banner-alert__button :deep(svg) {
+  width: 1.3em;
+  height: 1.3em;
+}
+
+.ef-banner-alert
+  .ef-banner-alert__button[data-variant="default"]
+  :deep(svg) {
+  width: 1em;
+  height: 1em;
 }
 
 /* --- 动效 --------------------------------------------------------- */
@@ -424,7 +704,8 @@ function handleOpenChange(next: boolean) {
 
 @keyframes ef-banner-alert-content-exit {
   from {
-    opacity: 1;
+    /* 闪动中途关闭时从当前帧接着淡出，不再跳回不透明 */
+    opacity: var(--ef-game-alert-exit-opacity, 1);
   }
   to {
     opacity: 0;
@@ -434,7 +715,23 @@ function handleOpenChange(next: boolean) {
 @media (min-width: 768px) {
   .ef-banner-alert {
     max-width: calc(100vw - 0.2em);
+    margin: 0.5em;
   }
+}
+
+/* 关掉官方图片：底图和横幅都不画，剩一张白卡片 */
+:global([data-ef-game-images="off"] .ef-banner-alert),
+.ef-banner-alert[data-ef-game-images="off"] {
+  background-image: none;
+}
+
+:global([data-ef-game-images="off"] .ef-banner-alert::before),
+:global([data-ef-game-images="off"] .ef-banner-alert::after),
+:global([data-ef-game-images="off"] .ef-banner-alert__banner),
+.ef-banner-alert[data-ef-game-images="off"]::before,
+.ef-banner-alert[data-ef-game-images="off"]::after,
+.ef-banner-alert[data-ef-game-images="off"] .ef-banner-alert__banner {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -454,6 +751,7 @@ function handleOpenChange(next: boolean) {
   }
 
   .ef-banner-alert::before,
+  .ef-banner-alert::after,
   .ef-banner-alert__banner {
     display: none;
   }

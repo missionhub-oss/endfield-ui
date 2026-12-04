@@ -8,6 +8,8 @@ export type ScrollAreaProps = {
   orientation?: ScrollAreaOrientation;
   /** 拿到真正在滚的那个元素；页内目录、回到顶部要的就是它。卸载时回调 null。 */
   viewportRef?: (element: HTMLDivElement | null) => void;
+  /** 拿到外框元素；高度或高度上限写在它身上。卸载时回调 null。 */
+  rootRef?: (element: HTMLDivElement | null) => void;
 };
 </script>
 
@@ -27,7 +29,7 @@ export type ScrollAreaProps = {
  * 也才是一个能聚焦、有名称的区域；不溢出时不多占一个 Tab 停靠点。
  * 焦点、拖动、键盘滚动交给 reka-ui 的滚动区原语。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useAttrs } from "vue";
 import {
   ScrollAreaCorner,
   ScrollAreaRoot,
@@ -69,27 +71,61 @@ const scrollable = computed(
 );
 
 const viewportComponent = ref<{ viewportElement?: HTMLDivElement } | null>(null);
+const rootComponent = ref<{ $el?: unknown } | null>(null);
+const rootElement = ref<HTMLDivElement | null>(null);
+
+function getRootElement(): HTMLDivElement | null {
+  const element = rootComponent.value?.$el;
+  // 根组件始终渲染一个 div；$el 在挂载前是文本占位，不当作外框
+  return element instanceof HTMLDivElement ? element : null;
+}
 
 function getViewport(): HTMLDivElement | null {
   return viewportComponent.value?.viewportElement ?? null;
 }
 
+/* 横向条只认横向滚轮：参考用 deltaX，reka 内部用 deltaY 改 scrollLeft。
+   在根元素捕获阶段拦下，换成 deltaX，再把事件留在页面（不在条上时照旧） */
+function onRootWheel(event: WheelEvent) {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (!target.closest(".ef-scroll-area__bar--horizontal")) return;
+
+  const viewport = getViewport();
+  if (!viewport) return;
+
+  event.stopPropagation();
+
+  const delta = event.deltaX;
+  if (!delta) return;
+
+  const max = viewport.scrollWidth - viewport.clientWidth;
+  const next = viewport.scrollLeft + delta;
+  // 和参考一样：只有真的滚得动时才拦默认行为，到头了把滚动还给页面
+  if (next > 0 && next < max) event.preventDefault();
+  viewport.scrollLeft = next;
+}
+
 function measure() {
   const viewport = getViewport();
   if (!viewport) return;
-  // 让出滚动条的判断只看被允许的方向
-  overflowY.value = vertical.value && viewport.scrollHeight > viewport.clientHeight + 1;
-  overflowX.value = horizontal.value && viewport.scrollWidth > viewport.clientWidth + 1;
+  // 让出滚动条的判断只看被允许的方向；和参考一样不容 1px 的误差
+  overflowY.value = vertical.value && viewport.scrollHeight > viewport.clientHeight;
+  overflowX.value = horizontal.value && viewport.scrollWidth > viewport.clientWidth;
 }
 
 let resizeObserver: ResizeObserver | undefined;
 let mutationObserver: MutationObserver | undefined;
 
-onMounted(async () => {
-  await nextTick();
+onMounted(() => {
+  const root = getRootElement();
+  rootElement.value = root;
+  if (root) props.rootRef?.(root);
+
   const viewport = getViewport();
   if (!viewport) return;
 
+  // 子组件的 ref 在父组件 mounted 时已经就位：同步交出，父组件的 mounted 里就能读
   props.viewportRef?.(viewport);
   measure();
 
@@ -115,18 +151,22 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   mutationObserver?.disconnect();
   props.viewportRef?.(null);
+  props.rootRef?.(null);
+  rootElement.value = null;
 });
 
-defineExpose({ getViewport, measure });
+defineExpose({ rootElement, getRootElement, getViewport, measure });
 </script>
 
 <template>
   <ScrollAreaRoot
+    ref="rootComponent"
     v-bind="rootAttrs"
     type="auto"
     class="ef-scroll-area"
     data-scroll-area=""
     :data-orientation="orientation"
+    @wheel.capture="onRootWheel"
   >
     <ScrollAreaViewport
       ref="viewportComponent"
@@ -149,6 +189,8 @@ defineExpose({ getViewport, measure });
       v-if="vertical"
       orientation="vertical"
       class="ef-scroll-area__bar ef-scroll-area__bar--vertical"
+      aria-hidden="true"
+      @mousedown.prevent
     >
       <ScrollAreaThumb class="ef-scroll-area__thumb" />
     </ScrollAreaScrollbar>
@@ -157,11 +199,17 @@ defineExpose({ getViewport, measure });
       v-if="horizontal"
       orientation="horizontal"
       class="ef-scroll-area__bar ef-scroll-area__bar--horizontal"
+      aria-hidden="true"
+      @mousedown.prevent
     >
       <ScrollAreaThumb class="ef-scroll-area__thumb" />
     </ScrollAreaScrollbar>
 
-    <ScrollAreaCorner v-if="orientation === 'both'" class="ef-scroll-area__corner" />
+    <ScrollAreaCorner
+      v-if="orientation === 'both'"
+      class="ef-scroll-area__corner"
+      aria-hidden="true"
+    />
   </ScrollAreaRoot>
 </template>
 
@@ -207,6 +255,8 @@ defineExpose({ getViewport, measure });
 
 .ef-scroll-area :deep(.ef-scroll-area__bar--vertical) {
   inline-size: 0.75rem;
+  /* reka 给纵向滑块写的是未定义的 width 变量，补成整条宽，3px 线才能落在轨中央 */
+  --reka-scroll-area-thumb-width: 100%;
 
   &::before {
     inset-block: 0;
@@ -218,6 +268,8 @@ defineExpose({ getViewport, measure });
 
 .ef-scroll-area :deep(.ef-scroll-area__bar--horizontal) {
   block-size: 0.75rem;
+  /* 同理：横向滑块补整条高，3px 线才不会偏 */
+  --reka-scroll-area-thumb-height: 100%;
 
   &::before {
     inset-inline: 0;
@@ -261,12 +313,9 @@ defineExpose({ getViewport, measure });
   background: transparent;
 }
 
-/* 高对比模式下底色会被系统拿掉：换成系统的文字色，滑块才看得见 */
+/* 高对比模式下底色会被系统拿掉：只把滑块换成系统的文字色，轨线交给系统处理 */
 @media (forced-colors: active) {
   .ef-scroll-area :deep(.ef-scroll-area__thumb::before) {
-    background: CanvasText;
-  }
-  .ef-scroll-area :deep(.ef-scroll-area__bar::before) {
     background: CanvasText;
   }
 }

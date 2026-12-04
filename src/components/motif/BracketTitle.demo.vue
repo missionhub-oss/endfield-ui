@@ -18,9 +18,9 @@ const run = ref(0);
       <h3>字号</h3>
       <div class="stack">
         <BracketTitle>默认 4xl</BracketTitle>
-        <BracketTitle style="font-size: 2.5rem">色带标题 3xl</BracketTitle>
-        <BracketTitle style="font-size: 2rem">分节标题 2xl</BracketTitle>
-        <BracketTitle style="font-size: 1.125rem">行内 lg</BracketTitle>
+        <BracketTitle class="text-3xl">色带标题 3xl</BracketTitle>
+        <BracketTitle class="text-2xl">分节标题 2xl</BracketTitle>
+        <BracketTitle class="text-lg">行内 lg</BracketTitle>
       </div>
     </section>
 
@@ -36,12 +36,12 @@ const run = ref(0);
     <section>
       <h3>名称下的伴饰</h3>
       <div class="companions">
-        <BracketTitle :level="2" style="font-size: 3rem">岑砚</BracketTitle>
+        <BracketTitle :level="2">岑砚</BracketTitle>
         <div class="companions__row">
           <Tag>CEN YAN</Tag>
           <RegistrationStrip />
         </div>
-        <p class="note">
+        <p class="note note--spaced">
           只用于人物、地点、物品的名称——“一个被归档的条目”。普通的分节标题用分节标题。
         </p>
       </div>
@@ -50,8 +50,8 @@ const run = ref(0);
     <section>
       <h3>窄容器里不溢出</h3>
       <div class="narrow">
-        <BracketTitle style="font-size: 2.5rem">第七勘探区临时补给站</BracketTitle>
-        <BracketTitle style="font-size: 2rem; margin-top: 1rem">Northgate Depot</BracketTitle>
+        <BracketTitle class="text-3xl">第七勘探区临时补给站</BracketTitle>
+        <BracketTitle class="text-2xl" style="margin-top: 1rem">Northgate Depot</BracketTitle>
       </div>
     </section>
   </div>
@@ -60,7 +60,7 @@ const run = ref(0);
 <style scoped>
 .demo { display: grid; gap: 2rem; }
 section { display: grid; gap: 0.75rem; }
-h3 {
+section > h3 {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
   letter-spacing: 0.05em;
@@ -72,5 +72,6 @@ h3 {
 .companions { max-width: 28rem; }
 .companions__row { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
 .note { margin: 0; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
+.note--spaced { margin-top: 1rem; }
 .narrow { width: 14rem; padding: 0.75rem; border: 1px dashed var(--ef-line-strong); }
 </style>

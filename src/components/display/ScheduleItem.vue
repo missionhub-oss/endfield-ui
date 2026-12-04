@@ -9,10 +9,32 @@
  *     <template #title>测绘</template>
  *     <template #media><img src="…" alt="" /></template>
  *   </ScheduleItem>
+ *   <ScheduleItem start="2026-10-12" end="2026-10-18" :as="RouterLink" to="/survey/south" title="测绘" />
  *
  * 起止超出排期范围的条目会被裁到范围内；整个都在范围外的不画。
+ * 用 as 换成路由库链接时，li 自己的 id / data-* / aria-* / 监听器留在 li，
+ * to、replace 等路由参数才转给链接。
  */
 import type { Component } from "vue";
+
+/* 这些原生属性属于条目本身：换成路由链接时也留在 <li> 上 */
+const ROOT_ATTRS = new Set<string>([
+  "accesskey", "autocapitalize", "autofocus", "contenteditable", "dir",
+  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
+  "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype",
+  "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "tabindex",
+  "title", "translate", "writingsuggestions",
+]);
+
+const isRootAttr = (name: string) =>
+  // RouterLink 的 ariaCurrentValue 也是 aria- 开头，但它属于链接
+  name !== "aria-current-value" &&
+  (name === "class" ||
+    name === "style" ||
+    name.startsWith("data-") ||
+    name.startsWith("aria-") ||
+    name.startsWith("on") ||
+    ROOT_ATTRS.has(name));
 
 export type ScheduleItemVariant = "banner" | "system";
 
@@ -31,20 +53,57 @@ export type ScheduleItemProps = {
   href?: string;
   target?: string;
   rel?: string;
-  /** 用这个元素代替 `<a>`（路由库的链接组件）。传了就按链接处理。 */
+  /** 用这个元素代替 `<a>`（路由库的链接组件）。传了就按链接处理；to 等路由参数会转给它。 */
   as?: string | Component;
+  /** 链接被点击时触发；非链接条目不挂点击处理（与参考一致）。 */
+  onClick?: (event: MouseEvent) => void;
 };
 </script>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useAttrs, type StyleValue } from "vue";
 import Tag from "./Tag.vue";
 import { useSchedule } from "./Schedule.vue";
 import { daysBetween } from "../../lib/date";
 
+defineOptions({ inheritAttrs: false });
+
 const props = withDefaults(defineProps<ScheduleItemProps>(), {
   variant: "banner",
 });
+
+const attrs = useAttrs();
+
+/* attrs 不是响应式对象：每次渲染现读，别放进 computed 缓存 */
+function restAttrs() {
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+}
+
+/* 没换元素时，li 像普通元素一样收下全部属性；as 只把路由参数留给链接 */
+function rootAttrs() {
+  if (props.as === undefined) return restAttrs();
+  return Object.fromEntries(
+    Object.entries(restAttrs()).filter(([name]) => isRootAttr(name)),
+  );
+}
+
+function linkAttrs() {
+  if (props.as === undefined) return {};
+  return Object.fromEntries(
+    Object.entries(restAttrs()).filter(([name]) => !isRootAttr(name)),
+  );
+}
+
+/* 只传 defined 的值：href=undefined 会盖掉链接组件自己算好的地址 */
+function linkBind() {
+  return {
+    ...linkAttrs(),
+    ...(props.href !== undefined ? { href: props.href } : {}),
+    ...(props.target !== undefined ? { target: props.target } : {}),
+    ...(props.rel !== undefined ? { rel: props.rel } : {}),
+  };
+}
 
 const schedule = useSchedule("ScheduleItem");
 
@@ -68,6 +127,11 @@ const gridColumn = computed(() => `${from.value} / ${to.value}`);
 const clippedStart = computed(() => first.value < 0);
 const clippedEnd = computed(() => last.value >= schedule.value.days);
 
+/* 使用方的 style 放在后面，和参考的 { gridColumn, ...style } 一样能盖掉定位 */
+function rootStyle(): StyleValue {
+  return [{ gridColumn: gridColumn.value }, attrs.style as StyleValue];
+}
+
 const described = computed(() =>
   schedule.value.describe(props.start, props.end),
 );
@@ -80,16 +144,17 @@ const tag = computed(() => props.as ?? "a");
 <template>
   <li
     v-if="visible"
+    v-bind="rootAttrs()"
     :data-variant="variant"
     :data-clipped-start="clippedStart ? '' : undefined"
     :data-clipped-end="clippedEnd ? '' : undefined"
-    :style="{ gridColumn }"
-    class="ef-schedule-item"
+    :style="rootStyle()"
+    :class="['ef-schedule-item', $attrs.class]"
   >
     <template v-if="banner">
       <!-- 垫在条目下面的图，铺满并裁切；对读屏是装饰。插槽可能晚到，空着也不占位 -->
       <div class="ef-schedule-item__media" aria-hidden="true">
-        <slot name="media" />
+        <div class="ef-schedule-item__media-content" aria-hidden="true"><slot name="media" /></div>
       </div>
 
       <span class="ef-schedule-item__title">
@@ -97,10 +162,9 @@ const tag = computed(() => props.as ?? "a");
           <component
             :is="tag"
             v-if="isLink"
-            :href="href"
-            :target="target"
-            :rel="rel"
+            v-bind="linkBind()"
             class="ef-schedule-item__link"
+            @click="onClick"
           >
             <slot name="title">{{ title }}</slot>
           </component>
@@ -109,7 +173,7 @@ const tag = computed(() => props.as ?? "a");
       </span>
 
       <Tag variant="outline" size="sm" class="ef-schedule-item__type">
-        <slot name="type"><span v-if="type !== undefined">{{ type }}</span></slot>
+        <span class="ef-schedule-item__type-content"><slot name="type"><span v-if="type">{{ type }}</span></slot></span>
       </Tag>
     </template>
 
@@ -119,10 +183,9 @@ const tag = computed(() => props.as ?? "a");
         <component
           :is="tag"
           v-if="isLink"
-          :href="href"
-          :target="target"
-          :rel="rel"
+          v-bind="linkBind()"
           class="ef-schedule-item__link"
+          @click="onClick"
         >
           <slot name="title">{{ title }}</slot>
         </component>
@@ -160,6 +223,8 @@ const tag = computed(() => props.as ?? "a");
   }
 }
 
+/* 变体样式保持类级特异性：消费方的裸 li 重置压不过它；
+   要换内边距/底色就用自己的类或更高特异性的选择器。 */
 .ef-schedule-item[data-variant="banner"] {
   align-items: flex-start;
   justify-content: space-between;
@@ -182,8 +247,8 @@ const tag = computed(() => props.as ?? "a");
   inset: 0;
   z-index: -1;
 
-  /* 没有内容时别留一层空元素；插槽晚到也由 CSS 自己接住 */
-  &:not(:has(> *)) {
+  /* 没有内容时别留一层空元素；纯文本插槽也算有内容，插槽晚到也由 CSS 自己接住 */
+  &:has(> .ef-schedule-item__media-content:empty) {
     display: none;
   }
 
@@ -192,6 +257,12 @@ const tag = computed(() => props.as ?? "a");
     height: 100%;
     object-fit: cover;
   }
+}
+
+/* 隔一层再判空：:has() 只数元素子节点，纯文本插槽要包起来才看得见。壳不占位 */
+.ef-schedule-item__media-content,
+.ef-schedule-item__type-content {
+  display: contents;
 }
 
 .ef-schedule-item__title {
@@ -212,11 +283,12 @@ const tag = computed(() => props.as ?? "a");
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 500;
 }
 
-/* 链接铺满整个条目；焦点环画在条目上 */
+/* 链接铺满整个条目；焦点环画在条目上。保持行内，父级的省略号才能作用到文字 */
 .ef-schedule-item__link {
-  display: block;
+  display: inline;
   color: inherit;
   text-decoration: none;
   outline: none;
@@ -232,8 +304,8 @@ const tag = computed(() => props.as ?? "a");
   flex-shrink: 0;
 }
 
-/* 没给类型标签时收起来；插槽晚到也由 CSS 自己接住 */
-.ef-schedule-item__type:not(:has(> *)) {
+/* 没给类型标签时收起来；纯文本插槽和空字符串都算没有内容 */
+.ef-schedule-item__type:has(> .ef-schedule-item__type-content:empty) {
   display: none;
 }
 

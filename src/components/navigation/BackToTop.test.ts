@@ -1,9 +1,11 @@
 /*
- * BackToTop 行为测试：滚动出现、平滑回顶、减少动态效果、容器目标、焦点归还。
+ * BackToTop 行为测试：滚动出现、阈值/尺寸变化重算、平滑回顶、减少动态效果、
+ * 容器目标、焦点归还、原生属性透传。
  */
 import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BackToTop from "./BackToTop.vue";
+import type { BackToTopProps } from "./BackToTop.vue";
 
 const button = (wrapper: ReturnType<typeof mount>) => wrapper.get("button");
 
@@ -57,11 +59,76 @@ describe("BackToTop", () => {
     expect(button(wrapper).attributes("data-visible")).toBeUndefined();
   });
 
-  it("threshold 改阈值", async () => {
-    const wrapper = mount(BackToTop, { props: { threshold: 80 } });
-    setScroll(120);
+  it("threshold 改阈值立即重算，不用等下一次滚动", async () => {
+    const wrapper = mount(BackToTop, { props: { threshold: 400 } });
+    setScroll(150);
+    await wrapper.vm.$nextTick();
+    expect(button(wrapper).attributes("data-visible")).toBeUndefined();
+
+    await wrapper.setProps({ threshold: 100 });
+    expect(button(wrapper).attributes("data-visible")).toBe("");
+
+    await wrapper.setProps({ threshold: 200 });
+    expect(button(wrapper).attributes("data-visible")).toBeUndefined();
+  });
+
+  it("窗口尺寸变化时重新测量（浏览器可能钳制 scrollTop 而不派发 scroll）", async () => {
+    const wrapper = mount(BackToTop);
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      value: 900,
+    });
+    window.dispatchEvent(new Event("resize"));
     await wrapper.vm.$nextTick();
     expect(button(wrapper).attributes("data-visible")).toBe("");
+
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      value: 0,
+    });
+    window.dispatchEvent(new Event("resize"));
+    await wrapper.vm.$nextTick();
+    expect(button(wrapper).attributes("data-visible")).toBeUndefined();
+  });
+
+  it("容器尺寸变化时用 ResizeObserver 重新测量", async () => {
+    let notify: (() => void) | undefined;
+    const observeSpy = vi.fn();
+    const disconnectSpy = vi.fn();
+
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          notify = () => callback([], {} as ResizeObserver);
+        }
+        observe = observeSpy;
+        disconnect = disconnectSpy;
+      },
+    );
+
+    let top = 0;
+    const target = document.createElement("div");
+    Object.defineProperty(target, "scrollTop", {
+      configurable: true,
+      get: () => top,
+    });
+    target.scrollTo = vi.fn();
+    document.body.appendChild(target);
+
+    const wrapper = mount(BackToTop, {
+      props: { target, threshold: 100 },
+    });
+    expect(notify).toBeTypeOf("function");
+    expect(observeSpy).toHaveBeenCalledWith(target);
+
+    top = 500;
+    notify?.();
+    await wrapper.vm.$nextTick();
+    expect(button(wrapper).attributes("data-visible")).toBe("");
+
+    wrapper.unmount();
+    expect(disconnectSpy).toHaveBeenCalled();
   });
 
   it("点了滚回顶部，平滑地滚", async () => {
@@ -127,5 +194,47 @@ describe("BackToTop", () => {
     expect(target.style.outline).toBe("none");
     target.dispatchEvent(new FocusEvent("blur"));
     expect(target.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("尺寸映射：sm / md 的类名、data-size 和同一个箭头", () => {
+    const small = mount(BackToTop, { props: { size: "sm" } });
+    expect(small.classes()).toContain("ef-back-to-top--sm");
+    expect(button(small).attributes("data-size")).toBe("sm");
+    expect(small.get("svg").classes()).toContain("ef-back-to-top__arrow");
+
+    const medium = mount(BackToTop);
+    expect(medium.classes()).toContain("ef-back-to-top--md");
+    expect(button(medium).attributes("data-size")).toBe("md");
+    expect(medium.get("svg").classes()).toContain("ef-back-to-top__arrow");
+  });
+
+  it("原生 button 属性照常透传", () => {
+    const wrapper = mount(BackToTop, {
+      attrs: {
+        disabled: true,
+        form: "page",
+        name: "top",
+        value: "1",
+        tabindex: "2",
+      },
+    });
+    const element = button(wrapper);
+    expect(element.attributes("disabled")).toBeDefined();
+    expect(element.attributes("form")).toBe("page");
+    expect(element.attributes("name")).toBe("top");
+    expect(element.attributes("value")).toBe("1");
+    expect(element.attributes("tabindex")).toBe("2");
+  });
+
+  it("公开 Props 类型包含原生 button 属性", () => {
+    // BackToTopProps 漏掉 disabled / form / name / value 时，这一句无法通过类型检查。
+    const props = {
+      disabled: true,
+      form: "page",
+      name: "top",
+      value: "1",
+      type: "submit",
+    } satisfies BackToTopProps;
+    expect(props.form).toBe("page");
   });
 });

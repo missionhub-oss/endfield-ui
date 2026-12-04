@@ -20,6 +20,9 @@ describe("BracketTitle", () => {
     expect(brackets).toHaveLength(2);
     expect(brackets[0]!.text()).toBe("[");
     expect(brackets[1]!.text()).toBe("]");
+    expect(brackets[0]!.classes()).toContain("ef-bracket-title__bracket");
+    /* 可访问名称只来自名称段：两个括号都已 aria-hidden。 */
+    expect(wrapper.find(".ef-bracket-title__name").text()).toBe("北区仓储站");
   });
 
   it("层级可以改", async () => {
@@ -41,6 +44,66 @@ describe("BracketTitle", () => {
     const name = wrapper.find(".ef-bracket-title__name");
     expect(name.classes()).not.toContain("is-pending");
     expect(name.classes()).not.toContain("is-playing");
+  });
+
+  it("animate 从关到开时重新观察，关掉时停止动画", async () => {
+    const observed: Element[] = [];
+    const disconnected = vi.fn();
+    let fire: (() => void) | undefined;
+    class MockIntersectionObserver {
+      private readonly callback: IntersectionObserverCallback;
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback;
+        fire = () => {
+          this.callback(
+            [{ isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+        };
+      }
+      observe(node: Element) {
+        observed.push(node);
+      }
+      disconnect() {
+        disconnected();
+      }
+      unobserve() {}
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+      root = null;
+      rootMargin = "0px";
+      thresholds: readonly number[] = [];
+    }
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+
+    const wrapper = mount(BracketTitle, {
+      props: { animate: false },
+      slots: { default: "仓库" },
+    });
+    const name = () => wrapper.find(".ef-bracket-title__name");
+    expect(observed).toHaveLength(0);
+    expect(name().classes()).not.toContain("is-pending");
+
+    await wrapper.setProps({ animate: true });
+    expect(observed).toHaveLength(1);
+    expect(name().classes()).toContain("is-pending");
+
+    await wrapper.setProps({ animate: false });
+    expect(disconnected).toHaveBeenCalled();
+    expect(name().classes()).not.toContain("is-pending");
+
+    await wrapper.setProps({ animate: true });
+    expect(observed).toHaveLength(2);
+    expect(name().classes()).toContain("is-pending");
+
+    fire?.();
+    await nextTick();
+    expect(name().classes()).toContain("is-playing");
+    expect(name().classes()).not.toContain("is-pending");
+
+    await wrapper.setProps({ animate: false });
+    expect(name().classes()).not.toContain("is-playing");
   });
 
   it("没有 IntersectionObserver 时直接显示终态", async () => {

@@ -5,13 +5,21 @@
  * resolveItem 用同一个物品换稀有度，展示六档标题。
  */
 import { ref } from "vue";
+import AnimatedDialog from "./AnimatedDialog.vue";
 import ItemCard from "./ItemCard.vue";
 import ItemHoverCardLayer from "./ItemHoverCardLayer.vue";
+import RoundedButton from "./RoundedButton.vue";
 import type { ItemTooltipItem } from "./ItemTooltipCard.vue";
 import { prism } from "./demo-art";
 
 const grid = ref<HTMLElement | null>(null);
+const keyboardRoot = ref<HTMLElement | null>(null);
+const disabledRoot = ref<HTMLElement | null>(null);
+const narrowRoot = ref<HTMLElement | null>(null);
+const lateRoot = ref<HTMLElement | null>(null);
+const lateRootMounted = ref(false);
 const lastOpen = ref("—");
+const firstDisabled = ref(false);
 
 const base: Omit<ItemTooltipItem, "rarity"> = {
   name: "协议棱柱组",
@@ -27,8 +35,23 @@ const base: Omit<ItemTooltipItem, "rarity"> = {
   ],
 };
 
+/* 获取途径全是纯文本：面板里没有可聚焦项，用来演示 Tab 直接离开 */
+const narrowItem: ItemTooltipItem = {
+  ...base,
+  name: "协议棱柱组·窄屏",
+  rarity: 3,
+  obtainWays: [{ id: "refine", name: "精炼炉" }],
+};
+
 function resolveItem(id: string): ItemTooltipItem {
+  if (id === "no-link") return narrowItem;
+  if (id === "focus") return { ...base, rarity: 4 };
   return { ...base, rarity: Number(id) || 1 };
+}
+
+/* 弹窗层只认弹窗里的宿主，避免和页面上的网格互相抢 */
+function resolveDialogItem(id: string): ItemTooltipItem | null {
+  return id === "dialog" ? { ...base, rarity: 5 } : null;
 }
 
 function onChange(open: boolean) {
@@ -64,6 +87,106 @@ function onChange(open: boolean) {
     </section>
 
     <section>
+      <h3>键盘与计时</h3>
+      <div ref="keyboardRoot" class="grid">
+        <button type="button" class="trigger" data-item-tooltip-id="focus">
+          聚焦我，按 ↓ 进面板
+        </button>
+        <ItemHoverCardLayer
+          :root="keyboardRoot"
+          :resolve-item="resolveItem"
+          :disable-on-mobile="false"
+          :open-delay="400"
+          :close-delay="300"
+        />
+      </div>
+      <p class="note">
+        400 / 300ms 便于观察：停留不足 400ms 就移开不会闪卡；从面板穿过间隙回到按钮保持打开。
+      </p>
+    </section>
+
+    <section>
+      <h3>禁用子元素</h3>
+      <div ref="disabledRoot" class="grid">
+        <div class="host-row" data-item-tooltip-id="disabled">
+          <button type="button" class="trigger" :disabled="firstDisabled">
+            第一个子按钮
+          </button>
+          <button type="button" class="trigger">第二个子按钮</button>
+        </div>
+        <ItemHoverCardLayer
+          :root="disabledRoot"
+          :resolve-item="resolveItem"
+          :disable-on-mobile="false"
+          :open-delay="0"
+        />
+      </div>
+      <label class="switch">
+        <input v-model="firstDisabled" type="checkbox" />
+        聚焦第一个子按钮并 ↓ 进面板后，禁用它会关闭面板并把焦点交给第二个
+      </label>
+    </section>
+
+    <section>
+      <h3>弹窗内</h3>
+      <AnimatedDialog title="物品列表" description="悬浮卡挂到弹窗里，一次 Esc 只关预览">
+        <template #trigger>
+          <RoundedButton>打开物品列表</RoundedButton>
+        </template>
+        <div class="grid">
+          <button type="button" class="trigger" data-item-tooltip-id="dialog">
+            弹窗里的物品
+          </button>
+        </div>
+      </AnimatedDialog>
+      <ItemHoverCardLayer
+        :resolve-item="resolveDialogItem"
+        :disable-on-mobile="false"
+      />
+    </section>
+
+    <section>
+      <h3>窄屏无链接</h3>
+      <div ref="narrowRoot" class="grid">
+        <button type="button" class="trigger" data-item-tooltip-id="no-link">
+          面板里没有可聚焦项
+        </button>
+        <ItemHoverCardLayer
+          :root="narrowRoot"
+          :resolve-item="resolveItem"
+          :disable-on-mobile="false"
+          :width="240"
+        />
+      </div>
+      <p class="note">聚焦宿主后按 Tab：面板先收起，焦点照常走到页面下一个元素。</p>
+    </section>
+
+    <section>
+      <h3>rootRef 与未挂载的根</h3>
+      <div class="grid">
+        <button type="button" class="trigger" data-item-tooltip-id="late-out">
+          根外宿主（始终不响应）
+        </button>
+        <button type="button" class="trigger" @click="lateRootMounted = !lateRootMounted">
+          {{ lateRootMounted ? "卸载监听根" : "挂载监听根" }}
+        </button>
+      </div>
+      <div v-if="lateRootMounted" ref="lateRoot" class="grid">
+        <button type="button" class="trigger" data-item-tooltip-id="late-in">
+          根内宿主（挂载后响应）
+        </button>
+      </div>
+      <ItemHoverCardLayer
+        :root-ref="lateRoot"
+        :resolve-item="resolveItem"
+        :disable-on-mobile="false"
+      />
+      <p class="note">
+        根为 null 时一个宿主都不接受；挂载后只认根内的宿主。
+      </p>
+    </section>
+
+    <section>
       <h3>没有缓存数据</h3>
       <div class="grid">
         <button type="button" class="trigger" data-item-tooltip-id="missing">
@@ -89,9 +212,17 @@ h3 {
   text-transform: uppercase;
 }
 .grid { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
+.host-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .cell { display: grid; gap: 0.5rem; justify-items: center; }
 .caption { color: var(--ef-ink-secondary); font-size: var(--ef-text-xs); }
 .note { margin: 0; color: var(--ef-ink-secondary); font-size: var(--ef-text-xs); }
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ef-ink-secondary);
+  font-size: var(--ef-text-xs);
+}
 .trigger {
   padding: 0.625rem 1rem;
   border: 1px solid var(--ef-line-strong);

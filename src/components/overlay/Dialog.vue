@@ -13,9 +13,16 @@
  *   </Dialog>
  *
  * #trigger 可选；不传就用 v-model:open 自己控制。#title / #description /
- * #footer / #corner-art 可代替同名属性。需要明确回应的确认用 alert。
+ * #footer / #corner-art 可代替同名属性。initialFocus / finalFocus 换打开和
+ * 关闭后的落点，传 false 则不移动焦点。需要明确回应的确认用 alert。
  */
 export type DialogSize = "sm" | "md" | "lg";
+
+/** 打开 / 关闭时的焦点目标：false 不移动焦点，true 或省略走默认。 */
+export type DialogFocusTarget =
+  | boolean
+  | HTMLElement
+  | (() => HTMLElement | null | undefined);
 
 export type DialogProps = {
   /** 标题，在深色标题带里居中。它也是弹窗的可访问名称 */
@@ -32,13 +39,24 @@ export type DialogProps = {
   ornament?: boolean;
   /** 关闭图标的可访问名称 */
   closeLabel?: string;
+  /** 打开时焦点落到哪：false 不抢焦点；元素或函数指定目标；省略时正文第一个可聚焦元素 */
+  initialFocus?: DialogFocusTarget;
+  /** 关闭后焦点回到哪：false 留在原处；元素或函数指定目标；省略时触发按钮 */
+  finalFocus?: DialogFocusTarget;
   open?: boolean;
   defaultOpen?: boolean;
 };
 </script>
 
 <script setup lang="ts">
-import { computed, ref, useSlots, watch, type ComponentPublicInstance } from "vue";
+import {
+  computed,
+  ref,
+  useAttrs,
+  useSlots,
+  watch,
+  type ComponentPublicInstance,
+} from "vue";
 import {
   DialogClose as RekaDialogClose,
   DialogContent,
@@ -64,6 +82,8 @@ const props = withDefaults(defineProps<DialogProps>(), {
   alert: false,
   ornament: false,
   closeLabel: "关闭",
+  initialFocus: undefined,
+  finalFocus: undefined,
   open: undefined,
 });
 
@@ -72,6 +92,7 @@ const emit = defineEmits<{
 }>();
 
 const slots = useSlots();
+const attrs = useAttrs();
 const [open, setOpen] = useControllableState({
   value: () => props.open,
   defaultValue: props.defaultOpen ?? false,
@@ -85,24 +106,91 @@ const hasDescription = computed(() => props.description !== undefined || !!slots
 const triggerRef = ref<ComponentPublicInstance | null>(null);
 const anchor = computed(() => elementOf(triggerRef.value));
 const { theme, choice, sync } = useOverlayScope(anchor);
+/*
+ * 根主题不抄到浮层上：只在触发处有局部 data-theme 时才写。
+ * 不写就继续继承 <html>，打开期间切换亮 / 暗也会跟着走。
+ */
+const hasLocalTheme = ref(false);
+function syncScope() {
+  sync();
+  const themed = anchor.value?.closest<HTMLElement>("[data-theme]") ?? null;
+  hasLocalTheme.value = !!themed && themed !== document.documentElement;
+}
 watch(open, (next) => {
-  if (next) sync();
+  if (next) syncScope();
 });
+/* 触发元素在挂载后才出现；defaultOpen 不经过 open 的 watch */
+watch(
+  anchor,
+  (element) => {
+    if (open.value && element) syncScope();
+  },
+  { flush: "post" },
+);
 
 /* 确认弹窗的 role 覆盖 Reka 内部的 dialog；Esc 仍然走它的关闭逻辑 */
 const alertAttrs = computed(() => (props.alert ? { role: "alertdialog" } : {}));
 
+/*
+ * 省略标题 / 说明时，Reka 仍会生成并关联两个 id。
+ * 对应部件不存在就把引用去掉，免得读屏拿到悬空的名称和描述。
+ */
+const ariaAttrs = computed(() => {
+  const next: Record<string, string | undefined> = {};
+  if (!hasTitle.value && attrs["aria-labelledby"] === undefined) {
+    next["aria-labelledby"] = undefined;
+  }
+  if (!hasDescription.value && attrs["aria-describedby"] === undefined) {
+    next["aria-describedby"] = undefined;
+  }
+  return next;
+});
+
 const body = ref<HTMLElement | null>(null);
+
+function focusTarget(target: DialogFocusTarget): HTMLElement | null {
+  if (typeof target === "function") return target() ?? null;
+  return typeof target === "boolean" ? null : target;
+}
 
 /*
  * 打开时焦点落在正文里第一个可聚焦元素——第一个字段，或行动区的第一个按钮。
  * 正文里没有时交还给默认行为（标题带里的关闭按钮）。
+ * initialFocus 可以换落点；false 则完全不移动焦点。
  */
 function onOpenAutoFocus(event: Event) {
+  if (props.initialFocus === false) {
+    event.preventDefault();
+    return;
+  }
+
+  if (props.initialFocus !== undefined && props.initialFocus !== true) {
+    const target = focusTarget(props.initialFocus);
+    if (target) {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    }
+    return;
+  }
+
   const first = firstFocusableIn(body.value);
   if (!first) return;
   event.preventDefault();
   first.focus({ preventScroll: true });
+}
+
+/* 关闭后默认由 Reka 还给触发按钮；finalFocus 换目标，false 留在原处。 */
+function onCloseAutoFocus(event: Event) {
+  if (props.finalFocus === false) {
+    event.preventDefault();
+    return;
+  }
+
+  if (props.finalFocus === undefined || props.finalFocus === true) return;
+  const target = focusTarget(props.finalFocus);
+  if (!target) return;
+  event.preventDefault();
+  target.focus({ preventScroll: true });
 }
 
 /* 确认弹窗点遮罩不关；Esc 不走这个事件，所以仍然能关 */
@@ -118,15 +206,19 @@ function onInteractOutside(event: Event) {
     </DialogTrigger>
 
     <DialogPortal>
-      <DialogOverlay class="ef-dialog__backdrop" :data-theme="theme" />
+      <DialogOverlay
+        class="ef-dialog__backdrop"
+        :data-theme="hasLocalTheme ? theme : undefined"
+      />
       <DialogContent
-        v-bind="{ ...$attrs, ...alertAttrs }"
+        v-bind="{ ...$attrs, ...alertAttrs, ...ariaAttrs }"
         class="ef-dialog"
         :data-size="size"
         aria-modal="true"
-        :data-theme="theme"
+        :data-theme="hasLocalTheme ? theme : undefined"
         :data-choice="choice"
         @open-auto-focus="onOpenAutoFocus"
+        @close-auto-focus="onCloseAutoFocus"
         @interact-outside="onInteractOutside"
       >
         <div class="ef-dialog__header" data-theme="dark">
@@ -134,7 +226,12 @@ function onInteractOutside(event: Event) {
             <DialogTitle v-if="hasTitle" class="ef-dialog__title">
               <slot name="title">{{ title }}</slot>
             </DialogTitle>
-            <span v-if="ornament" class="ef-dialog__ornament" aria-hidden="true">
+            <span
+              v-if="ornament"
+              class="ef-dialog__ornament"
+              data-ornament=""
+              aria-hidden="true"
+            >
               <span v-for="dot in 6" :key="dot" />
             </span>
           </div>
@@ -158,7 +255,12 @@ function onInteractOutside(event: Event) {
               <slot />
             </div>
 
-            <div v-if="$slots['corner-art']" class="ef-dialog__corner-art" aria-hidden="true">
+            <div
+              v-if="$slots['corner-art']"
+              class="ef-dialog__corner-art"
+              data-corner-art=""
+              aria-hidden="true"
+            >
               <slot name="corner-art" />
             </div>
           </div>
@@ -286,9 +388,10 @@ function onInteractOutside(event: Event) {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  user-select: none;
   @include dot-grid;
 
-  @media (forced-colors: active) {
+  @media (forced-colors: active), print {
     display: none;
   }
 }

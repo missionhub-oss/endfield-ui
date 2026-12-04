@@ -3,13 +3,24 @@
  * Panel 演示：band 标题带、line 细线标题、标题带里的控件、不描边。
  * 演示页会自动发现这个文件，不需要登记。
  *
- * 文案全部虚构；按钮与标签用普通 HTML，避免把其他组的组件拖进来。
+ * 文案全部虚构；标题带里的控件用真实组件，验证反转主题对嵌套控件、
+ * 焦点环和下拉浮层同样生效。
  */
+import { ref } from "vue";
 import Panel from "./Panel.vue";
 import PanelBody from "./PanelBody.vue";
 import PanelHeader from "./PanelHeader.vue";
 import PanelRow from "./PanelRow.vue";
 import PanelRows from "./PanelRows.vue";
+import Tag from "./Tag.vue";
+import Checkbox from "../form/Checkbox.vue";
+import Button from "../action/Button.vue";
+import IconButton from "../action/IconButton.vue";
+import DropdownMenu from "../overlay/DropdownMenu.vue";
+import DropdownMenuItem from "../overlay/DropdownMenuItem.vue";
+import { Menu } from "../../icons/Menu";
+
+const unreadOnly = ref(true);
 
 const rows = [
   ["采样点", "128"],
@@ -41,16 +52,16 @@ const rows = [
       <Panel class="card">
         <PanelHeader variant="line">
           勘探说明
-          <template #extra><span class="tag">草稿</span></template>
+          <template #extra>
+            <Tag size="sm" variant="outline">草稿</Tag>
+          </template>
         </PanelHeader>
         <PanelBody class="copy">
           面板的底色只比页面差一档，靠 1px 的线分层。没有圆角，也没有阴影。
         </PanelBody>
         <PanelBody class="actions">
-          <button type="button" class="plain-button">取消</button>
-          <button type="button" class="plain-button plain-button--strong">
-            保存
-          </button>
+          <Button size="sm" variant="light">取消</Button>
+          <Button size="sm">保存</Button>
         </PanelBody>
       </Panel>
     </section>
@@ -61,12 +72,18 @@ const rows = [
         <PanelHeader>
           测绘进度
           <template #extra>
-            <label class="check">
-              <input type="checkbox" checked />
-              只看未完成
-            </label>
-            <span class="tag">草稿</span>
-            <button type="button" class="link-button">导出</button>
+            <Checkbox v-model="unreadOnly">只看未完成</Checkbox>
+            <Tag size="sm" variant="outline">草稿</Tag>
+            <Button size="sm" variant="text">导出</Button>
+            <DropdownMenu align="end">
+              <template #trigger>
+                <IconButton size="sm" aria-label="更多操作">
+                  <Menu />
+                </IconButton>
+              </template>
+              <DropdownMenuItem>重新测绘</DropdownMenuItem>
+              <DropdownMenuItem>归档</DropdownMenuItem>
+            </DropdownMenu>
           </template>
         </PanelHeader>
         <PanelRows>
@@ -81,6 +98,13 @@ const rows = [
       <h3>不描边</h3>
       <Panel :bordered="false" class="card">
         <PanelBody class="copy">只靠底色差分层的面板。</PanelBody>
+      </Panel>
+    </section>
+
+    <section>
+      <h3>使用方覆盖描边</h3>
+      <Panel class="card accent">
+        <PanelBody class="copy">一个 class 换成强调色描边，默认令牌不动。</PanelBody>
       </Panel>
     </section>
   </div>
@@ -106,10 +130,12 @@ h3 {
   max-width: 24rem;
 }
 .wide {
-  max-width: 30rem;
+  max-width: 28rem;
 }
+/* 参考 text-sm 同时给 1.4 行高；不要把正文留给 html 的 1.5 */
 .copy {
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   color: var(--ef-ink-secondary);
 }
 .actions {
@@ -118,45 +144,12 @@ h3 {
   gap: 0.75rem;
   border-top: 1px solid var(--ef-line);
 }
+/* 单类覆盖走组件暴露的变量，不依赖样式加载顺序 */
+.accent {
+  --ef-panel-border: 1px solid var(--ef-action);
+}
 .tech {
   font-family: var(--ef-font-tech);
   font-variant-numeric: tabular-nums;
-}
-.tag {
-  border: 1px solid var(--ef-line-strong);
-  padding: 0.125rem 0.375rem;
-  font-size: var(--ef-text-xs);
-  line-height: 1;
-}
-.check {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: var(--ef-text-xs);
-  white-space: nowrap;
-}
-.link-button {
-  border: 0;
-  border-bottom: 1px solid currentColor;
-  padding: 0.125rem 0;
-  font: inherit;
-  font-size: var(--ef-text-xs);
-  color: var(--ef-ink);
-  background: transparent;
-  cursor: pointer;
-}
-.plain-button {
-  border: 1px solid var(--ef-line-strong);
-  padding: 0.375rem 0.875rem;
-  font: inherit;
-  font-size: var(--ef-text-sm);
-  color: var(--ef-ink);
-  background: var(--ef-surface);
-  cursor: pointer;
-}
-.plain-button--strong {
-  border-color: var(--ef-ink);
-  color: var(--ef-ink-inverse);
-  background: var(--ef-surface-inverse);
 }
 </style>

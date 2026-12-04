@@ -23,6 +23,8 @@ import ToolbarButton from "./ToolbarButton.vue";
 
 const props = withDefaults(
   defineProps<{
+    /** 只有图标时必填；有文字时读屏直接用文字。 */
+    "aria-label"?: string;
     /** 在 ToolbarToggleGroup 里的标识；组的值里放的就是它。 */
     value?: string;
     /** 受控的按下状态；单独用时才需要。 */
@@ -42,6 +44,11 @@ const emit = defineEmits<{
 const slots = useSlots();
 const toolbar = useToolbarContext();
 const group = useToolbarToggleGroupContext();
+
+/* defineProps 里的 "aria-label" 在运行时是 camelCase 的 ariaLabel */
+const ariaLabel = computed(
+  () => (props as unknown as { ariaLabel?: string }).ariaLabel,
+);
 
 const [standalonePressed, setStandalonePressed] = useControllableState({
   value: () => props.pressed,
@@ -82,6 +89,7 @@ function toggle() {
   <ToolbarButton
     :disabled="isDisabled"
     :icon-only="!slots.default"
+    :aria-label="ariaLabel"
     :aria-pressed="isPressed ? 'true' : 'false'"
     :data-state="isPressed ? 'on' : 'off'"
     :data-pressed="isPressed ? '' : undefined"
@@ -96,8 +104,50 @@ function toggle() {
 </template>
 
 <style scoped lang="scss">
-/* 尺寸、悬停、按下、禁用由 ToolbarButton 统一画；这里只固定自己的占位 */
+/* 尺寸、悬停、按下、禁用由 ToolbarButton 统一画；这里固定占位，并兜住按下态 */
 .ef-toolbar-toggle {
   flex-shrink: 0;
+}
+
+/*
+ * 按下的开关钮悬停 / 按住时仍是反转填充。
+ * 重复类名是故意的：本地再加一层，基础钮的悬停规则怎么变都盖不掉按下态。
+ */
+.ef-toolbar-toggle.ef-toolbar-toggle[data-pressed]:hover:not([data-disabled]),
+.ef-toolbar-toggle.ef-toolbar-toggle[data-pressed]:active:not([data-disabled]) {
+  color: var(--ef-ink-inverse);
+  background: var(--ef-surface-inverse);
+}
+
+/*
+ * 高对比模式：基础钮的 forced-color-adjust: none 会让图标逃过系统换色，
+ * 这里按参考补上按下 / 禁用按下的图标色；常态不画边框，键盘聚焦时保留 2px 环。
+ */
+@media (forced-colors: active) {
+  /* 上面那条悬停规则也会盖掉系统的高亮底，这里换回来 */
+  .ef-toolbar-toggle.ef-toolbar-toggle[data-pressed]:hover:not([data-disabled]),
+  .ef-toolbar-toggle.ef-toolbar-toggle[data-pressed]:active:not([data-disabled]) {
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  .ef-toolbar-toggle.ef-toolbar-toggle[data-pressed]
+    :deep(.ef-toolbar-button__icon) {
+    color: HighlightText;
+  }
+
+  .ef-toolbar-toggle.ef-toolbar-toggle[data-disabled][data-pressed]
+    :deep(.ef-toolbar-button__icon) {
+    color: Canvas;
+  }
+
+  .ef-toolbar-toggle.ef-toolbar-toggle[data-pressed]:not(:focus-visible) {
+    outline: none;
+  }
+
+  .ef-toolbar-toggle.ef-toolbar-toggle[data-pressed]:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 </style>

@@ -1,3 +1,15 @@
+<script lang="ts">
+/*
+ * ToolbarSeparator 的公开类型。
+ *
+ * 分隔元素接受普通 div 属性（id、data-*、aria-*、class 和事件）；
+ * style 仍按现有的 attrs 透传保留，不额外收窄。
+ */
+import type { HTMLAttributes } from "vue";
+
+export type ToolbarSeparatorProps = HTMLAttributes;
+</script>
+
 <script setup lang="ts">
 /*
  * 工具栏的分隔：一条短线，方向和工具栏垂直。
@@ -8,10 +20,13 @@
  *   <ToolbarButton>导出</ToolbarButton>
  *
  * 横排时是竖线，竖排时是横线；所在的那一条或那一组禁用时跟着变灰。
+ * 额外的 div 属性、类名和子节点都落在分隔元素本身上。
  */
 import { computed } from "vue";
 import { ToolbarSeparator as RekaToolbarSeparator } from "reka-ui";
 import { useToolbarContext } from "./Toolbar.vue";
+
+defineOptions({ inheritAttrs: false });
 
 const toolbar = useToolbarContext();
 
@@ -22,16 +37,19 @@ const lineOrientation = computed(() =>
 </script>
 
 <template>
-  <!-- as-child：让 role 和禁用状态由 Reka 输出，方向和线宽由这里覆盖 -->
+  <!-- as-child：让 role 和禁用状态由 Reka 输出；div 属性、方向和线宽由这里合并 -->
   <RekaToolbarSeparator as-child>
     <div
+      v-bind="$attrs"
       :class="[
         'ef-toolbar-separator',
         `ef-toolbar-separator--${lineOrientation}`,
       ]"
       :data-orientation="lineOrientation"
       :aria-orientation="lineOrientation"
-    />
+    >
+      <slot />
+    </div>
   </RekaToolbarSeparator>
 </template>
 

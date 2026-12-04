@@ -32,6 +32,19 @@ const scenes = [
 
 const index = ref(1);
 const autoplay = ref(false);
+/* 动态删减：当前张在本次更新里不能被短暂 inert 掉 */
+const dynamicScenes = ref(scenes.slice());
+const dynamicIndex = ref(scenes.length - 1);
+
+function removeFirstScene() {
+  if (dynamicScenes.value.length > 1) {
+    dynamicScenes.value = dynamicScenes.value.slice(1);
+  }
+}
+
+function restoreScenes() {
+  dynamicScenes.value = scenes.slice();
+}
 </script>
 
 <template>
@@ -110,6 +123,36 @@ const autoplay = ref(false);
     </section>
 
     <section>
+      <h3>动态删减</h3>
+      <div class="frame stack">
+        <Carousel aria-label="动态删减演示" v-model:index="dynamicIndex">
+          <CarouselSlide
+            v-for="scene in dynamicScenes"
+            :key="scene.title"
+            :title="scene.title"
+            :description="scene.description"
+          >
+            <div class="scene" :class="`scene--${scenes.indexOf(scene)}`" />
+          </CarouselSlide>
+        </Carousel>
+        <div class="row">
+          <button
+            type="button"
+            class="demo-button"
+            :disabled="dynamicScenes.length <= 1"
+            @click="removeFirstScene"
+          >
+            删掉第一张
+          </button>
+          <button type="button" class="demo-button" @click="restoreScenes">
+            恢复五张
+          </button>
+          <span class="readout">index = {{ dynamicIndex }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section>
       <h3>幻灯片里有链接</h3>
       <div class="frame">
         <Carousel aria-label="站点介绍">
@@ -150,7 +193,7 @@ const autoplay = ref(false);
         </Carousel>
         <label class="toggle">
           <input v-model="autoplay" type="checkbox" />
-          <span>自动翻页（悬停或聚焦时暂停）</span>
+          <span>自动翻页（组件内有暂停钮，悬停或聚焦也会暂停）</span>
         </label>
       </div>
     </section>
@@ -202,6 +245,7 @@ h3 {
   background: var(--ef-surface);
   color: var(--ef-ink);
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 4px;

@@ -4,13 +4,21 @@
  *
  * 侧轨、全屏菜单把它按在底部时，用 provide 改这里，里面的 NavAction 不用自己写 layout。
  */
-import type { Component, InjectionKey } from "vue";
+import type {
+  Component,
+  InjectionKey,
+  MaybeRefOrGetter,
+} from "vue";
 
 export type NavActionLayout = "inline" | "block" | "stacked";
 
-/** 侧轨 / 全屏菜单用它告诉里面的主行动块怎么摆；不对外导出。 */
-export const navActionLayoutKey: InjectionKey<NavActionLayout | null> =
-  Symbol("NavActionLayout");
+/**
+ * 顶栏 / 侧轨 / 全屏菜单用它告诉里面的主行动块怎么摆；不对外导出。
+ * 可以传 computed：侧轨收起 / 展开时，里面的块会跟着换摆法。
+ */
+export const navActionLayoutKey: InjectionKey<
+  MaybeRefOrGetter<NavActionLayout> | null
+> = Symbol("NavActionLayout");
 
 export type NavActionProps = {
   /** 摆法；不写时听容器的。inline 顶栏、block 通宽、stacked 竖排。 */
@@ -39,7 +47,16 @@ export type NavActionProps = {
  *   #icon      换掉默认的三角
  *   #default   文字
  */
-import { computed, inject } from "vue";
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  toValue,
+  watch,
+  type ComponentPublicInstance,
+} from "vue";
 import { TriangleRight } from "../../icons/TriangleRight";
 
 const props = withDefaults(defineProps<NavActionProps>(), {
@@ -49,9 +66,12 @@ const props = withDefaults(defineProps<NavActionProps>(), {
 
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
 
-/* 没写 layout 时听容器的：侧轨给 stacked，全屏菜单的底部给 block */
+/* 没写 layout 时听容器的：顶栏给 inline，侧轨给 stacked，全屏菜单底部给 block */
 const inherited = inject(navActionLayoutKey, null);
-const layout = computed(() => props.layout ?? inherited ?? "inline");
+const layout = computed(() => {
+  const fromContainer = toValue<NavActionLayout | null>(inherited);
+  return props.layout ?? fromContainer ?? "inline";
+});
 
 /* href 和 as 都算链接；都不给时是按钮 */
 const isLink = computed(
@@ -91,11 +111,53 @@ const actionProps = computed(() => ({
     : {}),
   onClick: handleClick,
 }));
+
+/*
+ * 自定义链接组件可能不转发 attrs：监听落不到根元素上的话，禁用态仍会跳转。
+ * 直接在它渲染出的根元素上守一道，只拦默认行为，不额外触发 click。
+ */
+const root = ref<HTMLElement | ComponentPublicInstance | null>(null);
+let guarded: HTMLElement | null = null;
+
+function blockDisabledClick(event: MouseEvent) {
+  event.preventDefault();
+}
+
+function rootElement(
+  value: HTMLElement | ComponentPublicInstance | null,
+): HTMLElement | null {
+  if (value instanceof HTMLElement) return value;
+  const element = value?.$el;
+  return element instanceof HTMLElement ? element : null;
+}
+
+function syncClickGuard() {
+  const element = rootElement(root.value);
+  const shouldGuard =
+    element !== null && props.disabled && typeof tag.value !== "string";
+
+  if (guarded && (guarded !== element || !shouldGuard)) {
+    guarded.removeEventListener("click", blockDisabledClick, true);
+  }
+  guarded = element;
+
+  if (element && shouldGuard) {
+    element.addEventListener("click", blockDisabledClick, true);
+  }
+}
+
+onMounted(syncClickGuard);
+watch([() => props.disabled, tag, root], syncClickGuard, { flush: "post" });
+onBeforeUnmount(() => {
+  guarded?.removeEventListener("click", blockDisabledClick, true);
+  guarded = null;
+});
 </script>
 
 <template>
   <component
     :is="tag"
+    ref="root"
     v-bind="actionProps"
     :class="[
       'ef-nav-action',
@@ -139,18 +201,16 @@ const actionProps = computed(() => ({
     background-color var(--ef-duration-fast) var(--ef-ease-standard),
     color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring;
-
-  @media (forced-colors: active) {
-    border: 1px solid ButtonText;
-  }
 }
 
-/* inline：顶栏里，高 40px；block：通宽横条；stacked：竖排、至少 96px */
+/* inline：顶栏里，高 40px；block：通宽横条；stacked：竖排、至少 96px。
+   行高按参考字阶：text-sm 为 1.4，text-base 为 1.6。 */
 .ef-nav-action--inline {
   height: 2.5rem;
   gap: 0.625rem;
   padding-inline: 1rem;
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
 }
 
 .ef-nav-action--block {
@@ -160,6 +220,7 @@ const actionProps = computed(() => ({
   gap: 0.75rem;
   padding-inline: 1rem;
   font-size: var(--ef-text-base);
+  line-height: 1.6;
 }
 
 .ef-nav-action--stacked {
@@ -171,6 +232,7 @@ const actionProps = computed(() => ({
   gap: 0.5rem;
   padding-block: 0.75rem;
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
 }
 
 /* --- 颜色：反转填充，悬停换信号黄 ---------------------------------- */
@@ -224,6 +286,7 @@ const actionProps = computed(() => ({
   height: 1px;
 }
 
+/* 横排单行放不下时省略；竖排不截断，文字长了就往下长 */
 .ef-nav-action__label {
   min-width: 0;
   overflow: hidden;
@@ -232,21 +295,10 @@ const actionProps = computed(() => ({
 
 /* 竖排时文字竖着读；字距稍微拉开，免得笔画挨在一起 */
 .ef-nav-action__label--stacked {
+  min-width: auto;
+  overflow: visible;
+  text-overflow: clip;
   letter-spacing: 0.05em;
   writing-mode: vertical-rl;
-}
-
-/* --- 高对比模式：底色会被系统换掉，补一圈线 ------------------------ */
-
-@media (forced-colors: active) {
-  .ef-nav-action.is-disabled {
-    border-color: GrayText;
-    color: GrayText;
-  }
-
-  .ef-nav-action__divider {
-    background: ButtonText;
-    opacity: 1;
-  }
 }
 </style>

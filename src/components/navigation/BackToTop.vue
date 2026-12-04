@@ -1,10 +1,11 @@
 <script lang="ts">
-/*
- * 回到顶部的公开类型。
- */
+import type { ButtonHTMLAttributes } from "vue";
+
+/** 48px（默认）或 40px 见方。 */
 export type BackToTopSize = "sm" | "md";
 
-export type BackToTopProps = {
+/* 组件自己的 props；运行时只声明这些，其余原生属性继续走 attrs。 */
+type BackToTopOwnProps = {
   /** 默认"回到顶部"。模板里写 aria-label。 */
   ariaLabel?: string;
   /** 看哪个滚动容器、回到谁的顶部。不传就是整个页面。 */
@@ -15,6 +16,13 @@ export type BackToTopProps = {
   size?: BackToTopSize;
   type?: "button" | "submit" | "reset";
 };
+
+/*
+ * 公开类型：连同原生 <button> 的属性一起接受，form / name / value / disabled 都有补全。
+ * type 是自己的枚举，从原生属性里去掉，避免两个同名类型打架。
+ */
+export type BackToTopProps = BackToTopOwnProps &
+  Omit<ButtonHTMLAttributes, "type">;
 </script>
 
 <script setup lang="ts">
@@ -23,15 +31,17 @@ export type BackToTopProps = {
  *
  * 用法：
  *   <BackToTop />
- *   <BackToTop :target="scroller" :threshold="120" size="sm" class="absolute right-3 bottom-3" />
+ *   <BackToTop :target="scroller" :threshold="120" size="sm" class="in-corner" />
  *
  * 默认看整个页面、自己 fixed 在视口右下角；放进某个滚动容器时传 target，
- * 并用 class 把位置改成相对那个容器的。
+ * 并用一个自己的 class 改成相对那个容器的 absolute（right/bottom: 0.75rem）。
+ * 祖先有 transform、filter 或容器查询时 fixed 不再相对视口：把按钮放到那一栏的最后，
+ * 用一个自己的 class 改成 position: sticky; bottom: 1rem; align-self: flex-end。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ArrowRight } from "../../icons/ArrowRight";
 
-const props = withDefaults(defineProps<BackToTopProps>(), {
+const props = withDefaults(defineProps<BackToTopOwnProps>(), {
   ariaLabel: "回到顶部",
   threshold: 400,
   size: "md",
@@ -42,6 +52,7 @@ const emit = defineEmits<{ click: [event: MouseEvent] }>();
 
 const visible = ref(false);
 let bound: HTMLElement | Window | null = null;
+let observer: ResizeObserver | null = null;
 
 /* 页面滚了看 window，容器滚了看容器；target 晚到时由 watch 重新绑 */
 function measure() {
@@ -53,20 +64,33 @@ function measure() {
 }
 
 function unbind() {
-  if (!bound) return;
-  bound.removeEventListener("scroll", measure);
-  bound = null;
+  if (bound) {
+    bound.removeEventListener("scroll", measure);
+    bound = null;
+  }
+  window.removeEventListener("resize", measure);
+  observer?.disconnect();
+  observer = null;
 }
 
 function bind() {
   unbind();
   bound = props.target ?? window;
   bound.addEventListener("scroll", measure, { passive: true });
+  /* 视口尺寸变了，浏览器可能钳制 scrollTop 而不派发 scroll */
+  window.addEventListener("resize", measure);
+  /* 内容晚到（图片、字体）时容器高度变了，同样可能钳制 scrollTop */
+  if (typeof ResizeObserver !== "undefined") {
+    observer = new ResizeObserver(measure);
+    observer.observe(props.target ?? document.body);
+  }
   measure();
 }
 
 onMounted(bind);
 watch(() => props.target, bind);
+/* 阈值运行时变了要立刻重算，不用等下一次滚动 */
+watch(() => props.threshold, measure);
 onBeforeUnmount(unbind);
 
 /**
@@ -147,6 +171,8 @@ function handleClick(event: MouseEvent) {
   align-items: center;
   justify-content: center;
   border: 0;
+  /* 直角方块：各浏览器 UA 对 button 的圆角不一样，显式压成 0 */
+  border-radius: 0;
   background: var(--ef-surface-inverse);
   color: var(--ef-ink-inverse);
   box-shadow: var(--ef-shadow-md);

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 /*
  * Table 演示：排序、勾选、展开明细、行内操作、右键菜单、空状态、加载中、
- * 紧凑/舒适两种行高，以及浅表头、斑马线替代方案（每隔五行加重）、冻结首列与吸顶表头。
- * 数据与文案全部虚构。
+ * 紧凑/舒适两种行高，以及浅表头、斑马线替代方案（每隔五行加重）、
+ * 冻结首列、吸顶表头、双轴滚动与明细钉在左缘。数据与文案全部虚构。
  */
-import { computed, nextTick, ref } from "vue";
+import { computed, h, nextTick, ref } from "vue";
+import { createIcon } from "../../icons/create-icon";
 import Button from "../action/Button.vue";
+import IconButton from "../action/IconButton.vue";
+import EmptyState from "../feedback/EmptyState.vue";
 import Checkbox from "../form/Checkbox.vue";
 import Sparkline from "./Sparkline.vue";
 import Table from "./Table.vue";
@@ -19,6 +22,14 @@ import Tag from "./Tag.vue";
 import type { TableSortDirection } from "./Table.vue";
 
 type Status = "运输中" | "已延误" | "已到站" | "待发运";
+
+/* 行内操作用的原创几何图标：复制链接与打印单据 */
+const LinkIcon = createIcon("LinkIcon", () =>
+  h("path", { d: "M10 8H4v8h6M14 8h6v8h-6M8 12h8" }),
+);
+const PrintIcon = createIcon("PrintIcon", () =>
+  h("path", { d: "M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z" }),
+);
 
 type Shipment = {
   id: string;
@@ -106,6 +117,7 @@ function toggleAll(checked: boolean) {
 }
 
 /* --- 展开 ---------------------------------------------------------- */
+const firstRowId = rows[0]!.id;
 const openRows = ref<Set<string>>(new Set([rows[4]!.id]));
 
 function setRowOpen(id: string, expanded: boolean) {
@@ -150,6 +162,14 @@ function closeMenu() {
 function runAction(label: string) {
   lastAction.value = `${label}：${menu.value?.row.id ?? ""}`;
   closeMenu();
+}
+
+function copyLink(id: string) {
+  lastAction.value = `已复制 ${id} 的链接`;
+}
+
+function printReceipt(id: string) {
+  lastAction.value = `已打印 ${id} 的单据`;
 }
 
 function menuTogglePick() {
@@ -239,7 +259,7 @@ function finishLoading() {
         </TableHead>
         <TableBody>
           <TableRow v-for="row in sortedRows.slice(0, 6)" :key="row.id">
-            <TableCell row-header>{{ row.id }}</TableCell>
+            <TableCell row-header class="demo-id">{{ row.id }}</TableCell>
             <TableCell>{{ row.cargo }}</TableCell>
             <TableCell>{{ row.station }}</TableCell>
             <TableCell numeric>{{ row.count }}</TableCell>
@@ -280,7 +300,7 @@ function finishLoading() {
                 @checked-change="togglePick(row.id, $event)"
               />
             </TableCell>
-            <TableCell row-header>{{ row.id }}</TableCell>
+            <TableCell row-header class="demo-id">{{ row.id }}</TableCell>
             <TableCell>{{ row.cargo }}</TableCell>
             <TableCell numeric>{{ row.count }}</TableCell>
           </TableRow>
@@ -292,7 +312,7 @@ function finishLoading() {
     </section>
 
     <section>
-      <h3>展开明细 / 行内操作 / 右键菜单</h3>
+      <h3>展开明细 / 每五行加重 / 行内操作 / 右键菜单</h3>
       <div class="row">
         <Button size="sm" variant="light" @click="expandAll">全部展开</Button>
         <Button size="sm" variant="light" @click="collapseAll">全部收起</Button>
@@ -301,7 +321,7 @@ function finishLoading() {
         </p>
       </div>
 
-      <Table label="运输批次（含明细）" sticky-first-column>
+      <Table label="运输批次（含明细）" ruled size="sm">
         <TableHead>
           <TableRow>
             <TableHeaderCell>批次</TableHeaderCell>
@@ -320,10 +340,10 @@ function finishLoading() {
             @expanded-change="setRowOpen(row.id, $event)"
             @contextmenu.prevent="openMenu($event, row)"
           >
-            <TableCell row-header>
+            <TableCell row-header class="demo-id">
               <span class="demo-name">
                 <TableExpander :aria-label="`${row.id} 的明细`" />
-                {{ row.id }}
+                <a class="demo-link" href="#shipment" @click.prevent>{{ row.id }}</a>
               </span>
             </TableCell>
             <TableCell>{{ row.cargo }}</TableCell>
@@ -351,16 +371,21 @@ function finishLoading() {
             </TableCell>
             <TableCell numeric>{{ row.weight.toFixed(1) }}</TableCell>
             <TableCell reveal align="end">
-              <Button variant="text" size="sm" @click="setRowOpen(row.id, true)">
-                明细
-              </Button>
-              <Button
-                variant="text"
+              <!-- 参考的紧凑图标按钮：32px 视觉、40px 点击区，悬停或键盘聚焦这一行才出现 -->
+              <IconButton
                 size="sm"
-                @click="togglePick(row.id, !picked.has(row.id))"
+                :aria-label="`复制 ${row.id} 的链接`"
+                @click="copyLink(row.id)"
               >
-                {{ picked.has(row.id) ? "取消" : "勾选" }}
-              </Button>
+                <LinkIcon />
+              </IconButton>
+              <IconButton
+                size="sm"
+                :aria-label="`打印 ${row.id} 的单据`"
+                @click="printReceipt(row.id)"
+              >
+                <PrintIcon />
+              </IconButton>
             </TableCell>
 
             <template #detail>
@@ -409,14 +434,15 @@ function finishLoading() {
         <TableBody>
           <TableRow>
             <TableCell colspan="5" class="demo-cell-wrap">
-              <div class="demo-empty">
-                <p class="demo-empty__mark">// NO RECORDS</p>
-                <p class="demo-empty__title">没有符合条件的批次</p>
-                <p class="demo-empty__text">
-                  换一个站点，或者清掉筛选条件再试。
-                </p>
-                <Button variant="light" size="sm">清除筛选</Button>
-              </div>
+              <EmptyState
+                :bordered="false"
+                title="没有符合条件的批次"
+                description="换一个站点，或者清掉筛选条件再试。"
+              >
+                <template #action>
+                  <Button variant="light" size="sm">清除筛选</Button>
+                </template>
+              </EmptyState>
             </TableCell>
           </TableRow>
         </TableBody>
@@ -452,7 +478,7 @@ function finishLoading() {
           </template>
           <template v-else>
             <TableRow v-for="row in rows.slice(0, 4)" :key="row.id">
-              <TableCell row-header>{{ row.id }}</TableCell>
+              <TableCell row-header class="demo-id">{{ row.id }}</TableCell>
               <TableCell>{{ row.cargo }}</TableCell>
               <TableCell>{{ row.station }}</TableCell>
               <TableCell numeric>{{ row.count }}</TableCell>
@@ -487,7 +513,7 @@ function finishLoading() {
             </TableHead>
             <TableBody>
               <TableRow v-for="row in rows.slice(0, 4)" :key="row.id">
-                <TableCell row-header>{{ row.id }}</TableCell>
+                <TableCell row-header class="demo-id">{{ row.id }}</TableCell>
                 <TableCell numeric>{{ row.count }}</TableCell>
                 <TableCell numeric>{{ row.weight.toFixed(1) }}</TableCell>
               </TableRow>
@@ -506,7 +532,7 @@ function finishLoading() {
             </TableHead>
             <TableBody>
               <TableRow v-for="row in rows.slice(0, 4)" :key="row.id">
-                <TableCell row-header>{{ row.id }}</TableCell>
+                <TableCell row-header class="demo-id">{{ row.id }}</TableCell>
                 <TableCell numeric>{{ row.count }}</TableCell>
                 <TableCell numeric>{{ row.weight.toFixed(1) }}</TableCell>
               </TableRow>
@@ -537,7 +563,7 @@ function finishLoading() {
         </TableHead>
         <TableBody>
           <TableRow v-for="row in rows" :key="row.id">
-            <TableCell row-header>{{ row.id }}</TableCell>
+            <TableCell row-header class="demo-id">{{ row.id }}</TableCell>
             <TableCell>{{ row.cargo }}</TableCell>
             <TableCell>{{ row.station }}</TableCell>
             <TableCell numeric>{{ row.count }}</TableCell>
@@ -563,12 +589,101 @@ function finishLoading() {
           </TableHead>
           <TableBody>
             <TableRow v-for="row in rows.slice(0, 5)" :key="row.id">
-              <TableCell row-header>{{ row.id }}</TableCell>
+              <TableCell row-header class="demo-id">{{ row.id }}</TableCell>
               <TableCell>{{ row.cargo }}</TableCell>
               <TableCell>{{ row.station }}</TableCell>
               <TableCell numeric>{{ row.count }}</TableCell>
               <TableCell numeric>{{ row.weight.toFixed(1) }}</TableCell>
               <TableCell>{{ row.status }}</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
+    </section>
+
+    <section>
+      <h3>表头吸顶并冻结首列</h3>
+      <p class="demo-note">两个方向都滚：左上角那一格压在冻结列和吸顶行之上。</p>
+      <div class="demo-narrow">
+        <Table
+          label="运输批次（双轴滚动）"
+          header-variant="muted"
+          size="sm"
+          sticky-header
+          sticky-first-column
+          class="demo-scroll"
+        >
+          <TableHead>
+            <TableRow>
+              <TableHeaderCell>批次</TableHeaderCell>
+              <TableHeaderCell>物资</TableHeaderCell>
+              <TableHeaderCell>目的站</TableHeaderCell>
+              <TableHeaderCell numeric>件数</TableHeaderCell>
+              <TableHeaderCell numeric>载重（吨）</TableHeaderCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            <TableRow v-for="row in rows" :key="row.id">
+              <TableCell row-header class="demo-id">{{ row.id }}</TableCell>
+              <TableCell>{{ row.cargo }}</TableCell>
+              <TableCell>{{ row.station }}</TableCell>
+              <TableCell numeric>{{ row.count }}</TableCell>
+              <TableCell numeric>{{ row.weight.toFixed(1) }}</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
+    </section>
+
+    <section>
+      <h3>行展开：横向滚动时明细留在原地</h3>
+      <p class="demo-note">
+        滚动窄容器，明细钉在容器的左缘，宽度是容器看得见的那一段。
+      </p>
+      <div class="demo-narrow">
+        <Table label="运输批次（明细钉在左缘）" size="sm" sticky-first-column>
+          <TableHead>
+            <TableRow>
+              <TableHeaderCell>批次</TableHeaderCell>
+              <TableHeaderCell>物资</TableHeaderCell>
+              <TableHeaderCell>目的站</TableHeaderCell>
+              <TableHeaderCell numeric>件数</TableHeaderCell>
+              <TableHeaderCell numeric>载重（吨）</TableHeaderCell>
+              <TableHeaderCell>状态</TableHeaderCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            <TableRow
+              v-for="row in rows.slice(0, 5)"
+              :key="row.id"
+              :default-expanded="row.id === firstRowId"
+            >
+              <TableCell row-header class="demo-id">
+                <span class="demo-name">
+                  <TableExpander :aria-label="`${row.id} 的明细`" />
+                  {{ row.id }}
+                </span>
+              </TableCell>
+              <TableCell>{{ row.cargo }}</TableCell>
+              <TableCell>{{ row.station }}</TableCell>
+              <TableCell numeric>{{ row.count }}</TableCell>
+              <TableCell numeric>{{ row.weight.toFixed(1) }}</TableCell>
+              <TableCell>{{ row.status }}</TableCell>
+
+              <template #detail>
+                <div class="demo-detail demo-detail--plain">
+                  <dl>
+                    <div>
+                      <dt>目的站</dt>
+                      <dd>{{ row.station }}</dd>
+                    </div>
+                    <div>
+                      <dt>件数 / 载重</dt>
+                      <dd>{{ row.count }} 件 · {{ row.weight.toFixed(1) }} 吨</dd>
+                    </div>
+                  </dl>
+                </div>
+              </template>
             </TableRow>
           </TableBody>
         </Table>
@@ -657,7 +772,8 @@ h3 {
 }
 
 .demo-col-actions {
-  width: 10rem;
+  /* 两个 32px 图标 + 4px 间距 + 单元格左右 28px 内边距 = 96px */
+  width: 6rem;
 }
 
 .demo-name {
@@ -666,12 +782,32 @@ h3 {
   gap: 0.5rem;
 }
 
+/* 批次号是技术字，和参考的 font-tech 一致 */
+.demo-id {
+  font-family: var(--ef-font-tech);
+}
+
+/* 整行不可点：要进详情，把名称写成链接 */
+.demo-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25rem;
+}
+
+.demo-link:focus-visible {
+  outline: 2px solid var(--ef-focus);
+  outline-offset: 2px;
+}
+
 .demo-chart {
   width: 7rem;
   height: 1.5rem;
 }
 
+/* 空状态是一段会折行的内容：清掉 nowrap，并给行上下留白 */
 .demo-cell-wrap {
+  padding-block: 1.5rem;
   white-space: normal;
 }
 
@@ -687,35 +823,6 @@ h3 {
 
 .demo-narrow {
   max-width: 20rem;
-}
-
-/* --- 空状态 -------------------------------------------------------- */
-.demo-empty {
-  display: grid;
-  justify-items: center;
-  gap: 0.375rem;
-  padding: 2rem 1rem;
-  text-align: center;
-}
-
-.demo-empty__mark {
-  margin: 0;
-  font-family: var(--ef-font-tech);
-  font-size: var(--ef-text-xs);
-  letter-spacing: 0.08em;
-  color: var(--ef-ink-tertiary);
-}
-
-.demo-empty__title {
-  margin: 0;
-  font-weight: 500;
-  color: var(--ef-ink);
-}
-
-.demo-empty__text {
-  margin: 0 0 0.5rem;
-  font-size: var(--ef-text-sm);
-  color: var(--ef-ink-secondary);
 }
 
 /* --- 加载骨架 ------------------------------------------------------ */
@@ -781,6 +888,10 @@ h3 {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-sm);
   color: var(--ef-ink);
+}
+
+.demo-detail--plain {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .demo-detail__chart {

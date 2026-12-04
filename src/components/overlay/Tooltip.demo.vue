@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * Tooltip 演示：四个方向、工具栏共享延迟、补充说明、长文与无三角。
+ * Tooltip 演示：四个方向、工具栏共享延迟、补充说明、无三角与禁用。
  * 演示页会自动发现这个文件。
  */
 import Tooltip from "./Tooltip.vue";
@@ -20,11 +20,12 @@ const sides = ["top", "right", "bottom", "left"] as const;
 <template>
   <div class="demo">
     <section>
-      <h3>四个方向</h3>
+      <h3>四个方向（常驻）</h3>
       <div class="row row--wide">
         <Tooltip
           v-for="side in sides"
           :key="side"
+          open
           :side="side"
           :content="`出现在 ${side}`"
         >
@@ -54,30 +55,28 @@ const sides = ["top", "right", "bottom", "left"] as const;
     </section>
 
     <section>
-      <h3>补充说明</h3>
+      <h3>补充说明（常驻）</h3>
       <div class="row">
-        <Tooltip content="锁定后不会被批量销毁">
-          <IconButton aria-label="锁定"><Lock /></IconButton>
-        </Tooltip>
-        <Tooltip side="bottom">
+        <Tooltip open>
           <template #content>
             锁定后不会被批量销毁 <Kbd size="sm">L</Kbd>
           </template>
-          <Button variant="text">带键位提示的说明</Button>
+          <IconButton aria-label="锁定"><Lock /></IconButton>
         </Tooltip>
-      </div>
-    </section>
-
-    <section>
-      <h3>长文与无三角</h3>
-      <div class="row">
         <Tooltip
+          open
           side="bottom"
           content="提示只放一句话。再长就该换成提示条，或者直接写在页面上——触屏上没有悬停，看不到它。"
         >
           <Button variant="text">一段很长的说明</Button>
         </Tooltip>
-        <Tooltip :arrow="false" content="紧贴触发元素">
+      </div>
+    </section>
+
+    <section>
+      <h3>无三角与禁用</h3>
+      <div class="row">
+        <Tooltip open :arrow="false" content="紧贴触发元素">
           <Button variant="light" size="sm">无三角</Button>
         </Tooltip>
         <Tooltip disabled content="不会出现">

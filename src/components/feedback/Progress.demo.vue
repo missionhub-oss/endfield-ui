@@ -58,6 +58,12 @@ const run = ref(0);
           :format-value="(value, max) => `${value} / ${max}`"
           aria-label="采样点"
         />
+        <!-- 富内容：数值加粗，分母与单位弱化 -->
+        <Progress :value="96" :max="128" show-value aria-label="采样点（富内容）">
+          <template #value="{ value, max }">
+            <b>{{ value }}</b><span class="fraction"> / {{ max }}</span>
+          </template>
+        </Progress>
       </div>
     </section>
 
@@ -83,4 +89,5 @@ h3 {
 }
 .stack { display: grid; gap: 1.5rem; max-width: 28rem; }
 .full { width: 100%; }
+.fraction { color: var(--ef-ink-secondary); font-weight: 400; }
 </style>

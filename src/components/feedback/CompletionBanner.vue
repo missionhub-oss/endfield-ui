@@ -18,12 +18,20 @@ export type CompletionBannerLevel = 2 | 3 | 4 | 5 | 6;
  * 整块是一个 data-theme="inverse" 的局部主题：亮色页面上是墨底黄字，
  * 暗色页面上是近白底深字，action 里的按钮按这块底色取值。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  computed,
+  getCurrentInstance,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useSlots,
+  watch,
+} from "vue";
 
 const props = withDefaults(
   defineProps<{
     /** 一句话说明完成了什么：“第三阶段已完成”。 */
-    title?: string;
+    title: string;
     /** 背后的巨型描边词，默认 `COMPLETED`。纯装饰；传 null 去掉。 */
     word?: string | null;
     /** 标题下的一行说明。 */
@@ -38,14 +46,33 @@ const props = withDefaults(
 
 const heading = computed(() => `h${props.level}` as const);
 
+/*
+ * 说明和行动只有有内容时才落 DOM；原生自定义元素把插槽编译成 <slot> 占位，
+ * $slots 读不到内容，那边保留容器，交给 :empty 收口。
+ */
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
+);
+const slots = useSlots();
+const hasDescription = computed(
+  () => !!props.description || !!slots.description || isCustomElement,
+);
+const hasAction = computed(() => !!slots.action || isCustomElement);
+
 /* --- 入场：第一次进视口才播，只播一次 --------------------------------- */
 
 const root = ref<HTMLElement | null>(null);
 const inView = ref(false);
 let observer: IntersectionObserver | null = null;
 
-onMounted(() => {
-  if (!props.animate) return;
+function stopObserving() {
+  observer?.disconnect();
+  observer = null;
+}
+
+function startObserving() {
+  if (observer || !props.animate || inView.value) return;
   // 没法判断进没进视口时直接播，不会一直裁着
   if (typeof IntersectionObserver === "undefined") {
     inView.value = true;
@@ -54,13 +81,24 @@ onMounted(() => {
   observer = new IntersectionObserver((entries) => {
     if (entries.some((entry) => entry.isIntersecting)) {
       inView.value = true;
-      observer?.disconnect();
+      stopObserving();
     }
   });
   if (root.value) observer.observe(root.value);
-});
+}
 
-onBeforeUnmount(() => observer?.disconnect());
+onMounted(startObserving);
+
+/* animate 可能在挂载后才打开：重新观察，否则会一直停在裁切态。 */
+watch(
+  () => props.animate,
+  (animate) => {
+    if (animate) startObserving();
+    else stopObserving();
+  },
+);
+
+onBeforeUnmount(stopObserving);
 
 const pending = computed(() => props.animate && !inView.value);
 const playing = computed(() => props.animate && inView.value);
@@ -77,22 +115,31 @@ const playing = computed(() => props.animate && inView.value);
     ]"
   >
     <!-- 描边词贴右下角、向左淡出，不从标题和说明后面穿过；容器窄到放不下时去掉 -->
-    <span class="ef-completion-banner__word" aria-hidden="true">
-      <slot name="word"><template v-if="word !== null">{{ word }}</template></slot>
+    <span v-if="word !== null" class="ef-completion-banner__word" aria-hidden="true">
+      <slot name="word">{{ word }}</slot>
     </span>
 
     <div class="ef-completion-banner__body">
-      <div class="ef-completion-banner__text">
+      <div
+        class="ef-completion-banner__text"
+        :class="{ 'is-entering': playing }"
+        :style="playing ? { animationDelay: '200ms' } : undefined"
+      >
         <component :is="heading" class="ef-completion-banner__title">
-          <slot name="title"><template v-if="title">{{ title }}</template></slot>
+          <slot name="title">{{ title }}</slot>
         </component>
-        <p class="ef-completion-banner__description">
+        <p v-if="hasDescription" class="ef-completion-banner__description">
           <slot name="description"><template v-if="description">{{ description }}</template></slot>
         </p>
         <slot />
       </div>
 
-      <div class="ef-completion-banner__action">
+      <div
+        v-if="hasAction"
+        class="ef-completion-banner__action"
+        :class="{ 'is-entering': playing }"
+        :style="playing ? { animationDelay: '200ms' } : undefined"
+      >
         <slot name="action" />
       </div>
     </div>
@@ -127,9 +174,9 @@ const playing = computed(() => props.animate && inView.value);
   display: none;
   font-family: var(--ef-font-display);
   font-size: var(--ef-text-5xl);
+  font-variation-settings: "wdth" 125;
   font-weight: 800;
   line-height: 1;
-  letter-spacing: -0.04em;
   white-space: nowrap;
   text-transform: uppercase;
   color: transparent;
@@ -155,14 +202,15 @@ const playing = computed(() => props.animate && inView.value);
   border-left: 4px solid var(--ef-accent-ink);
 }
 
-/* 字和按钮等色带过去之后再出 */
-.ef-completion-banner.is-playing .ef-completion-banner__text {
-  animation: ef-shift-in var(--ef-duration-base) var(--ef-ease-exit) 200ms both;
+/* 字和按钮等色带过去之后再出；延迟由模板上的 animationDelay 给 */
+.ef-completion-banner__text.is-entering {
+  animation: ef-shift-in var(--ef-duration-base) var(--ef-ease-exit) both;
   --shift-x: calc(var(--ef-motion-shift-lg) * -1);
 }
 
 .ef-completion-banner__title {
   font-size: var(--ef-text-lg);
+  line-height: 1.2;
   font-weight: 700;
   overflow-wrap: anywhere;
   color: var(--ef-accent-ink);
@@ -171,6 +219,7 @@ const playing = computed(() => props.animate && inView.value);
 .ef-completion-banner__description {
   margin-top: 0.25rem;
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   color: color-mix(in srgb, var(--ef-ink) 70%, transparent);
 }
 
@@ -178,24 +227,30 @@ const playing = computed(() => props.animate && inView.value);
   flex-shrink: 0;
 }
 
-/* 词、说明、行动都可能没有：空的时候让开 */
-.ef-completion-banner__word:empty,
+.ef-completion-banner__action.is-entering {
+  animation: ef-fade-in var(--ef-duration-base) var(--ef-ease-exit) both;
+}
+
+/* 自定义元素里插槽内容晚到：容器先留着，空的时候让开 */
 .ef-completion-banner__description:empty,
 .ef-completion-banner__action:empty { display: none; }
-
-.ef-completion-banner.is-playing .ef-completion-banner__action {
-  animation: ef-fade-in var(--ef-duration-base) var(--ef-ease-exit) 200ms both;
-}
 
 /* 容器宽到 28rem 以上：放大一档，背后的描边词才露出来 */
 @container (min-width: 28rem) {
   .ef-completion-banner__word { display: block; }
   .ef-completion-banner__body { padding: 1.25rem 1.5rem; }
-  .ef-completion-banner__title { font-size: var(--ef-text-xl); }
+  .ef-completion-banner__title {
+    font-size: var(--ef-text-xl);
+    line-height: 1.1;
+  }
+}
+
+/* 装饰不参与强制颜色与打印 */
+@media (forced-colors: active), print {
+  .ef-completion-banner__word { display: none; }
 }
 
 @media (forced-colors: active) {
-  .ef-completion-banner__word { display: none; }
   .ef-completion-banner__title { color: CanvasText; }
   .ef-completion-banner__description { color: GrayText; }
   .ef-completion-banner__text { border-left-color: CanvasText; }

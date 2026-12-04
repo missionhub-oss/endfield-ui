@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /*
  * RollingNumber 演示：入场滚动、重播、格式（小数/负数/百分比/千分位）、
- * 不滚的静态值。单独摆出来时套一层统计块那样的大号等宽数字。
+ * 放进数据行带、不滚的静态值。单独摆出来时套一层统计块那样的大号等宽数字。
  */
 import { ref } from "vue";
 import Button from "../action/Button.vue";
+import DataRow from "./DataRow.vue";
+import DataRowList from "./DataRowList.vue";
 import RollingNumber from "./RollingNumber.vue";
 import Stat from "./Stat.vue";
 
@@ -65,9 +67,40 @@ function replay() {
     </section>
 
     <section>
+      <h3>放进数据行带</h3>
+      <DataRowList
+        class="data-rows"
+        label="今日产出"
+        :columns="{
+          name: '名称',
+          trend: '走势',
+          value: '当前',
+          reference: '上限',
+        }"
+      >
+        <DataRow
+          name="合金板材"
+          :series="[42, 58, 51, 77, 69, 88, 80, 96]"
+          tone="info"
+          reference="1,500"
+        >
+          <template #value><RollingNumber :value="1280" /></template>
+        </DataRow>
+        <DataRow
+          name="冷却液"
+          :series="[64, 60, 71, 55, 62, 48, 57, 44]"
+          tone="danger"
+          reference="300"
+        >
+          <template #value><RollingNumber :value="342" /></template>
+        </DataRow>
+      </DataRowList>
+    </section>
+
+    <section>
       <h3>不滚</h3>
       <p class="figure">
-        <RollingNumber :value="96" :animate="false" />
+        <RollingNumber :value="1280" :animate="false" />
       </p>
     </section>
   </div>
@@ -118,6 +151,10 @@ h3 {
 
 .row--baseline {
   align-items: flex-end;
+}
+
+.data-rows {
+  max-width: 42rem;
 }
 
 .note {

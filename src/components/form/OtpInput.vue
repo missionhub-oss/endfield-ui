@@ -188,15 +188,17 @@ function submitForm() {
 
 let wasComplete = displayValue.value.length === props.length;
 
+function announceComplete(next: string) {
+  emit("complete", next);
+  if (props.autoSubmit) submitForm();
+}
+
 /* 填满时通知一次；删掉一位再填满会再通知 */
 watch(
   displayValue,
   (next) => {
     const complete = next.length === props.length;
-    if (complete && !wasComplete) {
-      emit("complete", next);
-      if (props.autoSubmit) submitForm();
-    }
+    if (complete && !wasComplete) announceComplete(next);
     wasComplete = complete;
   },
   { flush: "post" },
@@ -314,13 +316,22 @@ function onKeyDown(event: KeyboardEvent, index: number) {
 function onPaste(event: ClipboardEvent, index: number) {
   if (control.disabled.value || props.readOnly) return;
   const pasted = event.clipboardData?.getData("text/plain") ?? "";
-  if (sanitize(pasted) === "") return;
+  const clean = sanitize(pasted);
+  if (clean === "") return;
 
   event.preventDefault();
-  const clean = replaceAt(index, pasted);
-  nextTick(() =>
-    focusSlot(Math.min(index + clean.length, props.length - 1)),
+  const wasAlreadyComplete = displayValue.value.length === props.length;
+  const next = sanitize(
+    `${displayValue.value.slice(0, index)}${clean}${displayValue.value.slice(index + clean.length)}`,
   );
+  replaceAt(index, clean);
+  nextTick(() => {
+    focusSlot(Math.min(index + clean.length, props.length - 1));
+    // 已填满时再粘贴完整码：值没变就不会触发 watch，这里补一次完成
+    if (wasAlreadyComplete && next.length === props.length) {
+      announceComplete(next);
+    }
+  });
 }
 
 function onFocus(event: FocusEvent, index: number) {
@@ -366,6 +377,7 @@ const describedBy = computed(() => control.describedBy.value);
       <span
         v-if="group > 0 && index > 0 && index % group === 0"
         class="ef-otp__separator"
+        data-separator=""
         aria-hidden="true"
       />
       <span class="ef-otp__slot">
@@ -430,7 +442,6 @@ const describedBy = computed(() => control.describedBy.value);
 /* 一排格子：不许比容器宽，窄了每格等比收窄，高度不变 */
 .ef-otp {
   display: flex;
-  width: fit-content;
   max-width: 100%;
   min-width: 0;
   align-items: center;
@@ -505,27 +516,38 @@ const describedBy = computed(() => control.describedBy.value);
   transition-timing-function: var(--ef-ease-exit);
 }
 
-.ef-otp--sunken .ef-otp__slot:hover:not(:focus-within) {
+/* 悬停只在正常可编辑的格子上生效，错误、禁用、只读都不跟着变 */
+.ef-otp--sunken:not([data-invalid]):not([data-disabled]):not([data-readonly])
+  .ef-otp__slot:hover:not(:focus-within) {
   border-bottom-color: var(--ef-ink-secondary);
 }
-.ef-otp--outline .ef-otp__slot:hover:not(:focus-within) {
+.ef-otp--outline:not([data-invalid]):not([data-disabled]):not([data-readonly])
+  .ef-otp__slot:hover:not(:focus-within) {
   border-color: var(--ef-ink-secondary);
 }
 
-.ef-otp[data-invalid] .ef-otp__slot { border-color: var(--ef-danger); }
+/* 只读：没有底和线，尺寸不变；先写，错误态的红边还能盖上来 */
+.ef-otp[data-readonly] .ef-otp__slot {
+  border-color: transparent;
+  background: transparent;
+}
 
+/* 禁用压过只读与错误 */
 .ef-otp[data-disabled] .ef-otp__slot {
   cursor: not-allowed;
   border-color: var(--ef-line);
   color: var(--ef-ink-disabled);
 }
 
-.ef-otp[data-disabled] .ef-otp__slot::before { display: none; }
+.ef-otp[data-invalid]:not([data-disabled]) .ef-otp__slot {
+  border-color: var(--ef-danger);
+}
 
-/* 只读：没有底和线，尺寸不变 */
-.ef-otp[data-readonly] .ef-otp__slot {
-  border-color: transparent;
-  background: transparent;
+/* 这几种状态不画聚焦墨线，只留外框和焦点环 */
+.ef-otp[data-invalid] .ef-otp__slot::before,
+.ef-otp[data-disabled] .ef-otp__slot::before,
+.ef-otp[data-readonly] .ef-otp__slot::before {
+  display: none;
 }
 
 /* 输入本身透明：字色由“填了没有”决定，光标一直看得见 */
@@ -544,6 +566,7 @@ const describedBy = computed(() => control.describedBy.value);
   text-align: center;
   caret-color: var(--ef-ink);
   outline: none;
+  transition: color var(--ef-duration-fast) var(--ef-ease-standard);
   @include tabular;
 }
 
@@ -575,7 +598,10 @@ const describedBy = computed(() => control.describedBy.value);
     border-color: GrayText;
     color: GrayText;
   }
-  .ef-otp[data-readonly] .ef-otp__slot { border-color: Canvas; }
+  .ef-otp[data-readonly]:not([data-disabled]):not([data-invalid])
+    .ef-otp__slot {
+    border-color: Canvas;
+  }
   .ef-otp__separator { background: CanvasText; }
 }
 </style>

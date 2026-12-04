@@ -76,6 +76,30 @@ describe("Avatar", () => {
     expect(wrapper.find("img").attributes("src")).toBe("/portrait.svg");
     // 名称在外面那一层上，里面的图不再重复
     expect(wrapper.find("img").attributes("alt")).toBe("");
+    // 图出现后首字 fallback 退出 DOM，不会再作为第二个 flex 子项把图挤偏
+    expect(wrapper.find(".ef-avatar__fallback").exists()).toBe(false);
+    expect(wrapper.text()).toBe("");
+  });
+
+  it("图加载成功后，图标 fallback 也一起退出 DOM", async () => {
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    const wrapper = mount(Avatar, {
+      props: { name: "访客", src: "/portrait.svg" },
+      slots: { default: "<svg data-testid=\"icon\" />" },
+    });
+    await vi.waitFor(() => {
+      expect(wrapper.find("img").exists()).toBe(true);
+    });
+    expect(wrapper.find('[data-testid="icon"]').exists()).toBe(false);
   });
 
   it("图加载失败时保持首字", async () => {

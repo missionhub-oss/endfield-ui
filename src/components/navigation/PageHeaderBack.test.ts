@@ -24,6 +24,14 @@ describe("PageHeaderBack", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
+  it("按钮形态固定为 button，传 submit 也不会提交表单", () => {
+    const wrapper = mount(PageHeaderBack, {
+      props: { type: "submit" },
+    });
+    const button = wrapper.get("button");
+    expect(button.attributes("type")).toBe("button");
+  });
+
   it("aria-label 换名称", () => {
     const wrapper = mount(PageHeaderBack, {
       props: { ariaLabel: "返回档案" },

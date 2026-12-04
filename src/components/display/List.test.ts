@@ -1,17 +1,52 @@
 /*
- * List / ListRow 的行为测试：静态、选中、按钮、链接、完成态、行带主题。
+ * List / ListRow 的行为测试：静态、容器语义与样式、选中、按钮、链接、完成态、行带主题。
  */
 import { mount } from "@vue/test-utils";
+import { compileStyle } from "vue/compiler-sfc";
 import { h } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import List from "./List.vue";
 import ListRow from "./ListRow.vue";
+import listSource from "./List.vue?raw";
 
 function mountList(rows: unknown, props: Record<string, unknown> = {}) {
   return mount(List, {
     props,
     slots: { default: () => rows as never },
   });
+}
+
+type Specificity = [ids: number, classes: number, types: number];
+
+/*
+ * 只覆盖本测试用到的选择器形状：:where() 计 0，:not() / :is() 取参数，
+ * 其余按 id、class/属性/伪类、类型计数。返回 [id, class, type]。
+ */
+function specificity(selector: string): Specificity {
+  const result: Specificity = [0, 0, 0];
+  const counted = selector
+    .replace(/:where\((?:[^()]|\([^()]*\))*\)/g, " ")
+    .replace(/:(?:not|is)\(([^()]*)\)/g, " $1 ");
+
+  for (const [token] of counted.matchAll(
+    /#[\w-]+|\.[\w-]+|\[[^\]]+\]|::?[\w-]+|(?<![\w-])[a-zA-Z][\w-]*/g,
+  )) {
+    if (!token) continue;
+    if (token.startsWith("#")) result[0] += 1;
+    else if (
+      token.startsWith(".") ||
+      token.startsWith("[") ||
+      token.startsWith(":")
+    ) {
+      result[1] += 1;
+    } else result[2] += 1;
+  }
+  return result;
+}
+
+/** 字典序比较，a 更大返回正数。 */
+function compareSpecificity(a: Specificity, b: Specificity) {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 }
 
 describe("List", () => {
@@ -25,6 +60,19 @@ describe("List", () => {
     expect(wrapper.text()).toContain("42.5 m");
     expect(wrapper.text()).toContain("// 采样");
     expect(wrapper.attributes("data-variant")).toBe("plain");
+  });
+
+  it("列表是 ul，行是直接子级 li，aria-label 与 class 透传", () => {
+    const wrapper = mountList(
+      [h(ListRow, {}, () => "甲"), h(ListRow, {}, () => "乙")],
+      { "aria-label": "采样点", class: "narrow" },
+    );
+    const list = wrapper.get("ul");
+    expect(list.attributes("aria-label")).toBe("采样点");
+    expect(list.classes()).toContain("narrow");
+    expect(
+      Array.from(list.element.children).map((child) => child.tagName),
+    ).toEqual(["LI", "LI"]);
   });
 
   it("可点选的行是一个按钮，点击后调外部处理", async () => {
@@ -94,5 +142,60 @@ describe("List", () => {
       "sm",
     );
     expect(wrapper.get(".ef-list-row__end").text()).toBe("0.6 m");
+  });
+
+  it("容器样式与参考一致：行带 12px 画布 / 6px 缝，plain 在行下缘画线", () => {
+    // scoped 样式在 jsdom 里不注入；源文件锁参考值，编译结果锁级联。
+    expect(listSource).toContain("gap: 0.375rem");
+    expect(listSource).toContain("padding: 0.75rem");
+    expect(listSource).toContain("background-color: var(--ef-surface-sunken)");
+    expect(listSource).toContain(
+      ":where(.ef-list--plain) > :deep(:not(:last-child))",
+    );
+    expect(listSource).not.toContain(
+      ":where(.ef-list--plain > :deep(:not(:last-child)))",
+    );
+    expect(listSource).toContain("border-bottom: 1px solid var(--ef-line)");
+    expect(listSource).not.toContain("border-top: 1px solid var(--ef-line)");
+    expect(listSource).not.toContain(":deep(li + li)");
+    // 原生入口的 <ef-list-row> 宿主也要撑成一行
+    expect(listSource).toContain(":where(.ef-list--plain > :deep(:not(li)))");
+  });
+
+  it("plain 默认分隔线保留 0,1,0 特异性，压过 reset 且 class 可覆盖", () => {
+    const dividerSource = listSource.match(
+      /:where\(\.ef-list--plain\) > :deep\(:not\(:last-child\)\)\s*\{[^}]*\}/,
+    )?.[0];
+    expect(dividerSource).toBeDefined();
+
+    const { code, errors } = compileStyle({
+      source: dividerSource!,
+      filename: "List.vue",
+      id: "data-v-list-test",
+      scoped: true,
+    });
+    expect(errors).toEqual([]);
+
+    const rule = code.match(
+      /^([^\n{}]+)\{\s*border-bottom:\s*1px solid var\(--ef-line\);\s*\}/m,
+    );
+    expect(rule).not.toBeNull();
+
+    const selector = rule![1]!.trim();
+    const divider = specificity(selector);
+    // reset 的 * { border: 0 solid } 是 0,0,0 且晚于组件样式加载；
+    // 分隔线必须保有非零特异性，否则产物里的 1px 线会被清掉。
+    expect(compareSpecificity(divider, [0, 0, 0])).toBeGreaterThan(0);
+    // 组件类在 :where 里计 0，只剩 :not(:last-child) 的 0,1,0：
+    // 使用方单个行级 class 也是 0,1,0，后加载即可覆盖。
+    expect(divider).toEqual([0, 1, 0]);
+    expect(selector).toMatch(
+      /^:where\(\.ef-list--plain\[data-v-[\w-]+\]\) >\s*:not\(:last-child\)$/,
+    );
+
+    const wrapper = mountList([
+      h(ListRow, { class: "no-divider" }, () => "甲"),
+    ]);
+    expect(wrapper.get("li").classes()).toContain("no-divider");
   });
 });

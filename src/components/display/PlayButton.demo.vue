@@ -14,9 +14,9 @@ const plays = ref(0);
     <section>
       <h3>三档尺寸</h3>
       <div class="row row--end">
-        <PlayButton size="sm" aria-label="播放（小号）" />
-        <PlayButton size="md" aria-label="播放（中号）" />
-        <PlayButton size="lg" aria-label="播放（大号）" />
+        <PlayButton size="sm" aria-label="播放（sm）" />
+        <PlayButton size="md" aria-label="播放（md）" />
+        <PlayButton size="lg" aria-label="播放（lg）" />
         <PlayButton disabled aria-label="播放（不可用）" />
       </div>
     </section>
@@ -74,7 +74,7 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 1.25rem; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; }
 .row--end { align-items: flex-end; }
 .cover {
   position: relative;

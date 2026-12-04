@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /*
- * ScrollArea 演示：纵向、限高、横向、双向、窄容器、交出滚动元素。
+ * ScrollArea 演示：纵向、限高、横向、双向、窄容器、配合回到顶部、交出滚动元素。
  * 内容全是普通 HTML；需要图片的地方用 CSS 网格与渐变占位。
  */
 import { ref } from "vue";
 import ScrollArea from "./ScrollArea.vue";
+import BackToTop from "../navigation/BackToTop.vue";
 
 const entries = [
   "三号管廊北段复测完成",
@@ -40,6 +41,12 @@ const viewport = ref<HTMLDivElement | null>(null);
 
 function onViewport(element: HTMLDivElement | null) {
   viewport.value = element;
+}
+
+const backTopViewport = ref<HTMLDivElement | null>(null);
+
+function onBackTopViewport(element: HTMLDivElement | null) {
+  backTopViewport.value = element;
 }
 </script>
 
@@ -124,6 +131,30 @@ function onViewport(element: HTMLDivElement | null) {
     </section>
 
     <section>
+      <h3>配合回到顶部</h3>
+      <div class="backtop">
+        <ScrollArea
+          aria-label="本周的日志"
+          class="box box--backtop"
+          :viewport-ref="onBackTopViewport"
+        >
+          <ol class="log">
+            <li v-for="entry in entries" :key="entry" class="log__row">
+              <span class="log__text">{{ entry }}</span>
+            </li>
+          </ol>
+        </ScrollArea>
+        <BackToTop
+          :target="backTopViewport"
+          :threshold="120"
+          size="sm"
+          aria-label="回到这一栏的顶部"
+          class="backtop__button"
+        />
+      </div>
+    </section>
+
+    <section>
       <h3>交出真正在滚的元素</h3>
       <ScrollArea
         aria-label="日程"
@@ -164,6 +195,10 @@ h3 {
 .box--both { block-size: 16rem; max-inline-size: 36rem; }
 .box--narrow { block-size: 10rem; }
 .box--timeline { block-size: 16rem; inline-size: 18rem; }
+.box--backtop { block-size: 12rem; inline-size: 18rem; }
+
+.backtop { position: relative; inline-size: 18rem; }
+.backtop__button { position: absolute; right: 0.75rem; bottom: 0.75rem; }
 
 .narrow {
   inline-size: 14rem;

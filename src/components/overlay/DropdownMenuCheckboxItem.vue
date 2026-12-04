@@ -9,6 +9,7 @@
  *   </DropdownMenuCheckboxItem>
  *
  * 行首是一个小方格，没勾的时候也看得见。默认勾了不关菜单，可以连着改几项。
+ * 禁用项仍留在方向键序列里，读屏能读到它但切换不了。
  */
 export type DropdownMenuCheckboxItemProps = {
   /** 受控的勾选状态，可 v-model */
@@ -24,7 +25,7 @@ export type DropdownMenuCheckboxItemProps = {
 </script>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { DropdownMenuCheckboxItem as RekaDropdownMenuCheckboxItem } from "reka-ui";
 import { Check } from "../../icons/Check";
 import { useControllableState } from "../../composables/useControllableState";
@@ -32,6 +33,8 @@ import { useControllableState } from "../../composables/useControllableState";
 defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(defineProps<DropdownMenuCheckboxItemProps>(), {
+  /* Boolean prop 缺省会被 Vue 转成 false，这里必须显式保留 undefined 才能区分受控与非受控 */
+  modelValue: undefined,
   disabled: false,
   closeOnClick: false,
 });
@@ -51,6 +54,67 @@ const shouldClose = computed(() => props.closeOnClick);
 function onSelect(event: Event) {
   if (!shouldClose.value) event.preventDefault();
 }
+
+/*
+ * Reka 的 MenuItemImpl 在 disabled 时跳过 focus 分支，不更新面板的 highlightedElement；
+ * 方向键停到禁用项后，上一项会一直带 data-highlighted。这里让高亮跟焦点走：
+ * 失焦立即摘掉，禁用项获焦也得到同一块键盘底。
+ */
+const isFocused = ref(false);
+
+function onFocus() {
+  isFocused.value = true;
+}
+
+function onBlur() {
+  isFocused.value = false;
+}
+
+/*
+ * Reka 的方向键候选排除了 [data-disabled]，参考却要求禁用项也走得到（读屏要读到它）。
+ * 只在 Reka 会漏掉禁用项的那一步接管：下一项是禁用的，或当前项自己就是禁用的。
+ * 其余情况仍交给 Reka，循环/子菜单收边这些规则不用在这里重写。
+ */
+function onNavKeydown(event: KeyboardEvent) {
+  if (
+    event.key !== "ArrowDown" &&
+    event.key !== "ArrowUp" &&
+    event.key !== "Home" &&
+    event.key !== "End"
+  ) {
+    return;
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+
+  const current = event.currentTarget as HTMLElement;
+  const content = current.closest("[data-reka-menu-content]");
+  if (!content) return;
+
+  /* 只数本面板的项：子菜单里留着的项不算 */
+  const items = Array.from(
+    content.querySelectorAll<HTMLElement>("[data-reka-collection-item]"),
+  ).filter((item) => item.closest("[data-reka-menu-content]") === content);
+  const index = items.indexOf(current);
+  if (index === -1) return;
+
+  let next: HTMLElement | undefined;
+  if (event.key === "Home") next = items[0];
+  else if (event.key === "End") next = items.at(-1);
+  else {
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    next = items[(index + step + items.length) % items.length];
+  }
+  if (!next) return;
+
+  const currentDisabled = current.hasAttribute("data-disabled");
+  const nextDisabled = next.hasAttribute("data-disabled");
+  if (!currentDisabled && !nextDisabled) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  next.focus();
+  next.scrollIntoView?.({ block: "nearest" });
+}
 </script>
 
 <template>
@@ -63,8 +127,21 @@ function onSelect(event: Event) {
     @update:model-value="setChecked"
     @select="onSelect"
   >
-    <span class="ef-menu-item ef-menu-item--check">
-      <span class="ef-menu-item__check" aria-hidden="true">
+    <span
+      class="ef-menu-item ef-menu-item--check"
+      :data-checked="isChecked ? '' : undefined"
+      :data-unchecked="isChecked ? undefined : ''"
+      :data-highlighted="isFocused ? '' : undefined"
+      @focus="onFocus"
+      @blur="onBlur"
+      @keydown="onNavKeydown"
+    >
+      <!-- 条目根输出 checked / unchecked；定位盒和方块各保留一份 data-checked，旧选择器仍可命中 -->
+      <span
+        class="ef-menu-item__check"
+        :data-checked="isChecked ? '' : undefined"
+        aria-hidden="true"
+      >
         <span class="ef-menu-item__check-box" :data-checked="isChecked ? '' : undefined">
           <Check v-if="isChecked" :size="10" :stroke-width="4" />
         </span>
@@ -83,8 +160,9 @@ function onSelect(event: Event) {
 /*
  * Reka 的复选项默认渲染成 div；这里把类画在里面包着的 span 上，
  * 面板的 data-state / data-disabled 仍然由 Reka 写在外层。
+ * :where 把默认值压到 0 优先级，使用方的 px-* / min-h-* / text-* 能盖过它。
  */
-.ef-menu-item {
+:where(.ef-menu-item) {
   @include menu-item;
 }
 
@@ -105,7 +183,7 @@ function onSelect(event: Event) {
   @include menu-check;
 }
 
-.ef-menu-item__check-box[data-checked] {
+.ef-menu-item__check[data-checked] .ef-menu-item__check-box {
   @include menu-check-checked;
 }
 
@@ -120,7 +198,7 @@ function onSelect(event: Event) {
   display: none;
 }
 
-[data-choice="diamond"] .ef-menu-item__check-box[data-checked] {
+[data-choice="diamond"] .ef-menu-item__check[data-checked] .ef-menu-item__check-box {
   background: var(--ef-surface-inverse);
   border-color: var(--ef-surface-inverse);
 }
@@ -140,6 +218,7 @@ function onSelect(event: Event) {
   margin-left: 1rem;
   color: var(--ef-ink-secondary);
   font-size: var(--ef-text-xs);
+  line-height: 1.25; /* 参考 text-xs 的行高；折行时每行 15px，不继承 1.4 */
 
   &:empty {
     display: none;
@@ -153,8 +232,8 @@ function onSelect(event: Event) {
   color: var(--ef-ink-disabled);
 }
 
-.ef-menu-item[data-disabled] [data-choice="diamond"] .ef-menu-item__check-box[data-checked],
-[data-choice="diamond"] .ef-menu-item[data-disabled] .ef-menu-item__check-box[data-checked] {
+.ef-menu-item[data-disabled] [data-choice="diamond"] .ef-menu-item__check[data-checked] .ef-menu-item__check-box,
+[data-choice="diamond"] .ef-menu-item[data-disabled] .ef-menu-item__check[data-checked] .ef-menu-item__check-box {
   background: var(--ef-ink-disabled);
   border-color: var(--ef-ink-disabled);
 

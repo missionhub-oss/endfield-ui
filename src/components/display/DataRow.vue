@@ -12,10 +12,15 @@ export type DataRowTone = "neutral" | "info" | "accent" | "danger";
  *   <DataRow name="滤芯" value="−212" tone="danger"
  *     :favorite="on" @favorite-change="toggle" />
  *
- * 每一行是一个局部暗色主题；收藏同时传 favorite 和 onFavoriteChange 才是按钮，
- * 只传 favorite 是静态标记。
+ * 每一行是一个局部暗色主题；收藏同时传 favorite 和 onFavoriteChange（或监听
+ * favorite-change）才是按钮，只传 favorite 是静态标记。
+ *
+ * 原生自定义元素看不到宿主上的 addEventListener 监听器，所以 <ef-data-row> 只要
+ * 给了 favorite 就渲染收藏按钮，点击派发 favorite-change 的 CustomEvent，detail
+ * 是 [favorite]；也可以设置元素的 onFavoriteChange 属性，组件会直接调用它。
  */
-import { computed, inject } from "vue";
+import { computed, getCurrentInstance, inject } from "vue";
+import Sparkline from "./Sparkline.vue";
 import {
   dataRowLayoutKey,
   type DataRowLayout,
@@ -27,8 +32,9 @@ const props = withDefaults(
     name?: string | number;
     /** 左缘的类目色条：一个 CSS 颜色值，通常传令牌变量。 */
     categoryColor?: string;
-    /** 收藏。只传它是静态标记；同时传 onFavoriteChange 才是切换按钮。 */
+    /** 收藏。Vue 里只传它是静态标记；同时传 onFavoriteChange（或监听 favorite-change）才是按钮。原生元素给了它就算按钮。 */
     favorite?: boolean;
+    /** 收藏切换的回调；也可以监听 favorite-change 事件。 */
     onFavoriteChange?: (favorite: boolean) => void;
     /** 收藏按钮的可访问名称，默认“收藏”。 */
     favoriteLabel?: string;
@@ -44,6 +50,15 @@ const props = withDefaults(
   { favorite: undefined, favoriteLabel: "收藏", tone: "neutral" },
 );
 
+const emit = defineEmits<{
+  /** 收藏切换了；原生自定义元素里对应 favorite-change 的 CustomEvent。 */
+  "favorite-change": [favorite: boolean];
+}>();
+
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const instance = getCurrentInstance() as unknown as {
+  isCE?: boolean;
+} | null;
 const layout = inject(
   dataRowLayoutKey,
   computed<DataRowLayout>(() => ({ trend: false, reference: false })),
@@ -52,34 +67,26 @@ const layout = inject(
 const hasFavorite = computed(
   () => props.favorite !== undefined || props.onFavoriteChange !== undefined,
 );
+/* 原生自定义元素无法从宿主反查 addEventListener 的监听器；那边给了 favorite 就按可切换渲染 */
+const favoriteIsButton = computed(
+  () =>
+    props.onFavoriteChange !== undefined ||
+    (Boolean(instance?.isCE) && props.favorite !== undefined),
+);
 const categoryStyle = computed<Record<string, string> | undefined>(() =>
   props.categoryColor ? { "--data-row-category": props.categoryColor } : undefined,
 );
 
-/* 小面积图：100 × 100 的格子，再由 SVG 拉伸到行内的高度 */
-const SPARK_SIZE = 100;
-const round = (value: number) => Math.round(value * 100) / 100;
+/* 走势交给 Sparkline：它自己负责进入视口时的擦入和色调 */
+const trendSeries = computed<readonly number[]>(() => props.series ?? []);
+const hasTrend = computed(() => trendSeries.value.length > 1);
 
-function seriesPath(data: readonly number[]): { line: string; area: string } | null {
-  if (data.length < 2) return null;
-  const low = Math.min(...data);
-  const high = Math.max(...data);
-  const max = high;
-  const min = low - (high - low) * 0.25;
-  const span = max - min;
-  const points = data.map((value, index) => {
-    const x = (index / (data.length - 1)) * SPARK_SIZE;
-    const ratio = span > 0 ? (value - min) / span : 0.5;
-    const y = SPARK_SIZE - Math.min(Math.max(ratio, 0), 1) * SPARK_SIZE;
-    return `${round(x)} ${round(y)}`;
-  });
-  const line = `M${points.join("L")}`;
-  return { line, area: `${line}L${SPARK_SIZE} ${SPARK_SIZE}L0 ${SPARK_SIZE}Z` };
+function toggleFavorite() {
+  const next = !(props.favorite ?? false);
+  emit("favorite-change", next);
+  /* 原生自定义元素把 emit 换成了派发 CustomEvent，属性回调不会被 Vue 自己调 */
+  if (instance?.isCE) props.onFavoriteChange?.(next);
 }
-
-const trendPath = computed(() =>
-  props.series ? seriesPath(props.series) : null,
-);
 </script>
 
 <template>
@@ -94,17 +101,18 @@ const trendPath = computed(() =>
     <span
       v-if="categoryColor"
       class="ef-data-row__category"
+      data-category=""
       aria-hidden="true"
     />
 
     <div class="ef-data-row__name" role="rowheader">
       <button
-        v-if="onFavoriteChange"
+        v-if="favoriteIsButton"
         type="button"
         class="ef-data-row__favorite"
         :aria-label="favoriteLabel"
         :aria-pressed="favorite ?? false"
-        @click="onFavoriteChange(!(favorite ?? false))"
+        @click="toggleFavorite"
       >
         <span
           class="ef-data-row__dot"
@@ -119,25 +127,19 @@ const trendPath = computed(() =>
       />
       <span class="ef-data-row__name-text">
         <slot name="name">{{ name }}</slot>
-        <span v-if="favorite && !onFavoriteChange" class="ef-data-row__spoken">
+        <span v-if="favorite && !favoriteIsButton" class="ef-data-row__spoken">
           （已收藏）
         </span>
       </span>
     </div>
 
     <div v-if="layout.trend" class="ef-data-row__trend" role="cell">
-      <svg
-        v-if="trendPath"
+      <Sparkline
+        v-if="hasTrend"
         class="ef-data-row__spark"
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
-        <path
-          :d="trendPath.area"
-          :class="tone === 'danger' ? 'is-danger' : 'is-info'"
-        />
-      </svg>
+        :data="trendSeries"
+        :tone="tone === 'danger' ? 'danger' : 'info'"
+      />
     </div>
 
     <div class="ef-data-row__value" role="cell">
@@ -163,6 +165,8 @@ const trendPath = computed(() =>
   min-height: 2.75rem;
   padding-left: 1rem;
   padding-right: 0.75rem;
+  /* 参考的行没有自己的行高，继承页面默认 1.5；画布固定了 1.25，这里还原 */
+  line-height: 1.5;
   border: 1px solid var(--ef-line);
   background: var(--ef-surface);
   color: var(--ef-ink);
@@ -232,12 +236,9 @@ const trendPath = computed(() =>
   overflow: visible;
 }
 
-.ef-data-row__spark .is-info {
-  fill: color-mix(in srgb, var(--ef-data) 75%, transparent);
-}
-
-.ef-data-row__spark .is-danger {
-  fill: color-mix(in srgb, var(--ef-alert) 75%, transparent);
+/* 参考的擦入是 ease-out；Sparkline 默认 ease，这里只把行内这一处曲线校准 */
+.ef-data-row__trend :deep(.ef-sparkline--playing) {
+  animation-timing-function: var(--ef-ease-exit);
 }
 
 .ef-data-row__value,
@@ -274,9 +275,6 @@ const trendPath = computed(() =>
 @media (forced-colors: active) {
   /* 实心圆在高对比模式下底色会被系统换掉，改用系统的“选中”色 */
   .ef-data-row__dot.is-on { background: Highlight; }
-
-  .ef-data-row__spark .is-info,
-  .ef-data-row__spark .is-danger { fill: CanvasText; }
 
   .ef-data-row[data-tone] .ef-data-row__value { color: CanvasText; }
 }

@@ -42,6 +42,13 @@ const jumpPage = ref(1);
       <p class="hint">当前第 {{ page }} 页；两端的方钮到头时禁用。</p>
     </section>
 
+    <section>
+      <h3>窄容器</h3>
+      <div class="narrow">
+        <Pagination :page-count="128" :default-page="64" jump />
+      </div>
+    </section>
+
     <section data-theme="dark" class="dark">
       <h3>暗色底</h3>
       <Pagination :page-count="128" :default-page="64" jump />
@@ -60,6 +67,7 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .stack { display: grid; gap: 0.75rem; max-width: 28rem; }
+.narrow { width: 14rem; }
 .dark { padding: 1.5rem; background: var(--ef-surface-sunken); }
 .hint { color: var(--ef-ink-secondary); font-size: var(--ef-text-sm); }
 </style>

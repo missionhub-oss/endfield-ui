@@ -102,6 +102,23 @@ describe("Countdown", () => {
     expect(wrapper.find("time").exists()).toBe(false);
   });
 
+  it("deadlineLabel 传 null 时回退到默认截止说明", () => {
+    const wrapper = mount(Countdown, {
+      props: { to: NOW + DAY, deadlineLabel: null },
+    });
+    expect(wrapper.find(".ef-countdown__deadline").text()).toContain("截止");
+    expect(wrapper.find("time").exists()).toBe(true);
+  });
+
+  it("到期文字可以用 expired 插槽放富内容", () => {
+    const wrapper = mount(Countdown, {
+      props: { to: NOW - SECOND },
+      slots: { expired: "<strong>已归档</strong>" },
+    });
+    expect(wrapper.find('[role="timer"] strong').text()).toBe("已归档");
+    expect(wrapper.find('[role="timer"]').text()).toBe("已归档");
+  });
+
   it("尺寸写成类名", async () => {
     const wrapper = mount(Countdown, { props: { to: NOW + DAY } });
     expect(wrapper.classes()).toContain("ef-countdown--md");

@@ -31,6 +31,11 @@ describe("Marquee", () => {
     expect(copies[1]!.attributes("aria-hidden")).toBe("true");
     expect(copies[1]!.attributes("inert")).toBeDefined();
     expect(wrapper.findAll("a")).toHaveLength(2);
+    // 读屏只该读到第一份：副本里的链接不在可访问树里
+    const accessibleLinks = wrapper
+      .findAll("a")
+      .filter((link) => link.element.closest('[aria-hidden="true"]') === null);
+    expect(accessibleLinks).toHaveLength(1);
   });
 
   it("duration 写成动画时长，gap 是两份之间的间隔", () => {

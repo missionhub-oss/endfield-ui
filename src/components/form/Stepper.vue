@@ -37,7 +37,8 @@ export type StepperProps = {
  *   </Field>
  *   <Stepper v-model="qty" size="lg" readonly />
  *
- * class / style 给外框，其余属性与 v-model 给中间的 <input>。
+ * class 给外框，其余属性（含 style）与 v-model 给中间的 <input>。
+ * 组件实例通过 expose 暴露内部 input，方便 focus / select / setSelectionRange。
  */
 import { computed, onBeforeUnmount, ref, useAttrs } from "vue";
 import { Minus } from "../../icons/Minus";
@@ -72,8 +73,9 @@ const control = useFieldControl({
   describedBy: attrs["aria-describedby"] as string | undefined,
 });
 
+/* 只把 class 留给外框；style 和参考一致，随其余属性落到 input */
 const inputAttrs = computed(() => {
-  const { class: _class, style: _style, ...rest } = attrs;
+  const { class: _class, ...rest } = attrs;
   return rest;
 });
 
@@ -87,11 +89,14 @@ function decimalsOf(value: number) {
   return dot === -1 ? 0 : text.length - dot - 1;
 }
 
-/* 小数步长会带出 0.1 + 0.2 这样的浮点尾数，统一按步长的小数位数取整 */
-const precision = Math.max(
-  decimalsOf(props.step),
-  decimalsOf(props.min ?? 0),
-  decimalsOf(props.max ?? 0),
+/* 小数步长会带出 0.1 + 0.2 这样的浮点尾数，统一按步长的小数位数取整；
+   运行中改 step / min / max 时跟着重算，精度和 inputmode 不会停在旧值上 */
+const precision = computed(() =>
+  Math.max(
+    decimalsOf(props.step),
+    decimalsOf(props.min ?? 0),
+    decimalsOf(props.max ?? 0),
+  ),
 );
 
 function normalize(next: number) {
@@ -99,7 +104,7 @@ function normalize(next: number) {
     Math.max(next, props.min ?? -Infinity),
     props.max ?? Infinity,
   );
-  return Number(clamped.toFixed(precision));
+  return Number(clamped.toFixed(precision.value));
 }
 
 const [value, setValue] = useControllableState<number>({
@@ -114,6 +119,10 @@ const [value, setValue] = useControllableState<number>({
 /* 输入到一半的文字：不为 null 时输入框显示它，失焦或回车时才变成数值 */
 const draft = ref<string | null>(null);
 const displayValue = computed(() => draft.value ?? String(value.value));
+
+/* 内部 input 暴露给父组件，补齐参考里 ref 直通 input 的命令式能力 */
+const inputRef = ref<HTMLInputElement | null>(null);
+defineExpose({ input: inputRef });
 
 const atMin = computed(() => props.min !== undefined && value.value <= props.min);
 const atMax = computed(() => props.max !== undefined && value.value >= props.max);
@@ -235,7 +244,6 @@ onBeforeUnmount(release);
       },
       $attrs.class,
     ]"
-    :style="$attrs.style"
     :data-size="size"
     :data-invalid="control.invalid.value ? '' : undefined"
   >
@@ -255,6 +263,7 @@ onBeforeUnmount(release);
     </button>
 
     <input
+      ref="inputRef"
       v-bind="inputAttrs"
       :id="control.id.value"
       type="text"
@@ -304,24 +313,27 @@ onBeforeUnmount(release);
   align-items: stretch;
   @include focus-ring-within;
 }
-/* 高度、按钮宽、数字格宽一起换 */
+/* 高度、按钮宽、数字格宽一起换；行高跟参考的 text-sm / text-base / text-lg 档位一致 */
 .ef-stepper--sm {
   --ef-stepper-button: 2rem;
   --ef-stepper-field: 3rem;
   height: 2rem;
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
 }
 .ef-stepper--md {
   --ef-stepper-button: 2.5rem;
   --ef-stepper-field: 3.5rem;
   height: 2.5rem;
   font-size: var(--ef-text-base);
+  line-height: 1.6;
 }
 .ef-stepper--lg {
   --ef-stepper-button: 3.5rem;
   --ef-stepper-field: 5rem;
   height: 3.5rem;
   font-size: var(--ef-text-lg);
+  line-height: 1.2;
 }
 
 /* 两端的加减钮：平时是深色控件块，到头或禁用换成灰色块 */
@@ -334,7 +346,6 @@ onBeforeUnmount(release);
   border: 0;
   background: var(--ef-control);
   color: var(--ef-on-control);
-  cursor: pointer;
   user-select: none;
   transition: background-color var(--ef-duration-fast) var(--ef-ease-standard),
     color var(--ef-duration-fast) var(--ef-ease-standard);

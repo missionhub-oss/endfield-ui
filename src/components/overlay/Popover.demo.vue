@@ -1,15 +1,16 @@
 <script setup lang="ts">
 /*
- * Popover 演示：基本操作、快速改名、无标题说明、右对齐与四个方向。
+ * Popover 演示：基本操作、快速改名、无标题说明、右对齐与四个方向、默认打开。
  */
 import { ref } from "vue";
 import Popover from "./Popover.vue";
 import PopoverClose from "./PopoverClose.vue";
 import Button from "../action/Button.vue";
+import ButtonGroup from "../action/ButtonGroup.vue";
 import IconButton from "../action/IconButton.vue";
-import Checkbox from "../form/Checkbox.vue";
 import Field from "../form/Field.vue";
 import Input from "../form/Input.vue";
+import Switch from "../form/Switch.vue";
 import { StatusInfo } from "../../icons/StatusInfo";
 
 const thumbnails = ref(true);
@@ -41,15 +42,15 @@ const sides = ["top", "right", "bottom", "left"] as const;
           <template #trigger>
             <Button variant="light">显示设置</Button>
           </template>
-          <div class="stack">
-            <Checkbox v-model="thumbnails">缩略图</Checkbox>
-            <Checkbox v-model="compact">紧凑行距</Checkbox>
+          <div class="controls">
+            <Switch v-model="thumbnails">缩略图</Switch>
+            <Switch v-model="compact">紧凑行距</Switch>
           </div>
-          <div class="actions">
+          <ButtonGroup>
             <PopoverClose>
               <Button size="sm">完成</Button>
             </PopoverClose>
-          </div>
+          </ButtonGroup>
         </Popover>
       </div>
     </section>
@@ -64,18 +65,18 @@ const sides = ["top", "right", "bottom", "left"] as const;
           @update:open="onRenameOpen"
         >
           <template #trigger>
-            <Button variant="text">改名</Button>
+            <Button variant="text" :show-end-icon="false">改名</Button>
           </template>
           <form class="stack" @submit.prevent="saveName">
             <Field label="站点名称">
               <Input v-model="draft" />
             </Field>
-            <div class="actions">
+            <ButtonGroup>
               <PopoverClose>
                 <Button variant="light" size="sm">取消</Button>
               </PopoverClose>
               <Button type="submit" size="sm">保存</Button>
-            </div>
+            </ButtonGroup>
           </form>
         </Popover>
       </div>
@@ -130,6 +131,32 @@ const sides = ["top", "right", "bottom", "left"] as const;
         </Popover>
       </div>
     </section>
+
+    <section>
+      <h3>打开的样子</h3>
+      <div class="row row--open">
+        <!-- 静态快照不该抢页面焦点；真实打开时焦点仍会进面板 -->
+        <Popover
+          default-open
+          title="显示"
+          description="只影响这一页，换一页还是默认的样子。"
+          @open-auto-focus.prevent
+        >
+          <template #trigger>
+            <Button variant="light">显示设置</Button>
+          </template>
+          <div class="controls">
+            <Switch :default-value="true">缩略图</Switch>
+            <Switch>紧凑行距</Switch>
+          </div>
+          <ButtonGroup>
+            <PopoverClose>
+              <Button size="sm">完成</Button>
+            </PopoverClose>
+          </ButtonGroup>
+        </Popover>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -146,8 +173,9 @@ h3 {
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .row--end { justify-content: flex-end; }
 .row--wide { gap: 4rem 6rem; padding: 3rem 1rem; justify-content: center; }
+.row--open { min-height: 18rem; align-items: flex-start; }
+.controls { display: flex; flex-direction: column; }
 .stack { display: flex; flex-direction: column; gap: 0.75rem; }
-.actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 .title { font-size: var(--ef-text-lg); font-weight: 700; }
-a { color: var(--ef-ink); text-underline-offset: 4px; }
+a { color: var(--ef-ink); text-decoration: underline; text-underline-offset: 4px; }
 </style>

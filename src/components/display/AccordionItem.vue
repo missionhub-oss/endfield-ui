@@ -67,12 +67,55 @@ function syncSearchableHidden() {
 onMounted(syncSearchableHidden);
 onUpdated(syncSearchableHidden);
 
+/* 切换前记下内容区此刻的高度，动画从看得见的位置接着走，中途反向也不会跳 */
+function rememberContentHeight() {
+  const el = contentRoot.value?.$el;
+  if (!(el instanceof HTMLElement)) return;
+  el.style.setProperty(
+    "--ef-accordion-start-height",
+    `${el.getBoundingClientRect().height}px`,
+  );
+}
+
+/* 动画结束后清掉临时高度，下一次程序化切换仍按满高 / 0 起算 */
+function clearContentHeight(event: AnimationEvent) {
+  const el = contentRoot.value?.$el;
+  if (!(el instanceof HTMLElement) || event.target !== el) return;
+  el.style.removeProperty("--ef-accordion-start-height");
+}
+
 /*
- * 原生按钮本来就会用回车 / 空格触发 click；显式拦一道，
- * 让测试环境和自定义元素上也有同一套键盘行为，并且只触发一次。
+ * Reka 在 item 根上把 ↑/↓/←/→/Home/End 当方向键：会挪走焦点，还 preventDefault 掉页面滚动。
+ * 设计规范明确不要这套——标题是 Tab 停靠点，方向键留给页面滚动。
+ * 在按钮上拦住不让它冒泡，也不 preventDefault，滚动交还浏览器。
  */
 function onTriggerKeydown(event: KeyboardEvent) {
-  if (event.key !== "Enter" && event.key !== " ") return;
+  if (
+    event.key === "ArrowUp" ||
+    event.key === "ArrowDown" ||
+    event.key === "ArrowLeft" ||
+    event.key === "ArrowRight" ||
+    event.key === "Home" ||
+    event.key === "End"
+  ) {
+    event.stopPropagation();
+    return;
+  }
+
+  /*
+   * 和原生按钮同一套时序：回车在 keydown 激活，空格在 keyup 激活；
+   * 按住空格产生的重复 keydown 不切换。
+   */
+  if (event.key === "Enter") {
+    event.preventDefault();
+    (event.currentTarget as HTMLElement).click();
+  } else if (event.key === " ") {
+    event.preventDefault();
+  }
+}
+
+function onTriggerKeyup(event: KeyboardEvent) {
+  if (event.key !== " ") return;
   event.preventDefault();
   (event.currentTarget as HTMLElement).click();
 }
@@ -84,7 +127,11 @@ function onTriggerKeydown(event: KeyboardEvent) {
     :disabled="disabled"
     class="ef-accordion-item"
   >
-    <AccordionHeader :as="heading" class="ef-accordion-item__heading">
+    <AccordionHeader
+      :as="heading"
+      class="ef-accordion-item__heading"
+      @click.capture="rememberContentHeight"
+    >
       <!--
         as-child：Reka 的 aria-expanded / aria-controls / data-state 都合并到这个按钮上。
         原生 disabled 固定为 false：禁用项仍然要能被聚焦，读屏靠 aria-disabled 知道。
@@ -95,6 +142,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
           :disabled="false"
           :class="['ef-accordion-item__trigger', `ef-accordion-item__trigger--${size}`]"
           @keydown="onTriggerKeydown"
+          @keyup="onTriggerKeyup"
         >
           <span class="ef-accordion-item__title">
             <slot name="title">{{ title }}</slot>
@@ -113,7 +161,11 @@ function onTriggerKeydown(event: KeyboardEvent) {
       </AccordionTrigger>
     </AccordionHeader>
 
-    <AccordionContent ref="contentRoot" class="ef-accordion-item__content">
+    <AccordionContent
+      ref="contentRoot"
+      class="ef-accordion-item__content"
+      @animationend="clearContentHeight"
+    >
       <div
         :class="[
           'ef-accordion-item__body',
@@ -151,23 +203,24 @@ function onTriggerKeydown(event: KeyboardEvent) {
   text-align: left;
   color: var(--ef-ink);
   background: transparent;
-  cursor: pointer;
   transition:
     background-color var(--ef-duration-fast) var(--ef-ease-standard),
     color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring-inset;
 
-  /* 标题行高 40 / 48px */
+  /* 标题行高 40 / 48px；行距和参考的 text-sm / text-base 一致 */
   &--sm {
     min-height: 2.5rem;
     padding-block: 0.375rem;
     font-size: var(--ef-text-sm);
+    line-height: 1.4;
   }
 
   &--md {
     min-height: 3rem;
     padding-block: 0.5rem;
     font-size: var(--ef-text-base);
+    line-height: 1.6;
   }
 
   &:hover:not([data-disabled]) {
@@ -203,6 +256,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
   gap: 0.5rem;
   font-size: var(--ef-text-sm);
   font-weight: 400;
+  line-height: 1.4;
   color: var(--ef-ink-secondary);
 }
 
@@ -241,7 +295,10 @@ function onTriggerKeydown(event: KeyboardEvent) {
   rotate: 0deg;
 }
 
-/* 内容的高度从 0 到实测高度；关闭时反向，200ms 比展开短一档 */
+/*
+ * 内容的高度从当前高度过渡到 0 / 实测高度，开合都用 --duration-base。
+ * --ef-accordion-start-height 在点击前由脚本写入；没有时展开从 0、收起从满高起算。
+ */
 .ef-accordion-item__content {
   overflow: hidden;
 }
@@ -251,7 +308,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
 }
 
 .ef-accordion-item__content[data-state="closed"] {
-  animation: ef-accordion-close var(--ef-duration-fast) var(--ef-ease-standard);
+  animation: ef-accordion-close var(--ef-duration-base) var(--ef-ease-standard);
 }
 
 .ef-accordion-item__body {
@@ -260,11 +317,12 @@ function onTriggerKeydown(event: KeyboardEvent) {
 
 .ef-accordion-item__body--sm {
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
 }
 
 @keyframes ef-accordion-open {
   from {
-    height: 0;
+    height: var(--ef-accordion-start-height, 0px);
   }
   to {
     height: var(--reka-accordion-content-height);
@@ -273,7 +331,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
 
 @keyframes ef-accordion-close {
   from {
-    height: var(--reka-accordion-content-height);
+    height: var(--ef-accordion-start-height, var(--reka-accordion-content-height));
   }
   to {
     height: 0;

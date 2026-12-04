@@ -1,8 +1,29 @@
 <script lang="ts">
 import type { Component } from "vue";
 
+/* 这些 DOM 属性属于列表项本身；to、replace 等路由参数交给可点的控件 */
+const ROOT_ATTRS = new Set<string>([
+  "accesskey", "autocapitalize", "autofocus", "contenteditable", "dir",
+  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
+  "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype",
+  "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "tabindex",
+  "title", "translate", "writingsuggestions",
+]);
+
+const isRootAttr = (name: string) =>
+  // RouterLink 的 prop 恰好也是 aria- 开头，但它属于链接组件
+  name !== "aria-current-value" &&
+  (name === "class" ||
+    name === "style" ||
+    name.startsWith("data-") ||
+    name.startsWith("aria-") ||
+    name.startsWith("on") ||
+    ROOT_ATTRS.has(name));
+
 /* 公开类型：一个栏目能是链接、按钮，也能交给路由库。 */
 export type SideRailItemProps = {
+  /** 图标；也可以用 #icon 插槽。收起时只剩它，所以每一项都要有。 */
+  icon?: Component;
   /** 当前所在的栏目：墨色 + 左缘一条短竖条，输出 aria-current="page"。 */
   current?: boolean;
   disabled?: boolean;
@@ -10,7 +31,7 @@ export type SideRailItemProps = {
   href?: string;
   target?: string;
   rel?: string;
-  /** 换成路由库的链接组件，例如 RouterLink。 */
+  /** 换成路由库的链接组件，例如 RouterLink；`to` 等它自己的参数写在组件上，会转给它。 */
   as?: string | Component;
   /** 没有 href 和 as 时渲染成按钮。 */
   onClick?: (event: MouseEvent) => void;
@@ -23,14 +44,15 @@ export type SideRailItemProps = {
  *
  * 用法：
  *   <SideRailItem href="/overview" current>总览</SideRailItem>
- *   <SideRailItem :as="RouterLink" href="/archive">档案</SideRailItem>
+ *   <SideRailItem :as="RouterLink" to="/archive">档案</SideRailItem>
  *   <SideRailItem @click="openSettings">设置</SideRailItem>
  *
- * 图标必填：收起成 64px 时只剩它。
- *   <template #icon><GridIcon /></template>
+ * 图标必填：收起成 64px 时只剩它。传 prop 或插槽都行。
+ *   <SideRailItem :icon="GridIcon">总览</SideRailItem>
+ *   <SideRailItem><template #icon><GridIcon /></template>总览</SideRailItem>
  *   <template #end><Badge :count="12" /></template>
  */
-import { computed, inject } from "vue";
+import { computed, inject, onMounted, useAttrs } from "vue";
 import {
   TooltipContent,
   TooltipPortal,
@@ -40,10 +62,33 @@ import {
 } from "reka-ui";
 import { sideRailKey } from "./context";
 
+/* 外层 <li> 承接 id、data-*、aria-* 等根属性；to、replace 等路由参数交给真正的控件 */
+defineOptions({ inheritAttrs: false });
+
 const props = withDefaults(defineProps<SideRailItemProps>(), {
   current: false,
   disabled: false,
 });
+
+const slots = defineSlots<{
+  /** 图标；收起时只剩它，所以每一项都要有。 */
+  icon(): unknown;
+  /** 栏目的名称。收起时看不见，但仍然是这一项的可访问名称。 */
+  default(): unknown;
+  /** 行尾的补充：计数、角标。收起时不显示。 */
+  end?(): unknown;
+}>();
+
+/* 图标是收起态唯一可见的内容：没传时开发期提醒，别让 64px 的行空着 */
+if (import.meta.env.DEV) {
+  onMounted(() => {
+    if (!slots.icon && !props.icon) {
+      console.warn(
+        "[SideRailItem] 缺少图标：请传 icon 或 #icon 插槽，收起时这一项会是空白。",
+      );
+    }
+  });
+}
 
 const rail = inject(sideRailKey, null);
 const collapsed = computed(() => rail?.collapsed.value ?? false);
@@ -65,10 +110,52 @@ const classes = computed(() => [
   },
 ]);
 
-/* 禁用的链接去掉 href，保留 link 角色，让读屏仍能读出“不可用” */
-const linkHref = computed(() =>
-  props.disabled ? undefined : props.href,
-);
+const attrs = useAttrs();
+
+/* attrs 不是响应式对象：每次渲染现读，别放进 computed 缓存 */
+function rootAttrs() {
+  const onRoot: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(attrs)) {
+    if (name === "class" || name === "style") continue;
+    if (isRootAttr(name)) onRoot[name] = value;
+  }
+  return onRoot;
+}
+
+function controlAttrs() {
+  const onControl: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(attrs)) {
+    if (name === "class" || name === "style") continue;
+    if (!isRootAttr(name)) onControl[name] = value;
+  }
+  return onControl;
+}
+
+/*
+ * 只把当前形态真正用得上的属性交给控件。
+ * 显式绑 undefined 会把 RouterLink 算好的 href 和它自己的
+ * role / aria-current / target / rel 一起覆盖掉，所以按条件拼对象。
+ */
+function controlProps(popupOpen: boolean): Record<string, unknown> {
+  return {
+    ...controlAttrs(),
+    ...(tag.value === "button"
+      ? { type: "button", disabled: props.disabled }
+      : {}),
+    ...(isLink.value && props.href !== undefined && !props.disabled
+      ? { href: props.href }
+      : {}),
+    ...(isLink.value && props.target !== undefined
+      ? { target: props.target }
+      : {}),
+    ...(isLink.value && props.rel !== undefined ? { rel: props.rel } : {}),
+    ...(isLink.value && props.disabled ? { role: "link" } : {}),
+    ...(props.disabled ? { "aria-disabled": "true" } : {}),
+    ...(props.current ? { "aria-current": "page" } : {}),
+    ...(props.disabled ? { "data-disabled": "" } : {}),
+    ...(popupOpen ? { "data-popup-open": "" } : {}),
+  };
+}
 
 function handleClick(event: MouseEvent) {
   if (props.disabled) {
@@ -80,29 +167,28 @@ function handleClick(event: MouseEvent) {
 </script>
 
 <template>
-  <li class="ef-side-rail-item">
+  <li
+    v-bind="rootAttrs()"
+    :class="['ef-side-rail-item', $attrs.class]"
+    :style="$attrs.style"
+  >
     <TooltipProvider>
       <TooltipRoot
+        v-slot="{ open: popupOpen }"
         :delay-duration="0"
         :disabled="!collapsed || disabled"
       >
         <TooltipTrigger as-child>
           <component
             :is="tag"
+            v-bind="controlProps(popupOpen)"
             :class="classes"
-            :href="isLink ? linkHref : undefined"
-            :target="isLink ? target : undefined"
-            :rel="isLink ? rel : undefined"
-            :type="tag === 'button' ? 'button' : undefined"
-            :disabled="tag === 'button' ? disabled : undefined"
-            :role="isLink && disabled ? 'link' : undefined"
-            :aria-disabled="disabled || undefined"
-            :aria-current="current ? 'page' : undefined"
-            :data-disabled="disabled ? '' : undefined"
             @click="handleClick"
           >
             <span class="ef-side-rail-item__icon" aria-hidden="true">
-              <slot name="icon" />
+              <slot name="icon">
+                <component :is="icon" v-if="icon" />
+              </slot>
             </span>
 
             <!-- 收起时文字只留给读屏；浮出来的那块只给眼睛看 -->
@@ -167,7 +253,7 @@ function handleClick(event: MouseEvent) {
 }
 
 /* 收起时浮出来的文字还开着：这一项保持同样的底，两块连成一条 */
-.ef-rail-item[data-state="open"]:not(.ef-rail-item--disabled) {
+.ef-rail-item[data-popup-open]:not(.ef-rail-item--disabled) {
   background: var(--ef-surface-muted);
   color: var(--ef-ink);
 }
@@ -241,11 +327,39 @@ function handleClick(event: MouseEvent) {
   white-space: nowrap;
   pointer-events: none;
   clip-path: inset(0);
-  transition: clip-path var(--ef-duration-fast) var(--ef-ease-exit);
+  animation: ef-rail-tip-in var(--ef-duration-fast) var(--ef-ease-exit);
 }
 
+/* 退场用 animation 而不是 transition：reka-ui 的 Presence 只认 animation-name，
+ * transition 会被当作没有退场动画而立即卸载节点 */
 .ef-side-rail-item__tip[data-state="closed"] {
   clip-path: inset(0 100% 0 0);
+  animation: ef-rail-tip-out var(--ef-duration-fast) var(--ef-ease-exit) forwards;
+}
+
+@keyframes ef-rail-tip-in {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes ef-rail-tip-out {
+  from {
+    clip-path: inset(0);
+  }
+  to {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
+/* reka 在浮层内容外包了一层透明矩形；只对本组件的浮层关掉命中，点击穿过去 */
+:global(
+  [data-reka-popper-content-wrapper]:has(> .ef-side-rail-item__tip)
+) {
+  pointer-events: none;
 }
 
 @media (forced-colors: active) {

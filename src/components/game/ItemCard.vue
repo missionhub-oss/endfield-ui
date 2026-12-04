@@ -3,9 +3,9 @@
  * ItemCard 的公开类型。
  *
  * kind 决定底纹；variant 决定底条上放名称还是库存数量。
- * action 传入后整张卡变成原生 button；href 传入后变成链接。
+ * action 传入后整张卡变成原生 button；非空 href 或 as 传入后变成链接。
  */
-import type { Component } from "vue";
+import type { Component, VNode } from "vue";
 import type { ItemIconLayers } from "./ItemIcon.vue";
 
 export type ItemCardKind = "weapon" | "item" | "enemy" | "";
@@ -20,6 +20,21 @@ export interface ItemCardAction {
   disabledReason?: string;
 }
 
+/** 参考仓库的名字；旧名 ItemCardAction 继续可用。 */
+export type ItemCardSelectionAction = ItemCardAction;
+
+/** 参考仓库的链接适配器属性；children 是卡片本体节点。 */
+export interface ItemCardLinkProps {
+  href: string;
+  children?: VNode[];
+  className: string;
+  "aria-label": string;
+  "data-item-tooltip-id"?: string;
+}
+
+/** 自定义链接渲染器；返回的根节点自行应用 className、ARIA 与 tooltip 属性。 */
+export type ItemCardLinkRenderer = (props: ItemCardLinkProps) => VNode;
+
 export interface ItemCardProps {
   kind: ItemCardKind;
   name: string;
@@ -30,14 +45,19 @@ export interface ItemCardProps {
   itemId?: string;
   /** 实际链接地址；组件不转换 Wiki 标题。 */
   href?: string;
-  /** 换成路由库的链接组件，例如 RouterLink。 */
+  /**
+   * 换成路由库的链接组件，例如 RouterLink；传了 as 就按链接处理，
+   * 可以不传 href，to / replace 等路由参数经 attrs 转给链接组件。
+   */
   as?: string | Component;
+  /** 自定义链接渲染器；className、ARIA 与 tooltip 属性由返回的根节点使用。 */
+  renderLink?: ItemCardLinkRenderer;
   variant?: ItemCardVariant;
   count?: number;
   showName?: boolean;
   /** 额外图层；imageUrl 始终覆盖 iconUrl。 */
   icon?: ItemIconLayers;
-  action?: ItemCardAction;
+  action?: ItemCardSelectionAction;
   ariaLabel?: string;
 }
 
@@ -54,6 +74,13 @@ export type { ItemIconLayers };
  *             :count="8" variant="inventory" />
  *   <ItemCard ... :action="{ onSelect, selected }" />
  *   <ItemCard ... href="/items/prism" />
+ *   <ItemCard ... :as="RouterLink" to="/items/prism" />
+ *   <ItemCard ... href="/items/prism" :render-link="LinkRenderer" />
+ *
+ * 自定义链接：renderLink 接收 href、children、className、aria-label、
+ * data-item-tooltip-id；返回的根节点自行应用 class 与 ARIA。
+ * as 是更轻的适配：to、replace、prefetch 等非卡面属性转给链接组件，
+ * class / style / data-* / aria-* 仍留在卡片本体。
  *
  * 槽位（都可选）：
  *   #badges   右上角标
@@ -61,10 +88,21 @@ export type { ItemIconLayers };
  *   #name     名称富文本；#count 数量富文本
  *   #image    透传给 ItemIcon 的图片渲染插槽
  *
+ * 纹理由使用方提供；在任意祖先写 data-ef-game-images="off" 会关掉背景图，
+ * 稀有度底边退回 3px 色带。
+ *
  * Game 样式独立：底纹用本组 CSS 变量与语义面色的混合，不新增全局令牌。
  */
-import { computed, useSlots } from "vue";
+import {
+  computed,
+  defineComponent,
+  getCurrentInstance,
+  useAttrs,
+  useSlots,
+} from "vue";
 import ItemIcon, { EMPTY_ITEM_ICON_LAYERS } from "./ItemIcon.vue";
+
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
@@ -75,11 +113,12 @@ const props = withDefaults(
     itemId?: string;
     href?: string;
     as?: string | Component;
+    renderLink?: ItemCardLinkRenderer;
     variant?: ItemCardVariant;
     count?: number;
     showName?: boolean;
     icon?: ItemIconLayers;
-    action?: ItemCardAction;
+    action?: ItemCardSelectionAction;
     ariaLabel?: string;
   }>(),
   {
@@ -95,6 +134,12 @@ const emit = defineEmits<{
 }>();
 
 const slots = useSlots();
+const attrs = useAttrs();
+
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
+);
 
 const KIND_LABEL = { weapon: "武器", item: "物品", enemy: "敌人" } as const;
 
@@ -159,16 +204,6 @@ const nameSlotProps = computed(() => ({ name: props.name }));
 /* 原生自定义元素里插槽晚到，交给 ItemIcon 的是显式布尔，而不是在模板里读 $slots */
 const hasImageSlot = computed(() => Boolean(slots.image));
 
-/* action 优先于 href；两者都没有才是普通 div */
-const rootTag = computed(() => {
-  if (props.action) return "button";
-  if (props.href !== undefined) return props.as ?? "a";
-  return "div";
-});
-
-const isButton = computed(() => rootTag.value === "button");
-const isLink = computed(() => !props.action && props.href !== undefined);
-
 /* 选择卡不上悬停标记；普通物品卡与链接都带上 itemId 供 ItemHoverCardLayer 使用 */
 const tooltipId = computed(() =>
   !props.action && props.kind === "item" ? props.itemId : undefined,
@@ -179,6 +214,101 @@ const pressed = computed(() => {
   const selected = props.action?.selected;
   return selected === undefined ? undefined : String(selected);
 });
+
+/*
+ * 自定义链接：把卡片本体作为 children 传给 renderLink，
+ * 链接根节点由使用方决定，class / ARIA / tooltip 都显式交付。
+ */
+const LinkHost = defineComponent({
+  name: "ItemCardLinkHost",
+  inheritAttrs: false,
+  setup(_, { slots }) {
+    return () => {
+      const renderLink = props.renderLink;
+      if (!renderLink) return null;
+      return renderLink({
+        href: props.href ?? "",
+        children: slots.default?.(),
+        className: "ef-item-card-link",
+        "aria-label": label.value,
+        "data-item-tooltip-id": tooltipId.value,
+      });
+    };
+  },
+});
+
+const isButton = computed(() => Boolean(props.action));
+
+/*
+ * action 优先于链接；as 本身表示“按链接渲染”，RouterLink 可以只收 to 不收 href。
+ * 空串 href 且没有 as 时，和参考一样退回普通 div。
+ */
+const isLink = computed(
+  () => !props.action && (Boolean(props.href) || props.as !== undefined),
+);
+
+/* renderLink 只在真有 href 时接管；否则 as 仍可单独用 to 渲染 */
+const usesRenderLink = computed(
+  () => isLink.value && Boolean(props.renderLink) && Boolean(props.href),
+);
+
+const rootTag = computed(() => {
+  if (isButton.value) return "button";
+  if (usesRenderLink.value) return LinkHost;
+  if (isLink.value) return props.as ?? "a";
+  return "div";
+});
+
+/* 选择/链接卡才有外层；普通卡的根节点就是卡片本体 */
+const isInteractive = computed(() => isButton.value || isLink.value);
+
+const rootClass = computed(() =>
+  isButton.value
+    ? "ef-item-card-action"
+    : isLink.value
+      ? "ef-item-card-link"
+      : "ef-item-card",
+);
+
+/*
+ * 这些属性描述卡片本体，留在 .ef-item-card 上；
+ * 其余属性（to、replace、target、rel、prefetch…）是链接组件的参数。
+ */
+const CARD_ATTRS = new Set<string>([
+  "accesskey", "autocapitalize", "autofocus", "contenteditable", "dir",
+  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
+  "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype",
+  "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "tabindex",
+  "title", "translate", "writingsuggestions",
+]);
+
+const isCardAttr = (name: string) =>
+  name === "class" ||
+  name === "style" ||
+  name.startsWith("data-") ||
+  /* aria-current-value 是 RouterLink 的参数，交给外层链接 */
+  (name !== "aria-current-value" && name.startsWith("aria-")) ||
+  name.startsWith("on") ||
+  CARD_ATTRS.has(name);
+
+/* renderLink 自己决定根节点，额外属性只能留在卡片上 */
+function linkAttrs() {
+  if (!isLink.value || usesRenderLink.value) return {};
+  return {
+    /* href 只在非空时交给根节点；undefined 会盖掉 as 组件从 to 生成的地址 */
+    ...(props.href ? { href: props.href } : {}),
+    ...Object.fromEntries(
+      Object.entries(attrs).filter(([name]) => !isCardAttr(name)),
+    ),
+  };
+}
+
+function cardAttrs() {
+  if (!isLink.value || usesRenderLink.value) return attrs;
+  return Object.fromEntries(
+    Object.entries(attrs).filter(([name]) => isCardAttr(name)),
+  );
+}
 
 function handleSelect() {
   if (!props.action || props.action.disabled) return;
@@ -191,86 +321,158 @@ function handleSelect() {
   <component
     :is="rootTag"
     v-if="isItemKind"
-    class="ef-item-card"
-    :class="{
-      'ef-item-card-action': isButton,
-      'ef-item-card-link': isLink,
-    }"
+    v-bind="isInteractive ? linkAttrs() : cardAttrs()"
+    :class="rootClass"
     :type="isButton ? 'button' : undefined"
-    :href="isLink ? href : undefined"
     :disabled="isButton ? action?.disabled : undefined"
     :aria-label="isButton ? actionLabel : isLink ? label : undefined"
     :aria-pressed="isButton ? pressed : undefined"
-    :data-kind="kind"
-    :data-variant="variant"
-    :data-rarity="hasRarity ? rarityLevel : undefined"
-    :data-item-tooltip-id="tooltipId || undefined"
+    :data-kind="isInteractive ? undefined : kind"
+    :data-variant="isInteractive ? undefined : variant"
+    :data-rarity="
+      isInteractive ? undefined : hasRarity ? rarityLevel : undefined
+    "
+    :data-item-tooltip-id="isButton ? undefined : tooltipId"
     :data-selected="action?.selected ? '' : undefined"
-    @click="isButton ? handleSelect() : undefined"
+    v-on="isButton ? { click: handleSelect } : {}"
   >
-    <div class="ef-item-card-tile">
-      <!-- 底纹是纯装饰：kind 决定色相，亮暗由最近的语义面色决定 -->
-      <span aria-hidden="true" class="ef-item-card-background" />
+    <template v-if="isInteractive">
+      <div
+        v-bind="cardAttrs()"
+        class="ef-item-card"
+        :data-kind="kind"
+        :data-variant="variant"
+        :data-rarity="hasRarity ? rarityLevel : undefined"
+      >
+        <div class="ef-item-card-tile">
+          <!-- 底纹是纯装饰：kind 决定色相，亮暗由最近的语义面色决定 -->
+          <span aria-hidden="true" class="ef-item-card-background" />
 
-      <div class="ef-item-card-art">
-        <ItemIcon
-          :layers="layers"
-          :alt="name"
-          class="ef-item-card-icon"
-          :loading="'lazy'"
-          :image-slot="hasImageSlot"
-        >
-          <template #image="image">
-            <slot name="image" v-bind="image" />
-          </template>
-          <template #fallback>
-            <slot name="fallback">
-              <span class="ef-item-card-fallback">NO IMAGE</span>
-            </slot>
-          </template>
-        </ItemIcon>
-      </div>
+          <div class="ef-item-card-art">
+            <ItemIcon
+              :layers="layers"
+              :alt="name"
+              class="ef-item-card-icon"
+              :loading="'lazy'"
+              :image-slot="hasImageSlot"
+            >
+              <template v-if="hasImageSlot" #image="image">
+                <slot name="image" v-bind="image" />
+              </template>
+              <template #fallback>
+                <slot name="fallback">
+                  <span class="ef-item-card-fallback">NO IMAGE</span>
+                </slot>
+              </template>
+            </ItemIcon>
+          </div>
 
-      <div class="ef-item-card-badges">
-        <slot name="badges" />
-      </div>
-
-      <div class="ef-item-card-strip">
-        <!-- 稀有度色带画在名称条底下，1–6 档共用一个变量 -->
-        <span aria-hidden="true" class="ef-item-card-edge" />
-        <div class="ef-item-card-strip-content">
-          <span v-if="variant === 'inventory'" class="ef-item-card-count">
-            <slot name="count" :count="count">
-              {{ count > 0 ? count : "\u00a0" }}
-            </slot>
-          </span>
-          <span
-            v-else
-            class="ef-item-card-name"
-            :style="nameStyle"
-            :title="name"
+          <!-- 没有角标就不落空盒子；原生自定义元素的插槽晚到，那边保留容器 -->
+          <div
+            v-if="slots.badges || isCustomElement"
+            class="ef-item-card-badges"
           >
-            <template v-if="showName">
-              <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+            <slot name="badges" />
+          </div>
+
+          <div class="ef-item-card-strip">
+            <!-- 稀有度底边：1–6 档各有自己的边图变量，默认退回色带 -->
+            <span aria-hidden="true" class="ef-item-card-edge" />
+            <div class="ef-item-card-strip-content">
+              <span v-if="variant === 'inventory'" class="ef-item-card-count">
+                <slot name="count" :count="count">
+                  {{ count > 0 ? count : "\u00a0" }}
+                </slot>
+              </span>
+              <span
+                v-else
+                class="ef-item-card-name"
+                :style="nameStyle"
+                :title="name"
+              >
+                <template v-if="showName">
+                  <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+                </template>
+                <template v-else>&nbsp;</template>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 库存卡的名字在卡片外面，最多两行 -->
+        <span
+          v-if="variant === 'inventory' && showName"
+          class="ef-item-card-caption"
+          :title="name"
+        >
+          <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+        </span>
+      </div>
+
+      <span v-if="action?.disabledReason" class="ef-item-card-disabled-reason">
+        {{ action.disabledReason }}
+      </span>
+    </template>
+
+    <!-- 普通卡不套壳：卡片本体直接就是根节点 -->
+    <template v-else>
+      <div class="ef-item-card-tile">
+        <span aria-hidden="true" class="ef-item-card-background" />
+
+        <div class="ef-item-card-art">
+          <ItemIcon
+            :layers="layers"
+            :alt="name"
+            class="ef-item-card-icon"
+            :loading="'lazy'"
+            :image-slot="hasImageSlot"
+          >
+            <template v-if="hasImageSlot" #image="image">
+              <slot name="image" v-bind="image" />
             </template>
-            <template v-else>&nbsp;</template>
-          </span>
+            <template #fallback>
+              <slot name="fallback">
+                <span class="ef-item-card-fallback">NO IMAGE</span>
+              </slot>
+            </template>
+          </ItemIcon>
+        </div>
+
+        <div v-if="slots.badges || isCustomElement" class="ef-item-card-badges">
+          <slot name="badges" />
+        </div>
+
+        <div class="ef-item-card-strip">
+          <span aria-hidden="true" class="ef-item-card-edge" />
+          <div class="ef-item-card-strip-content">
+            <span v-if="variant === 'inventory'" class="ef-item-card-count">
+              <slot name="count" :count="count">
+                {{ count > 0 ? count : "\u00a0" }}
+              </slot>
+            </span>
+            <span
+              v-else
+              class="ef-item-card-name"
+              :style="nameStyle"
+              :title="name"
+            >
+              <template v-if="showName">
+                <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+              </template>
+              <template v-else>&nbsp;</template>
+            </span>
+          </div>
         </div>
       </div>
-    </div>
 
-    <!-- 库存卡的名字在卡片外面，最多两行 -->
-    <span
-      v-if="variant === 'inventory' && showName"
-      class="ef-item-card-caption"
-      :title="name"
-    >
-      <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
-    </span>
-
-    <span v-if="action?.disabledReason" class="ef-item-card-disabled-reason">
-      {{ action.disabledReason }}
-    </span>
+      <span
+        v-if="variant === 'inventory' && showName"
+        class="ef-item-card-caption"
+        :title="name"
+      >
+        <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+      </span>
+    </template>
   </component>
 </template>
 
@@ -278,8 +480,12 @@ function handleSelect() {
 @use "./rarity" as *;
 
 /*
- * 卡片根：宽度、主题色、稀有度变量。
- * 选择卡 / 链接和普通卡共用同一层，省掉设计规范里“外层按钮 + 内层 div”的两层宽度传递。
+ * 卡片根：普通卡直接就是这个节点，选择/链接卡才由外层按钮或链包包住。
+ * 宽度、主题色、稀有度变量都由这里决定。
+ *
+ * 可覆盖：--ef-game-itemcard-ink / muted / accent / count-color / count-size，
+ * 以及 --ef-game-itemcard-bg-item|weapon|enemy、--ef-game-itemcard-edge-1..6。
+ * 参考主题的 -default 背景变量也认，方便使用方自带素材。
  */
 .ef-item-card {
   --ef-game-item-ink: var(--ef-ink, #191919);
@@ -295,7 +501,7 @@ function handleSelect() {
   width: 7rem;
   max-width: 100%;
   margin-inline: auto;
-  color: var(--ef-game-item-ink);
+  color: var(--ef-game-itemcard-ink, var(--ef-game-item-ink));
 }
 
 /* 库存卡窄一档，名字在下面 */
@@ -304,6 +510,18 @@ function handleSelect() {
   flex-direction: column;
   gap: 0.25rem;
   width: 6rem;
+}
+
+/*
+ * 选择卡 / 链接的外层：收缩到内容宽、靠行首；
+ * 长禁用原因可以把它撑宽，内层卡片仍保持 112px / 96px。
+ */
+.ef-item-card-action,
+.ef-item-card-link {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: 0;
 }
 
 /* --- 方块本体 ------------------------------------------------------ */
@@ -323,9 +541,9 @@ function handleSelect() {
 }
 
 /*
- * 三种底纹都不引用官方纹理：一层种类色、一层纸面、一层细斜纹。
- * color-mix 的底色取最近的 --ef-surface*，所以暗色/反转主题会跟着变，
- * 但色相仍由 Game 自己的三个变量决定。
+ * 官方纹理不随库分发；这里用原创渐变代替。
+ * 使用方可用 --ef-game-itemcard-bg-item / weapon / enemy 换成自己的图，
+ * 也可以沿用参考主题的 -default 变量；两者都没设时才用渐变。
  */
 .ef-item-card-background {
   background-color: var(--ef-surface-muted, #e6e6e6);
@@ -333,67 +551,76 @@ function handleSelect() {
   background-size: cover;
 }
 
-/* 有稀有度时才在底部透一层颜色，没稀有度的卡保持中性 */
-.ef-item-card[data-rarity] .ef-item-card-background {
-  box-shadow: inset 0 -2.5rem 2rem -2rem
-    color-mix(in srgb, var(--ef-game-item-rarity) 38%, transparent);
-}
-
 .ef-item-card[data-kind="item"] .ef-item-card-background {
-  background-image:
-    radial-gradient(
-      90% 70% at 50% 30%,
-      color-mix(in srgb, var(--ef-game-item-bg-item) 42%, transparent),
-      transparent 72%
-    ),
-    repeating-linear-gradient(
-      118deg,
-      color-mix(in srgb, var(--ef-ink, #191919) 6%, transparent) 0 1px,
-      transparent 1px 0.375rem
-    ),
-    linear-gradient(
-      155deg,
-      color-mix(in srgb, var(--ef-surface-muted, #e6e6e6) 55%, var(--ef-game-item-bg-item)),
-      color-mix(in srgb, var(--ef-surface, #fff) 82%, var(--ef-ink, #191919) 18%)
-    );
+  background-image: var(
+    --ef-game-itemcard-bg-item,
+    var(
+      --ef-game-itemcard-bg-item-default,
+      radial-gradient(
+        90% 70% at 50% 30%,
+        color-mix(in srgb, var(--ef-game-item-bg-item) 42%, transparent),
+        transparent 72%
+      ),
+      repeating-linear-gradient(
+        118deg,
+        color-mix(in srgb, var(--ef-ink, #191919) 6%, transparent) 0 1px,
+        transparent 1px 0.375rem
+      ),
+      linear-gradient(
+        155deg,
+        color-mix(in srgb, var(--ef-surface-muted, #e6e6e6) 55%, var(--ef-game-item-bg-item)),
+        color-mix(in srgb, var(--ef-surface, #fff) 82%, var(--ef-ink, #191919) 18%)
+      )
+    )
+  );
 }
 
 .ef-item-card[data-kind="weapon"] .ef-item-card-background {
-  background-image:
-    radial-gradient(
-      80% 66% at 58% 26%,
-      color-mix(in srgb, var(--ef-game-item-bg-weapon) 48%, transparent),
-      transparent 70%
-    ),
-    repeating-linear-gradient(
-      -32deg,
-      color-mix(in srgb, var(--ef-ink, #191919) 7%, transparent) 0 1px,
-      transparent 1px 0.5rem
-    ),
-    linear-gradient(
-      145deg,
-      color-mix(in srgb, var(--ef-surface-muted, #e6e6e6) 50%, var(--ef-game-item-bg-weapon)),
-      color-mix(in srgb, var(--ef-surface, #fff) 78%, var(--ef-ink, #191919) 22%)
-    );
+  background-image: var(
+    --ef-game-itemcard-bg-weapon,
+    var(
+      --ef-game-itemcard-bg-weapon-default,
+      radial-gradient(
+        80% 66% at 58% 26%,
+        color-mix(in srgb, var(--ef-game-item-bg-weapon) 48%, transparent),
+        transparent 70%
+      ),
+      repeating-linear-gradient(
+        -32deg,
+        color-mix(in srgb, var(--ef-ink, #191919) 7%, transparent) 0 1px,
+        transparent 1px 0.5rem
+      ),
+      linear-gradient(
+        145deg,
+        color-mix(in srgb, var(--ef-surface-muted, #e6e6e6) 50%, var(--ef-game-item-bg-weapon)),
+        color-mix(in srgb, var(--ef-surface, #fff) 78%, var(--ef-ink, #191919) 22%)
+      )
+    )
+  );
 }
 
 .ef-item-card[data-kind="enemy"] .ef-item-card-background {
-  background-image:
-    radial-gradient(
-      78% 70% at 50% 32%,
-      color-mix(in srgb, var(--ef-game-item-bg-enemy) 46%, transparent),
-      transparent 70%
-    ),
-    repeating-linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--ef-ink, #191919) 5%, transparent) 0 1px,
-      transparent 1px 0.4375rem
-    ),
-    linear-gradient(
-      160deg,
-      color-mix(in srgb, var(--ef-surface-muted, #e6e6e6) 48%, var(--ef-game-item-bg-enemy)),
-      color-mix(in srgb, var(--ef-surface, #fff) 80%, var(--ef-ink, #191919) 20%)
-    );
+  background-image: var(
+    --ef-game-itemcard-bg-enemy,
+    var(
+      --ef-game-itemcard-bg-enemy-default,
+      radial-gradient(
+        78% 70% at 50% 32%,
+        color-mix(in srgb, var(--ef-game-item-bg-enemy) 46%, transparent),
+        transparent 70%
+      ),
+      repeating-linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--ef-ink, #191919) 5%, transparent) 0 1px,
+        transparent 1px 0.4375rem
+      ),
+      linear-gradient(
+        160deg,
+        color-mix(in srgb, var(--ef-surface-muted, #e6e6e6) 48%, var(--ef-game-item-bg-enemy)),
+        color-mix(in srgb, var(--ef-surface, #fff) 80%, var(--ef-ink, #191919) 20%)
+      )
+    )
+  );
 }
 
 /* 图案区给底部名称条留出 12px */
@@ -435,6 +662,11 @@ function handleSelect() {
   pointer-events: none;
 }
 
+/* 没有角标时不要把空的绝对定位盒留在卡面上 */
+.ef-item-card-badges:empty {
+  display: none;
+}
+
 /* --- 底部名称条 ---------------------------------------------------- */
 
 .ef-item-card-strip {
@@ -460,18 +692,58 @@ function handleSelect() {
   background-size: 100% 100%;
 }
 
-.ef-item-card[data-rarity] .ef-item-card-edge {
-  background-image:
-    linear-gradient(
-      to top,
-      var(--ef-game-item-rarity) 0 0.1875rem,
-      transparent 0.1875rem
-    ),
-    linear-gradient(
-      to top,
-      color-mix(in srgb, var(--ef-surface, #fff) 62%, transparent),
-      transparent
+/*
+ * 参考的整条底边是官方 webp，不随库分发；默认退回 3px 色带。
+ * 使用方可用 --ef-game-itemcard-edge-1..6 换成自己的图或渐变。
+ */
+@each $level, $_color in $rarity-colors {
+  .ef-item-card[data-rarity="#{$level}"] .ef-item-card-edge {
+    background-image: var(
+      --ef-game-itemcard-edge-#{$level},
+      linear-gradient(
+        to top,
+        var(--ef-game-item-rarity) 0 0.1875rem,
+        transparent 0.1875rem
+      ),
+      linear-gradient(
+        to top,
+        color-mix(in srgb, var(--ef-surface, #fff) 62%, transparent),
+        transparent
+      )
     );
+  }
+}
+
+/*
+ * 关掉图片：任意祖先或卡片自身带 data-ef-game-images="off" 时，
+ * 背景只剩底色，稀有度底边退回 3px 色带，和参考的 off 模式一致。
+ */
+.ef-item-card[data-kind]
+  .ef-item-card-background:is(
+    [data-ef-game-images="off"],
+    [data-ef-game-images="off"] *
+  ) {
+  background-image: none;
+}
+
+@each $level, $_color in $rarity-colors {
+  .ef-item-card[data-rarity="#{$level}"]
+    .ef-item-card-edge:is(
+      [data-ef-game-images="off"],
+      [data-ef-game-images="off"] *
+    ) {
+    background-image:
+      linear-gradient(
+        to top,
+        var(--ef-game-item-rarity) 0 0.1875rem,
+        transparent 0.1875rem
+      ),
+      linear-gradient(
+        to top,
+        color-mix(in srgb, var(--ef-surface, #fff) 62%, transparent),
+        transparent
+      );
+  }
 }
 
 .ef-item-card-strip-content {
@@ -482,7 +754,10 @@ function handleSelect() {
 
 .ef-item-card-name,
 .ef-item-card-count {
-  color: var(--ef-game-item-ink);
+  color: var(
+    --ef-game-itemcard-ink,
+    var(--ef-game-item-ink, var(--ef-ink, #191919))
+  );
   font-size: 0.875rem;
   font-weight: 700;
   text-align: center;
@@ -497,6 +772,14 @@ function handleSelect() {
 }
 
 .ef-item-card-count {
+  color: var(
+    --ef-game-itemcard-count-color,
+    var(
+      --ef-game-itemcard-ink,
+      var(--ef-game-item-ink, var(--ef-ink, #191919))
+    )
+  );
+  font-size: var(--ef-game-itemcard-count-size, 0.875rem);
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
   transform: translateY(2px);
@@ -507,7 +790,10 @@ function handleSelect() {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  color: var(--ef-game-item-ink);
+  color: var(
+    --ef-game-itemcard-ink,
+    var(--ef-game-item-ink, var(--ef-ink, #191919))
+  );
   font-size: 0.75rem;
   line-height: 0.9375rem;
   text-align: center;
@@ -515,11 +801,10 @@ function handleSelect() {
 
 /* --- 交互态 -------------------------------------------------------- */
 
-/* 选择卡与库存卡共用同一层按钮，去掉浏览器默认外观即可 */
+/* 选择卡外层：去掉浏览器默认外观，内层卡片负责排版 */
 .ef-item-card-action {
   appearance: none;
-  display: flex;
-  flex-direction: column;
+  display: block;
   padding: 0;
   border: 0;
   border-radius: 0.375rem;
@@ -531,7 +816,11 @@ function handleSelect() {
 }
 
 .ef-item-card-action[data-selected] {
-  outline: 2px solid var(--ef-game-item-accent);
+  outline: 2px solid
+    var(
+      --ef-game-itemcard-accent,
+      var(--ef-game-item-accent, var(--ef-accent-ink, #d4bd00))
+    );
   outline-offset: 2px;
 }
 
@@ -543,26 +832,26 @@ function handleSelect() {
 .ef-item-card-disabled-reason {
   display: block;
   margin-top: 0.25rem;
-  color: var(--ef-game-item-muted);
+  color: var(
+    --ef-game-itemcard-muted,
+    var(--ef-game-item-muted, var(--ef-ink-secondary, #737373))
+  );
   font-size: 0.75rem;
   line-height: 1.625;
 }
 
-/* 链接保留卡片宽度，只去下划线 */
+/* 链接只去下划线；宽度和行首对齐由上面的 fit-content 规则处理 */
 .ef-item-card-link {
   display: block;
   text-decoration: none;
   transition: filter 150ms ease;
 }
 
-.ef-item-card-link[data-variant="inventory"] {
-  display: flex;
-}
-
 .ef-item-card-action:focus-visible,
 .ef-item-card-link:focus-visible {
   border-radius: 0.375rem;
-  outline: 2px solid var(--ef-game-item-accent);
+  outline: 2px solid
+    var(--ef-game-itemcard-accent, var(--ef-focus, #373537));
   outline-offset: 2px;
 }
 

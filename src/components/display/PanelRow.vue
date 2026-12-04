@@ -49,6 +49,8 @@ withDefaults(
 
 .ef-panel-row__label {
   font-size: var(--ef-text-sm);
+  /* 参考 text-sm 的行高是 1.4，全局默认 1.5 会把行盒撑松 */
+  line-height: 1.4;
   color: var(--ef-ink-secondary);
 }
 
@@ -56,6 +58,7 @@ withDefaults(
   margin: 0;
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-sm);
+  line-height: 1.4;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: right;

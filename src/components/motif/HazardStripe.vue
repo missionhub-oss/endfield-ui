@@ -17,6 +17,9 @@ export type HazardStripeSize = "sm" | "md";
  */
 import { computed } from "vue";
 
+// 装饰层必须始终对读屏隐藏，调用方传入的 aria-hidden 不能覆盖。
+defineOptions({ inheritAttrs: false });
+
 const props = withDefaults(
   defineProps<{
     /** 条高 6px 或 12px。 */
@@ -32,7 +35,7 @@ const classes = computed(() => [
 </script>
 
 <template>
-  <div :class="classes" :data-size="size" aria-hidden="true" />
+  <div v-bind="$attrs" :class="classes" :data-size="size" aria-hidden="true" />
 </template>
 
 <style scoped lang="scss">
@@ -41,10 +44,13 @@ const classes = computed(() => [
   width: 100%;
   background-image: repeating-linear-gradient(
     -45deg,
-    var(--ef-signal) 0 var(--hazard-size, 0.75rem),
-    var(--ef-neutral-900) var(--hazard-size, 0.75rem)
-      calc(var(--hazard-size, 0.75rem) * 2)
+    var(--ef-signal) 0 var(--hazard-size, 12px),
+    var(--ef-neutral-900) var(--hazard-size, 12px)
+      calc(var(--hazard-size, 12px) * 2)
   );
+  /* 纯装饰：不挡点击，也不参与文本选择。 */
+  pointer-events: none;
+  user-select: none;
 
   &--sm {
     height: 0.375rem;

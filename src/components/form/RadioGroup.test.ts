@@ -1,9 +1,10 @@
 /*
- * RadioGroup 的行为测试：原生单选组语义、受控/非受控、方向、禁用。
+ * RadioGroup 的行为测试：原生单选组语义、受控/非受控、方向、禁用、
+ * Field 的 id / 描述传导与公开 Props 类型面。
  */
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
-import { h } from "vue";
+import { h, nextTick } from "vue";
 import Field from "./Field.vue";
 import Radio from "./Radio.vue";
 import RadioGroup, { type RadioGroupProps } from "./RadioGroup.vue";
@@ -94,6 +95,89 @@ describe("RadioGroup", () => {
     for (const radio of wrapper.findAll('input[type="radio"]')) {
       expect(radio.attributes("required")).toBeDefined();
       expect(radio.attributes("aria-invalid")).toBe("true");
+      // 描述只挂在组和 fieldset 上，不在每个选项重复播报
+      expect(radio.attributes("aria-describedby")).toBeUndefined();
     }
+  });
+
+  it("普通 Field：只给组名和描述，选项不共用同一个 id", () => {
+    const wrapper = mount(Field, {
+      props: {
+        label: "测绘精度",
+        help: "只影响这台终端。",
+        error: "请选一种精度。",
+      },
+      slots: {
+        default: () =>
+          h(RadioGroup, { defaultValue: "draft" }, () => [
+            h(Radio, { value: "draft" }, () => "草图"),
+            h(Radio, { value: "standard" }, () => "标准"),
+          ]),
+      },
+    });
+    const group = wrapper.get('[role="radiogroup"]');
+    const label = wrapper.get(".ef-field__label");
+    expect(group.attributes("aria-labelledby")).toBe(label.attributes("id"));
+    expect(group.attributes("aria-describedby")).toBeTruthy();
+    expect(group.attributes("aria-invalid")).toBe("true");
+    for (const radio of wrapper.findAll('input[type="radio"]')) {
+      expect(radio.attributes("id")).toBeUndefined();
+      expect(radio.attributes("aria-describedby")).toBeUndefined();
+    }
+  });
+
+  it("显式 name 覆盖自动名，单个禁用只影响该项", () => {
+    const wrapper = mount(RadioGroup, {
+      props: { name: "precision", defaultValue: "draft" },
+      attrs: { "aria-label": "测绘精度" },
+      slots: {
+        default: () => [
+          h(Radio, { value: "draft" }, () => "草图"),
+          h(Radio, { value: "standard", disabled: true }, () => "标准"),
+          h(Radio, { value: "fine" }, () => "精细"),
+        ],
+      },
+    });
+    const radios = wrapper.findAll('input[type="radio"]');
+    for (const radio of radios) {
+      expect(radio.attributes("name")).toBe("precision");
+    }
+    expect(radios[1]?.attributes("disabled")).toBeDefined();
+    expect(radios[0]?.attributes("disabled")).toBeUndefined();
+    expect(radios[2]?.attributes("disabled")).toBeUndefined();
+  });
+
+  it("受控回滚只同步本组同名的 radio", async () => {
+    const wrapper = mount(RadioGroup, {
+      props: { modelValue: "a" },
+      attrs: { "aria-label": "外组" },
+      slots: {
+        default: () => [
+          h(Radio, { value: "a" }, () => "甲"),
+          h(Radio, { value: "b" }, () => "乙"),
+          h("input", { type: "radio", name: "other", checked: true }),
+        ],
+      },
+    });
+    const radios = wrapper.findAll('input[type="radio"]');
+    await radios[1]?.setValue(true);
+    await nextTick();
+    expect(wrapper.emitted("valueChange")?.at(-1)).toEqual(["b"]);
+    expect((radios[0]?.element as HTMLInputElement).checked).toBe(true);
+    expect((radios[1]?.element as HTMLInputElement).checked).toBe(false);
+    expect((radios[2]?.element as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("公开 Props 类型包含原生 div 属性", () => {
+    // RadioGroupProps 漏掉原生属性时，这一句无法通过类型检查。
+    const props = {
+      id: "precision-group",
+      role: "radiogroup",
+      "aria-label": "测绘精度",
+      "data-testid": "precision",
+      style: { marginTop: "1rem" },
+      onClick: () => {},
+    } satisfies RadioGroupProps;
+    expect(props.id).toBe("precision-group");
   });
 });

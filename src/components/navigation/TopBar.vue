@@ -6,16 +6,33 @@
  *   <TopBar>
  *     <template #brand><a href="/">第七勘探队</a></template>
  *     <template #tools><IconButton aria-label="切换主题">…</IconButton></template>
- *     <template #action><Button variant="action">控制台</Button></template>
- *     <template #menu><IconButton aria-label="打开菜单">…</IconButton></template>
+ *     <template #action><NavAction href="/console">控制台</NavAction></template>
+ *     <template #menu><NavMenu title="菜单">…</NavMenu></template>
  *   </TopBar>
  *
  * 从左到右是标志、空白、工具图标钮、主行动、菜单钮；它只管排版。
  * 栏目本身不排在这一条里，收进全屏菜单。
  */
+import { defineComponent, provide } from "vue";
+import { navActionLayoutKey } from "./NavAction.vue";
+
+/*
+ * 主行动在顶栏里是 40px 的横块；即使顶栏被放进菜单、侧轨这类
+ * 提供了 block / stacked 的祖先里，也要按 inline 排。
+ * 只在 #action 子树里提供：标志、标题、工具、菜单槽继续听外层的，
+ * 或者按 NavAction 自己写的 layout 排。
+ */
+const TopBarActionLayout = defineComponent({
+  name: "TopBarActionLayout",
+  setup(_, { slots }) {
+    provide(navActionLayoutKey, "inline");
+    return () => slots.default?.();
+  },
+});
 /*
  * 栏目容器始终存在；空的那一格由 CSS 的 :empty 收掉。
  * 这样原生 Web Components 升级时插槽晚到，也不会整块消失。
+ * 菜单槽例外：参考里菜单钮直接是 header 的子项，不再包一层。
  */
 </script>
 
@@ -28,14 +45,18 @@
     </div>
 
     <div class="ef-top-bar__tools"><slot name="tools" /></div>
-    <div class="ef-top-bar__action"><slot name="action" /></div>
-    <div class="ef-top-bar__menu"><slot name="menu" /></div>
+    <div class="ef-top-bar__action"><TopBarActionLayout><slot name="action" /></TopBarActionLayout></div>
+    <slot name="menu" />
   </header>
 </template>
 
 <style scoped lang="scss">
-/* 设计规范的顶栏是实底 + 环境阴影 + 底边线，不带毛玻璃 */
-.ef-top-bar {
+/*
+ * 位置、尺寸和排版写在 :where 里（零特异性）：使用方传 class="static" /
+ * "hidden" 或改高度、内边距时，自己的类总能盖过来，不用强制提升权重。
+ * 底色、边线和阴影留在下面的类上，避免使用方的全局重置清掉顶栏的边界。
+ */
+:where(.ef-top-bar) {
   position: sticky;
   top: 0;
   z-index: var(--ef-z-nav);
@@ -45,6 +66,10 @@
   gap: 0.5rem;
   height: 3.5rem;
   padding-inline: 1rem;
+}
+
+/* 设计规范的顶栏是实底 + 环境阴影 + 底边线，不带毛玻璃 */
+.ef-top-bar {
   border-bottom: 1px solid var(--ef-line);
   background: var(--ef-surface);
   color: var(--ef-ink);
@@ -59,8 +84,7 @@
 
 .ef-top-bar__brand:empty,
 .ef-top-bar__tools:empty,
-.ef-top-bar__action:empty,
-.ef-top-bar__menu:empty {
+.ef-top-bar__action:empty {
   display: none;
 }
 
@@ -76,11 +100,12 @@
   gap: 0.25rem;
 }
 
-.ef-top-bar__action,
-.ef-top-bar__menu {
+/* action 槽里有多个元素时按 header 的 8px 间距排开 */
+.ef-top-bar__action {
   display: flex;
   flex-shrink: 0;
   align-items: center;
+  gap: 0.5rem;
 }
 
 @media (forced-colors: active) {

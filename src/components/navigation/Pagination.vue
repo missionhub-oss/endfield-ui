@@ -1,8 +1,11 @@
 <script lang="ts">
 /* 公开类型：尺寸与属性。 */
+import type { HTMLAttributes } from "vue";
+
 export type PaginationSize = "md" | "lg";
 
-export type PaginationProps = {
+/** 组件自己的 props；原生 nav 属性不声明成 prop，避免被从 $attrs 里摘掉。 */
+type PaginationOwnProps = {
   /** 受控的当前页，从 1 起。 */
   page?: number;
   /** 非受控时的初始页，默认 1。 */
@@ -20,6 +23,15 @@ export type PaginationProps = {
   /** 读屏听到的当前位置，默认“第 1 页，共 12 页”。 */
   pageLabel?: (page: number, pageCount: number) => string;
 };
+
+/*
+ * 公开类型：连同原生 <nav> 的属性一起接受，id / class / style / aria-* / 事件都有补全。
+ * data-* 不在 Vue 的 HTMLAttributes 里，单独补一个模板字符串索引。
+ */
+export type PaginationProps = PaginationOwnProps &
+  Omit<HTMLAttributes, "children" | "onChange"> & {
+    [key: `data-${string}`]: unknown;
+  };
 </script>
 
 <script setup lang="ts">
@@ -40,7 +52,7 @@ import { ChevronRight } from "../../icons/ChevronRight";
 import { useControllableState } from "../../composables/useControllableState";
 import IconButton from "../action/IconButton.vue";
 
-const props = withDefaults(defineProps<PaginationProps>(), {
+const props = withDefaults(defineProps<PaginationOwnProps>(), {
   defaultPage: 1,
   jump: false,
   size: "md",
@@ -53,6 +65,12 @@ defineOptions({ inheritAttrs: false });
 
 const attrs = useAttrs();
 const label = computed(() => (attrs["aria-label"] as string | undefined) ?? "分页");
+
+/* class 单独合并到根节点最后；其余原生属性直接透传 */
+const rootAttrs = computed(() => {
+  const { class: _class, ...rest } = attrs;
+  return rest;
+});
 
 const emit = defineEmits<{
   "update:page": [page: number];
@@ -77,10 +95,13 @@ const current = computed(() =>
 
 const clamp = (next: number) => Math.min(Math.max(next, 1), total.value);
 
-/* 值没变就不发事件：翻到头时连点按钮不该刷一串相同页码 */
+/*
+ * 值没变就不发事件：翻到头时连点按钮不该刷一串相同页码。
+ * 比的是未夹取的内部值：99 显示成 04 时提交 4，仍要把内部值归一化并通知父级。
+ */
 function go(next: number) {
   const target = clamp(next);
-  if (target === current.value) return;
+  if (target === inner.value) return;
   setPage(target);
 }
 
@@ -105,9 +126,12 @@ function commitDraft() {
 }
 
 function handleInput(event: Event) {
-  const value = (event.target as HTMLInputElement).value;
+  const input = event.target as HTMLInputElement;
   // 只收数字；允许比位数多一位，越界交给 commit 夹回去
-  draft.value = value.replace(/\D/g, "").slice(0, digits.value + 1);
+  const value = input.value.replace(/\D/g, "").slice(0, digits.value + 1);
+  // 清理结果可能和旧 draft 相同，Vue 不会重渲染；手动回写，非法字符不会残留在框里
+  if (input.value !== value) input.value = value;
+  draft.value = value;
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -132,9 +156,9 @@ const classes = computed(() => [
 
 <template>
   <nav
-    v-bind="$attrs"
+    v-bind="rootAttrs"
     :aria-label="label"
-    :class="classes"
+    :class="[...classes, attrs.class]"
     :data-size="size"
   >
     <IconButton
@@ -195,7 +219,8 @@ const classes = computed(() => [
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-.ef-pagination {
+/* :where 把根规则降到零优先级，消费者传 class 才能覆盖条高、底色等 */
+:where(.ef-pagination) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -205,20 +230,22 @@ const classes = computed(() => [
   background-color: var(--ef-surface-muted);
   color: var(--ef-ink);
   @include hatch;
-
-  @media (forced-colors: active) {
-    /* 条底和斜纹都不画，看不出是一整条：补一圈线，画在内边距里 */
-    outline: 1px solid ButtonText;
-    outline-offset: -1px;
-  }
 }
 
-.ef-pagination--md {
+:where(.ef-pagination--md) {
   height: 3rem;
 }
 
-.ef-pagination--lg {
+:where(.ef-pagination--lg) {
   height: 3.5rem;
+}
+
+@media (forced-colors: active) {
+  /* 条底和斜纹都不画，看不出是一整条：补一圈线，画在内边距里 */
+  .ef-pagination {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
 }
 
 /* 方钮比条高小 8px；默认的 surface-sunken 在暗色下像两个洞，换成抬起的纸 */
@@ -239,6 +266,8 @@ const classes = computed(() => [
   gap: 0.5rem;
   min-width: 0;
   font-family: var(--ef-font-display);
+  /* Archivo 是可变动字体，页码和输入框都按 125% 宽度轴拉伸 */
+  font-variation-settings: "wdth" 125;
   font-size: var(--ef-text-base);
   line-height: 1;
   white-space: nowrap;
