@@ -135,19 +135,17 @@ describe("ImageViewer", () => {
     expect(layer.querySelector("h2")!.textContent).toBe("现场照片");
   });
 
-  it("有说明时，大图层的描述指向当前这张的说明", async () => {
+  it("有说明时也只把说明留在 live region，不绑 aria-describedby", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mountViewer();
     const layer = await openAt("滤芯入库");
 
-    const describedBy = layer.getAttribute("aria-describedby");
-    expect(describedBy).toBeTruthy();
-    const description = document.getElementById(describedBy!);
-    expect(description).not.toBeNull();
-    expect(
-      description!.classList.contains("ef-image-viewer__description"),
-    ).toBe(true);
-    expect(description!.textContent?.trim()).toBe("十二件，分两箱。");
+    /* 参考的弹层只有 Title：说明在 aria-live 区域，不接成 dialog description */
+    expect(layer.hasAttribute("aria-describedby")).toBe(false);
+    const description = layer.querySelector(
+      ".ef-image-viewer__description",
+    );
+    expect(description?.textContent?.trim()).toBe("十二件，分两箱。");
     expect(warn.mock.calls.flat().join(" ")).not.toContain(
       "Missing `Description`",
     );
@@ -156,9 +154,11 @@ describe("ImageViewer", () => {
       .querySelector<HTMLButtonElement>('button[aria-label="下一张"]')!
       .click();
     await nextTick();
-    expect(document.getElementById(describedBy!)?.textContent?.trim()).toBe(
-      "交接单贴在终端旁边。",
-    );
+    expect(
+      dialog()
+        ?.querySelector(".ef-image-viewer__description")
+        ?.textContent?.trim(),
+    ).toBe("交接单贴在终端旁边。");
   });
 
   it("没有说明时不绑 aria-describedby，也不触发缺描述警告", async () => {
@@ -335,7 +335,7 @@ describe("ImageViewer", () => {
     expect(layer.querySelector("img")!.getAttribute("src")).toBe(photo(3));
   });
 
-  it("受控：打开与下标都发出 update 事件", async () => {
+  it("受控：打开时只发变了的值，同值不重复通知", async () => {
     const wrapper = mount(ImageViewer, {
       props: { "aria-label": "现场照片", open: false, index: 0 },
       slots: {
@@ -348,11 +348,17 @@ describe("ImageViewer", () => {
           ),
       },
     });
+
+    /* 点第一张：下标本来就是 0，参考的 useControllableState 同值直接返回 */
     await wrapper.get("button").trigger("click");
     expect(wrapper.emitted("update:open")?.at(-1)).toEqual([true]);
-    expect(wrapper.emitted("update:index")?.at(-1)).toEqual([0]);
+    expect(wrapper.emitted("update:index")).toBeUndefined();
     // 受控时父组件不更新，就不打开
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+    /* 点第三张：下标变了，两个值都要发 */
+    await wrapper.findAll("button")[2]!.trigger("click");
+    expect(wrapper.emitted("update:index")?.at(-1)).toEqual([2]);
   });
 
   it("ratio 写在列表和每张缩略图上；className 和其余属性给列表", () => {

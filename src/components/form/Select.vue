@@ -498,7 +498,7 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
           ::-webkit-scrollbar{display:none}，长列表在 Chromium/Firefox 里看不到滚动条；
           它还把 x 轴强制成 hidden。这里只要一个能滚的普通容器。
         -->
-        <div class="ef-select__viewport">
+        <div class="ef-select__viewport" role="presentation">
           <!-- 默认内容：slot 没给时才用 items 自动生成；给了就用调用方的分组结构 -->
           <slot>
             <SelectItem

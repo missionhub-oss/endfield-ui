@@ -49,7 +49,7 @@ import { computed, inject } from "vue";
 import { SelectItem as RekaSelectItem, SelectItemText } from "reka-ui";
 import { Check } from "../../icons/Check";
 
-const props = withDefaults(defineProps<SelectItemDefineProps>(), {
+withDefaults(defineProps<SelectItemDefineProps>(), {
   disabled: false,
 });
 

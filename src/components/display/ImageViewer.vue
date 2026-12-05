@@ -62,7 +62,7 @@ import {
 import {
   DialogClose,
   DialogContent,
-  DialogDescription,
+  DialogOverlay,
   DialogPortal,
   DialogRoot,
   DialogTitle,
@@ -191,26 +191,24 @@ const last = computed(() => Math.max(0, count.value - 1));
 const index = computed(() => Math.min(Math.max(rawIndex.value, 0), last.value));
 const current = computed(() => items.value[index.value]);
 const many = computed(() => count.value > 1);
+/* 参考用 truthy 判断：标题 0 / 空串不画空行，说明 null 也不多一段 */
 const hasTitle = computed(
   () =>
-    current.value?.titleSlot !== undefined ||
-    (current.value?.title !== undefined && current.value.title !== ""),
+    current.value?.titleSlot !== undefined || Boolean(current.value?.title),
 );
 const hasDescription = computed(
   () =>
     current.value?.descriptionSlot !== undefined ||
-    (current.value?.description !== undefined &&
-      current.value.description !== ""),
+    Boolean(current.value?.description),
 );
 const captioned = computed(() => hasTitle.value || hasDescription.value);
 
 /*
  * 没有说明时不挂 aria-describedby：Reka 总会生成 descriptionId，
  * 但对应节点不存在，留着就是悬空引用，开发环境还会打缺描述警告。
+ * 有说明时也不挂：参考的弹层只有 Title，说明只在 aria-live 区域播报。
  */
-const descriptionAttrs = computed(() =>
-  hasDescription.value ? {} : { "aria-describedby": undefined },
-);
+const descriptionAttrs = { "aria-describedby": undefined } as const;
 
 provide(imageViewerKey, {
   items,
@@ -221,13 +219,28 @@ provide(imageViewerKey, {
   register,
 });
 
+/*
+ * 参考的 useControllableState 在值没变时直接返回：点当前这一张、到头再按方向键、
+ * 用户滑回原位都不该再发一次 update，免得父级跑多余的副作用。
+ * 共享 composable 不改，这里在本地加同值守卫。
+ */
+function commitIndex(next: number) {
+  if (next === rawIndex.value) return;
+  setIndex(next);
+}
+
+function commitOpen(next: boolean) {
+  if (next === open.value) return;
+  setOpen(next);
+}
+
 function openAt(position: number) {
-  setIndex(position);
-  setOpen(true);
+  commitIndex(position);
+  commitOpen(true);
 }
 
 function onDialogOpenChange(next: boolean) {
-  setOpen(next);
+  commitOpen(next);
 }
 
 /* 大图层本身拿到焦点：方向键马上能用，Tab 再走到关闭钮和翻页钮 */
@@ -261,7 +274,7 @@ function go(next: number) {
   const target = props.loop
     ? ((next % count.value) + count.value) % count.value
     : Math.min(Math.max(next, 0), last.value);
-  setIndex(target);
+  commitIndex(target);
 
   // 到头了，刚按的翻页钮马上要禁用：把焦点交还给这一层，键盘还能接着用
   if (
@@ -329,7 +342,7 @@ function onTrackScroll() {
     if (!track || track.clientWidth === 0) return;
     const stopped = Math.round(track.scrollLeft / track.clientWidth);
     const clamped = Math.min(Math.max(stopped, 0), last.value);
-    if (clamped !== index.value) setIndex(clamped);
+    if (clamped !== index.value) commitIndex(clamped);
   }, 120);
 }
 
@@ -378,6 +391,12 @@ function onKeyDown(event: KeyboardEvent) {
 
     <DialogRoot :open="open" @update:open="onDialogOpenChange">
       <DialogPortal>
+        <!--
+          透明遮罩：reference 的 Base UI 根默认锁 body 滚动；reka 只有
+          存在 Overlay 时才锁（DialogContentModal 的 overlayPresent），
+          所以这里补一层不可见的遮罩，只为拿到滚动锁和指针拦截。
+        -->
+        <DialogOverlay class="ef-image-viewer__scrim" />
         <DialogContent
           ref="popupRef"
           v-bind="descriptionAttrs"
@@ -452,6 +471,8 @@ function onKeyDown(event: KeyboardEvent) {
                 class="ef-image-viewer__nav-button"
                 :aria-label="previousLabel"
                 data-image-viewer-nav=""
+                data-variant="floating"
+                data-size="md"
                 :disabled="!loop && index <= 0"
                 @click="go(index - 1)"
               >
@@ -462,6 +483,8 @@ function onKeyDown(event: KeyboardEvent) {
                 class="ef-image-viewer__nav-button"
                 :aria-label="nextLabel"
                 data-image-viewer-nav=""
+                data-variant="floating"
+                data-size="md"
                 :disabled="!loop && index >= last"
                 @click="go(index + 1)"
               >
@@ -480,17 +503,14 @@ function onKeyDown(event: KeyboardEvent) {
                 />
                 <template v-else>{{ current?.title }}</template>
               </p>
-              <!-- 用 DialogDescription 接管 id，Reka 的 aria-describedby 才有真实目标 -->
-              <DialogDescription
-                v-if="hasDescription"
-                class="ef-image-viewer__description"
-              >
+              <!-- 说明只是 aria-live 里的一段；参考的弹层没有 Description，不绑说明 id -->
+              <p v-if="hasDescription" class="ef-image-viewer__description">
                 <component
                   :is="current?.descriptionSlot"
                   v-if="current?.descriptionSlot"
                 />
                 <template v-else>{{ current?.description }}</template>
-              </DialogDescription>
+              </p>
             </div>
           </div>
         </DialogContent>
@@ -525,15 +545,43 @@ function onKeyDown(event: KeyboardEvent) {
   color: var(--ef-ink);
   outline: none;
 
-  &[data-state="open"] {
-    animation: ef-fade-in var(--ef-duration-fast) var(--ef-ease-standard);
+  /*
+   * 淡入淡出用过渡，不用关键帧：开关到一半反向时从当前 opacity 折回，
+   * 不会先跳回 0 或 1 再重来（G9）。
+   */
+  opacity: 1;
+  transition: opacity var(--ef-duration-fast) var(--ef-ease-standard);
+  animation: none;
+
+  /* 首帧从透明起，才有一段 0 → 1 可以插值 */
+  @starting-style {
+    opacity: 0;
   }
 
-  /* 关的时候也要走完淡出：Presence 读到离场动画才会等它演完 */
-  &[data-state="closed"] {
-    animation: ef-image-viewer-fade-out var(--ef-duration-fast)
-      var(--ef-ease-standard);
+  /*
+   * Reka 的 Presence 只按 animation-name 等退场结束，所以开、关各挂一段
+   * 不可见的动画，时长和过渡一致；可见属性仍由上面的 transition 负责。
+   */
+  &[data-state="open"] {
+    animation: ef-image-viewer-hold-in var(--ef-duration-fast) linear;
   }
+
+  &[data-state="closed"] {
+    opacity: 0;
+    animation: ef-image-viewer-hold-out var(--ef-duration-fast) linear both;
+  }
+}
+
+/*
+ * 透明遮罩：只为让 reka 的 DialogContentModal 打开滚动锁（它只在
+ * overlayPresent 时锁 body），本身不画任何东西。
+ */
+.ef-image-viewer__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--ef-z-overlay) - 1);
+  background: transparent;
+  pointer-events: none;
 }
 
 .ef-image-viewer__header {
@@ -709,6 +757,16 @@ function onKeyDown(event: KeyboardEvent) {
   }
 }
 
+/* 减少动态效果时直接开关，也避免 Presence 等 200ms 才卸载 */
+@media (prefers-reduced-motion: reduce) {
+  .ef-image-viewer__stage,
+  .ef-image-viewer__stage[data-state="open"],
+  .ef-image-viewer__stage[data-state="closed"] {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* 高对比模式下白底被系统换掉，补一圈线；禁用的线用灰字色 */
 @media (forced-colors: active) {
   .ef-image-viewer__nav-button {
@@ -743,24 +801,26 @@ function onKeyDown(event: KeyboardEvent) {
   overflow-wrap: anywhere;
 }
 
-/* 缩略图悬停线用独立的 scale 属性：参考的浏览器检查读的是它，不是 transform */
-.ef-image-viewer :deep(.ef-image-viewer-item__line) {
-  transform: none;
-  scale: 0 1;
-  transition: scale var(--ef-duration-base) var(--ef-ease-standard);
-}
-
-.ef-image-viewer
-  :deep(.ef-image-viewer-item__thumb:hover .ef-image-viewer-item__line),
-.ef-image-viewer
-  :deep(.ef-image-viewer-item__thumb:focus-visible .ef-image-viewer-item__line) {
-  transform: none;
-  scale: 1 1;
-}
+/*
+ * 缩略图悬停线只由 ImageViewerItem 自己的规则画。
+ * 父级不要再写一份 :deep 兜底：生产 CSS 会把 `transform: none` 和 `scale`
+ * 合并成 `transform: scaleX(0)`，只过渡 scale，鼠标移出时线会瞬间消失（G2）。
+ */
 
 .ef-image-viewer__sr { @include sr-only; }
 
-@keyframes ef-image-viewer-fade-out {
-  to { opacity: 0; }
+/* 只让 Presence 收到事件，不改任何可见属性 */
+@keyframes ef-image-viewer-hold-in {
+  from,
+  to {
+    outline-color: transparent;
+  }
+}
+
+@keyframes ef-image-viewer-hold-out {
+  from,
+  to {
+    outline-color: transparent;
+  }
 }
 </style>

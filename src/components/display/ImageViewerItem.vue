@@ -43,6 +43,7 @@ export type ImageViewerItemProps = ImageViewerItemOwnProps &
  *   </ImageViewerItem>
  *
  * 另给小图用 #thumbnail 槽（参考里是 thumbnail prop，Vue 这边对应槽位）。
+ * 默认插槽同时给缩略图和大图层用；原生入口把子元素写在标签里就能显示。
  */
 import {
   computed,
@@ -79,12 +80,12 @@ const slots = useSlots();
 const isCustomElement = useIsCustomElement();
 
 /*
- * 原生入口的 light DOM 插槽在 setup 时读不到（Vue 把它们收进宿主的 _slots）。
- * 缩略图出口不按 $slots 删，常驻 DOM 交给 :empty / :has 收口；这里只读 _slots，
- * 判断有没有另给小图、默认内容要不要铺进缩略图。
+ * 原生入口的 light DOM 插槽在 setup 时读不到：Vue 把它们收进宿主的 _slots，
+ * 再由模板里的 <slot> 出口投回来。缩略图的三个出口因此常驻 DOM，
+ * 谁有内容、谁优先，全部交给样式里的 :empty / :has 收口。
  *
  * `_slots` 是 Vue CE 运行时挂在实例 `ce` 上的内部字段，类型定义里没有，
- * 所以按 Dialog 的写法显式收窄，不做整块强转。
+ * 所以显式收窄，不做整块强转。
  */
 const self = getCurrentInstance() as
   | (ComponentInternalInstance & {
@@ -92,8 +93,7 @@ const self = getCurrentInstance() as
     })
   | null;
 const nativeSlots = self?.ce?._slots;
-const nativeThumbnail = Boolean(nativeSlots?.thumbnail?.length);
-/* 默认 light DOM 里有元素节点：缩略图用匿名出口投影它，不再铺一份 src/Content */
+/* 默认 light DOM 里有元素节点：大图层要克隆一份，缩略图由匿名出口投影原件 */
 const nativeDefault = (nativeSlots?.default ?? []).some(
   (node) => node.nodeType === 1,
 );
@@ -117,19 +117,68 @@ onUpdated(() => {
   }
 });
 
-/* 缩略图和大图都渲染同一份内容：src 优先，其次默认插槽 */
-function renderContent(): VNode[] {
-  if (props.src) {
-    return [h("img", { src: props.src, alt: props.alt ?? "" })];
-  }
-  return slots.default?.() ?? [];
-}
-
 /* 参考只把 truthy 的标题/说明画出来：0、null、空串都不占一行 */
 function caption(value: string | number | null | undefined) {
   return value === undefined || value === null || value === "" || value === 0
     ? undefined
     : value;
+}
+
+/* 原生默认插槽的节点原件留在缩略图里，大图层每次挂载取一份克隆 */
+function cloneNativeContent(): Node | null {
+  const source = (nativeSlots?.default ?? []).find(
+    (node) => node.nodeType === 1,
+  );
+  return source ? source.cloneNode(true) : null;
+}
+
+/*
+ * 大图层里的原生内容：DOM 节点不能直接当 vnode，挂载后塞进一个
+ * display: contents 的壳里，尺寸规则仍然作用于它里面的图片。
+ */
+const NativeContent = markRaw(
+  defineComponent({
+    name: "EfImageViewerItemNativeContent",
+    setup() {
+      const host = ref<HTMLElement | null>(null);
+      onMounted(() => {
+        const node = cloneNativeContent();
+        if (!host.value || !node) return;
+        host.value.replaceChildren(node);
+        /*
+         * 克隆出来的图可能已经在缓存里：挂上就 complete，不会再发 load。
+         * 大图层的图片要等 load 才淡入，这里补发一次，免得整张透明。
+         */
+        const images =
+          node.nodeType === 1
+            ? (node as Element).querySelectorAll("img")
+            : [];
+        const all =
+          node instanceof HTMLImageElement ? [node, ...images] : [...images];
+        for (const image of all) {
+          if (image instanceof HTMLImageElement && image.complete) {
+            image.dispatchEvent(new Event("load"));
+          }
+        }
+      });
+      return () =>
+        h("span", {
+          ref: host,
+          class: "ef-image-viewer-item__native",
+        });
+    },
+  }),
+);
+
+/* 大图层内容：src 优先，其次默认插槽；原生入口再兜一份 light DOM 克隆 */
+function renderContent(): VNode[] {
+  if (props.src) {
+    return [h("img", { src: props.src, alt: props.alt ?? "" })];
+  }
+  const content = slots.default?.();
+  if (content && content.length > 0) return content;
+  if (isCustomElement && nativeDefault) return [h(NativeContent)];
+  return [];
 }
 
 const Content = markRaw(
@@ -163,7 +212,13 @@ const unregister = context.register(handle);
 onBeforeUnmount(unregister);
 
 const position = computed(() => context.items.value.indexOf(handle));
-const total = computed(() => context.items.value.length);
+/*
+ * SSR / 无 JS 首屏时 items 还没登记完，名称里的总数要读父级本帧插槽的张数；
+ * 客户端挂载后两者一致，取大的那个不会把总数报小。
+ */
+const total = computed(() =>
+  Math.max(context.items.value.length, context.renderedCount()),
+);
 const ratio = computed(() => context.ratio.value);
 const viewLabel = computed(() => context.viewLabel.value);
 /* defineProps 里的 "aria-label" 在运行时是 camelCase 的 ariaLabel */
@@ -181,7 +236,7 @@ const name = computed(() => {
   const label =
     typeof title === "string"
       ? title
-      : `第 ${position.value + 1} 张，共 ${context.renderedCount()} 张`;
+      : `第 ${position.value + 1} 张，共 ${total.value} 张`;
   return `${viewLabel.value}：${label}`;
 });
 
@@ -205,9 +260,23 @@ function open() {
       aria-haspopup="dialog"
       @click="open"
     >
-      <slot name="thumbnail">
-        <component :is="Content" />
-      </slot>
+      <!--
+        三个出口常驻，优先级由样式决定：小图槽 > src > 默认插槽。
+        原生入口的插槽晚到，所以不能用 $slots 提前删节点。
+      -->
+      <span class="ef-image-viewer-item__thumb-slot" data-thumbnail>
+        <slot name="thumbnail" />
+      </span>
+      <img
+        v-if="src"
+        class="ef-image-viewer-item__thumb-src"
+        data-src
+        :src="src"
+        :alt="alt ?? ''"
+      />
+      <span class="ef-image-viewer-item__thumb-slot" data-default>
+        <slot />
+      </span>
       <!-- 悬停：底边强调线从左充出，同媒体卡。不放大、不提亮 -->
       <span class="ef-image-viewer-item__line" aria-hidden="true" />
     </button>
@@ -230,6 +299,21 @@ function open() {
   background: var(--ef-surface-muted);
   @include focus-ring;
 
+  /* 出口本身不生成盒子，内容直接成为按钮里的一层 */
+  > [data-thumbnail],
+  > [data-default] { display: contents; }
+
+  /* 空出口不占位：原生插槽晚到后由 :empty 自动收掉 */
+  > [data-thumbnail]:empty,
+  > [data-default]:empty { display: none; }
+
+  /* 另给了小图：src 和默认内容都退场，只显示小图 */
+  &:has(> [data-thumbnail]:not(:empty)) > [data-src],
+  &:has(> [data-thumbnail]:not(:empty)) > [data-default] { display: none; }
+
+  /* 没有小图时 src 优先；默认插槽只在前两者都缺席时出现 */
+  &:has(> [data-src]) > [data-default] { display: none; }
+
   :deep(img),
   :deep(svg),
   :deep(video) {
@@ -238,6 +322,9 @@ function open() {
     height: 100%;
     object-fit: cover;
   }
+
+  /* 大图层里的原生内容壳不生成盒子，尺寸规则仍落在里面的图片上 */
+  :deep(.ef-image-viewer-item__native) { display: contents; }
 }
 
 .ef-image-viewer-item__thumb[data-ratio="16/9"] { aspect-ratio: 16 / 9; }
