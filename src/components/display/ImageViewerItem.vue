@@ -46,6 +46,7 @@ export type ImageViewerItemProps = ImageViewerItemOwnProps &
  */
 import {
   computed,
+  createTextVNode,
   defineComponent,
   getCurrentInstance,
   h,
@@ -89,10 +90,24 @@ const self = getCurrentInstance() as
       ce?: { _slots?: Record<string, unknown[]> } | null;
     })
   | null;
-const nativeThumbnail = Boolean(self?.ce?._slots?.thumbnail?.length);
+const nativeSlots = self?.ce?._slots;
+const nativeThumbnail = Boolean(nativeSlots?.thumbnail?.length);
+const nativeDefault = Boolean(nativeSlots?.default?.length);
 const hasThumbnailSlot = computed(
   () => nativeThumbnail || slots.thumbnail !== undefined,
 );
+
+/*
+ * 大图层里的内容：原生入口的默认插槽节点不在 Vue 的 vnode 树里，
+ * 由父级 Stage 通过 render.content 直接索取。节点只能出现在一个位置，
+ * 所以缩略图已经投影了默认内容时，大图层就复用同一个节点（由父级传入 clone 结果）。
+ */
+let nativeContent: Node | undefined;
+function adoptNativeContent(node: Node) {
+  nativeContent = node;
+  return node;
+}
+defineExpose({ adoptNativeContent });
 
 /*
  * 挂载后才加的富文本槽也要跟上：记住最新的槽函数，只在“有/没有”翻转时通知父级。

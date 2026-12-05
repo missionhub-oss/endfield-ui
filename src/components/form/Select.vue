@@ -72,6 +72,7 @@ import {
   computed,
   h,
   isVNode,
+  onBeforeUnmount,
   provide,
   ref,
   useAttrs,
@@ -295,9 +296,18 @@ function onTriggerClick(event: MouseEvent) {
  */
 const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
 
-/* typeahead 的累积串；1 秒没有新字符就重新开始 */
+/*
+ * typeahead 的累积串；1 秒没有新字符就重新开始。
+ * 必须按组件实例存：模块级会让同一页面上的多个 Select 共用缓冲区，
+ * 一个面板里打的字会带到另一个面板。
+ */
 let typeahead = "";
 let typeaheadTimer: ReturnType<typeof setTimeout> | undefined;
+
+onBeforeUnmount(() => {
+  clearTimeout(typeaheadTimer);
+  typeahead = "";
+});
 
 function resetTypeaheadSoon() {
   clearTimeout(typeaheadTimer);
@@ -312,6 +322,8 @@ function resetTypeaheadSoon() {
  */
 function onTypeahead(event: KeyboardEvent, options: HTMLElement[]) {
   if (event.key.length !== 1) return false;
+  /* 空格是选中键，不当检索字符 */
+  if (event.key === " ") return false;
   if (event.ctrlKey || event.altKey || event.metaKey) return false;
 
   typeahead += event.key;
@@ -323,6 +335,10 @@ function onTypeahead(event: KeyboardEvent, options: HTMLElement[]) {
   const enabled = options.filter(
     (option) => !option.hasAttribute("data-disabled"),
   );
+
+  /* 不管有没有命中都不让 Reka 再跑一遍：它会把焦点落到禁用项上 */
+  event.preventDefault();
+  event.stopImmediatePropagation();
   if (enabled.length === 0) return true;
 
   const active = document.activeElement as HTMLElement | null;
@@ -335,8 +351,6 @@ function onTypeahead(event: KeyboardEvent, options: HTMLElement[]) {
     (option.textContent ?? "").trim().toLowerCase().startsWith(search.toLowerCase()),
   );
   if (match) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
     match.focus();
     match.scrollIntoView?.({ block: "nearest" });
   }

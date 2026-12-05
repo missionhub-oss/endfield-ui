@@ -45,7 +45,7 @@ type SelectItemDefineProps = SelectItemOwnProps &
  *
  * 多选时行首出现一个小方格；单选时当前项整行浅底、左缘一条墨线。
  */
-import { computed, inject, ref } from "vue";
+import { computed, inject } from "vue";
 import { SelectItem as RekaSelectItem, SelectItemText } from "reka-ui";
 import { Check } from "../../icons/Check";
 
@@ -55,9 +55,6 @@ const props = withDefaults(defineProps<SelectItemDefineProps>(), {
 
 const multiple = inject(SELECT_MULTIPLE_KEY, computed(() => false));
 const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
-
-/* 禁用项没有 data-highlighted，指针经过的 5% 提亮自己补 */
-const hovered = ref(false);
 </script>
 
 <template>
@@ -74,12 +71,9 @@ const hovered = ref(false);
   >
     <div
       :data-selected="selected ? '' : undefined"
-      :data-hover="hovered ? '' : undefined"
       tabindex="-1"
       class="ef-select__item"
       :class="{ 'is-multiple': multiple, 'is-strong': panel === 'strong' }"
-      @pointerenter="hovered = true"
-      @pointerleave="hovered = false"
     >
       <!-- 多选不铺整行底色：哪些选了由行首的小方格说 -->
       <span
@@ -123,9 +117,10 @@ const hovered = ref(false);
   }
 
   /* 指针经过或键盘走到：5% 墨底；多选的已选项也要保留这个反馈。
-     禁用项 Reka 不会给 data-highlighted，指针经过由 data-hover 补上 */
+     禁用项 Reka 不给 data-highlighted；鼠标悬停在禁用项上时由 :hover 补，
+     disabled 的 div 仍然会收到 :hover */
   &[data-highlighted],
-  &[data-hover] {
+  &:hover {
     background: color-mix(in srgb, var(--ef-ink) 5%, transparent);
   }
 

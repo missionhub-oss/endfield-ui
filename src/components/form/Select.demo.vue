@@ -227,7 +227,8 @@ h3 {
 .stack { display: grid; gap: 1rem; }
 .sunken { background: var(--ef-surface-sunken); padding: 0.75rem; }
 .narrow { width: 10rem; border: 1px dashed var(--ef-line-strong); padding: 0.75rem; }
-.rich-label__code {
+/* h() 生成的节点不带 demo 的 data-v；用 :deep 才能把样式送进触发器 */
+.demo :deep(.rich-label__code) {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
   color: var(--ef-ink-secondary);

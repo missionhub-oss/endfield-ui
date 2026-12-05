@@ -1,6 +1,6 @@
 /*
  * PopoverClose 的集成测试：点了关闭面板，子按钮自己的 click 仍执行一次，
- * 且 as-child 不生成额外的包裹节点。
+ * 且 as-child 不生成额外的包裹节点；多根节点会给出运行期告警。
  */
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -59,5 +59,35 @@ describe("PopoverClose", () => {
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(panel()).toBeNull();
     expect(wrapper.emitted("update:open")?.at(-1)).toEqual([false]);
+  });
+
+  it("纯文本 / 多根节点在运行期告警，不只让第一个节点静默生效", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mountAttached(Popover, {
+      props: { defaultOpen: true, title: "显示" },
+      slots: {
+        trigger: () => h(Button, null, () => "显示设置"),
+        default: () =>
+          h("div", null, [
+            h(PopoverClose, null, () => "完成"),
+            h(PopoverClose, null, () => [
+              h(Button, null, () => "取消"),
+              h(Button, null, () => "保存"),
+            ]),
+          ]),
+      },
+    });
+
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    /*
+     * 参考在编译期就拒绝这种写法；Vue 插槽没有节点数类型，至少要在运行期
+     * 明确提示，而不是让用户疑惑“为什么点一半没反应”。
+     */
+    expect(warn).toHaveBeenCalled();
+    const messages = warn.mock.calls.map((call) => String(call[0]));
+    expect(messages.some((message) => message.includes("只接受一个可交互子元素"))).toBe(true);
+    warn.mockRestore();
   });
 });

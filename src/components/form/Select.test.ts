@@ -24,10 +24,17 @@ const regions = [
 const options = () =>
   Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
 
-async function open(wrapper: ReturnType<typeof mount>) {
-  await wrapper.get('[role="combobox"]').trigger("keydown", { key: "Enter" });
+/* Reka 把焦点、定位排在零延时任务里；测试里统一等一拍 */
+async function settle() {
   await flushPromises();
   await nextTick();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await nextTick();
+}
+
+async function open(wrapper: ReturnType<typeof mount>) {
+  await wrapper.get('[role="combobox"]').trigger("keydown", { key: "Enter" });
+  await settle();
   return document.querySelector<HTMLElement>('[role="listbox"]');
 }
 
@@ -37,8 +44,7 @@ async function clickOption(label: string) {
   option!.dispatchEvent(
     new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }),
   );
-  await flushPromises();
-  await nextTick();
+  await settle();
 }
 
 describe("Select", () => {
@@ -350,5 +356,187 @@ describe("Select", () => {
     expect(document.querySelector('[role="listbox"]')).toBeNull();
     expect(document.body.style.overflow).toBe("");
     expect(document.body.style.pointerEvents).toBe("");
+  });
+
+  it("点 Field 的标签也会打开面板", async () => {
+    const wrapper = mount(Field, {
+      props: { label: "地区" },
+      slots: {
+        default: () => h(Select, { items: regions, placeholder: "请选择" }),
+      },
+      attachTo: document.body,
+    });
+
+    /* 浏览器把 label 的点击转成按钮的合成 click（detail 0，前面没有 pointerdown） */
+    wrapper
+      .get("label")
+      .element.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }),
+      );
+    await settle();
+
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(
+      wrapper.get('[role="combobox"]').attributes("aria-expanded"),
+    ).toBe("true");
+  });
+
+  it("required 交给原生 select：空值拦提交，选完值进 FormData", async () => {
+    const wrapper = mount({
+      render: () =>
+        h("form", [
+          h(Select, {
+            items: regions,
+            name: "region",
+            required: true,
+            "aria-label": "地区",
+          }),
+        ]),
+    });
+    await settle();
+
+    const form = wrapper.get("form").element as HTMLFormElement;
+    const native = wrapper.get('select[name="region"]');
+    expect(native.attributes("required")).toBeDefined();
+    expect(form.checkValidity()).toBe(false);
+
+    (native.element as HTMLSelectElement).value = "ridge";
+    native.element.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+
+    expect(form.checkValidity()).toBe(true);
+    expect(new FormData(form).get("region")).toBe("ridge");
+  });
+
+  it("禁用项留在键盘导航里，typeahead 跳过它们", async () => {
+    const wrapper = mount(Select, {
+      props: { items: regions },
+      attrs: { "aria-label": "地区" },
+      attachTo: document.body,
+    });
+    const trigger = wrapper.get('[role="combobox"]');
+    (trigger.element as HTMLElement).focus();
+    await open(wrapper);
+
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    const active = () => document.activeElement?.textContent?.trim();
+
+    /* 方向键能在禁用项上停住：读屏才有机会播报“不可用” */
+    listbox.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(active()).toBe("北岭");
+
+    listbox.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(active()).toBe("三角洲");
+
+    /* 禁用项上按回车不改变值 */
+    (document.activeElement as HTMLElement).dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+
+    /* typeahead 正常命中可用项 */
+    listbox.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "北",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(active()).toBe("北岭");
+  });
+
+  it("typeahead 不落在禁用项上", async () => {
+    const wrapper = mount(Select, {
+      props: { items: regions },
+      attrs: { "aria-label": "地区" },
+      attachTo: document.body,
+    });
+    const trigger = wrapper.get('[role="combobox"]');
+    (trigger.element as HTMLElement).focus();
+    await open(wrapper);
+
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    const active = () => document.activeElement?.textContent?.trim();
+    const before = active();
+
+    /* “三”只匹配禁用的三角洲：焦点不动，不能落到禁用项上 */
+    listbox.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "三",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(active()).toBe(before);
+  });
+
+  it("选项带 data-selected、文字在 div 里，禁用项也有 tabindex", async () => {
+    const wrapper = mount(Select, {
+      props: { items: regions, defaultValue: "ridge" },
+      attrs: { "aria-label": "地区" },
+    });
+    await open(wrapper);
+
+    const [valley, , delta] = options();
+    expect(valley?.hasAttribute("data-selected")).toBe(false);
+    expect(options()[1]?.getAttribute("data-selected")).toBe("");
+    expect(delta?.getAttribute("tabindex")).toBe("-1");
+    expect(document.querySelector(".ef-select__item-text")?.tagName).toBe(
+      "DIV",
+    );
+  });
+
+  it("多选写了 #value 插槽时，一项没选仍显示占位文字", async () => {
+    const wrapper = mount(Select, {
+      props: {
+        items: regions,
+        multiple: true,
+        modelValue: [],
+        placeholder: "不通知",
+      },
+      attrs: { "aria-label": "地区" },
+      slots: {
+        value: ({ selected }: { selected: unknown[] }) =>
+          `已选 ${selected.length} 个渠道`,
+      },
+    });
+
+    expect(wrapper.get('[role="combobox"]').text()).toContain("不通知");
+    expect(wrapper.get('[role="combobox"]').text()).not.toContain("已选");
+  });
+
+  it("面板宽内容不裁横向溢出，长列表仍能纵向滚动", async () => {
+    const wrapper = mount(Select, {
+      props: { items: regions },
+      attrs: { "aria-label": "地区" },
+      attachTo: document.body,
+    });
+    await open(wrapper);
+
+    /* 不再用 Reka 的 SelectViewport：它有内联 overflow-x: hidden 和隐藏滚动条 */
+    const viewport = document.querySelector<HTMLElement>(".ef-select__viewport");
+    expect(viewport).not.toBeNull();
+    expect(viewport!.hasAttribute("data-reka-select-viewport")).toBe(false);
   });
 });

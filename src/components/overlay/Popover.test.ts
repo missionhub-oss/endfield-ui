@@ -377,6 +377,46 @@ describe("Popover", () => {
     expect(document.activeElement).toBe(panel());
   });
 
+  it("不是模态：没有 aria-modal，页面其余控件照常存在", async () => {
+    mountAttached(
+      defineComponent({
+        render: () =>
+          h("div", [
+            h(
+              Popover,
+              { title: "显示" },
+              {
+                trigger: () => h(Button, null, () => "显示设置"),
+                default: () => h("p", null, "内容"),
+              },
+            ),
+            h("button", { type: "button" }, "页面上的别的按钮"),
+          ]),
+      }),
+    );
+    await openFromTrigger();
+    await waitForPanel();
+
+    expect(panel()?.hasAttribute("aria-modal")).toBe(false);
+    expect(document.body.style.overflow).toBe("");
+    expect(buttonByText("页面上的别的按钮")).not.toBeUndefined();
+  });
+
+  it("data-testid 与 class 落到面板本身，作者属性不被触发按钮吞掉", async () => {
+    mountAttached(Popover, {
+      props: { defaultOpen: true, title: "显示" },
+      attrs: { "data-testid": "panel", class: "w-64" },
+      slots: {
+        trigger: () => h(Button, null, () => "显示设置"),
+        default: () => h("p", null, "内容"),
+      },
+    });
+    await flushPromises();
+
+    expect(panel()?.getAttribute("data-testid")).toBe("panel");
+    expect(panel()?.classList.contains("w-64")).toBe(true);
+  });
+
   it("面板用绝对定位，长内容能把页面撑高而不是被视口裁掉", async () => {
     mountAttached(Popover, {
       props: { defaultOpen: true, title: "显示" },

@@ -49,6 +49,16 @@ describe("PageHeaderBack", () => {
     expect(wrapper.get("button").attributes("aria-label")).toBe("返回档案");
   });
 
+  it("模板里的 aria-label 写法同样改名，不被默认值盖掉", () => {
+    /* Vue 会把 aria-label 归一成已声明的 ariaLabel prop；
+       手写 attrs 合并后必须确认默认“返回”不会盖掉调用方的名称 */
+    const Host = defineComponent({
+      setup: () => () => h(PageHeaderBack, { "aria-label": "返回档案" }),
+    });
+    const wrapper = mount(Host);
+    expect(wrapper.get("button").attributes("aria-label")).toBe("返回档案");
+  });
+
   it("传了 href 就是链接", () => {
     const wrapper = mount(PageHeaderBack, {
       props: { href: "#archive", ariaLabel: "返回档案" },
