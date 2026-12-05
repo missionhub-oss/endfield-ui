@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /*
- * Select 演示：尺寸与外框、字段、分组、多选、长列表、深色面板、打开态、错误与禁用。
- * 只搭我们自己的组件；演示页需要的按钮用普通 HTML。
+ * Select 演示：尺寸与外框、字段、分组、多选、长列表、深色面板、弹窗组合、
+ * 打开态、错误与禁用。只搭我们自己的组件。
  */
 import { h, ref } from "vue";
 import Select from "./Select.vue";
@@ -10,6 +10,7 @@ import SelectItem from "./SelectItem.vue";
 import SelectSeparator from "./SelectSeparator.vue";
 import Field from "./Field.vue";
 import Dialog from "../overlay/Dialog.vue";
+import DialogClose from "../overlay/DialogClose.vue";
 import Button from "../action/Button.vue";
 
 /* 标签也可以是组件：图标、双语名都按原样进触发器 */
@@ -190,8 +191,8 @@ function openPreview(kind: PreviewKind) {
           </Field>
         </div>
         <template #footer>
-          <Button variant="light">取消</Button>
-          <Button>保存</Button>
+          <DialogClose><Button variant="light">取消</Button></DialogClose>
+          <DialogClose><Button>保存</Button></DialogClose>
         </template>
       </Dialog>
     </section>
