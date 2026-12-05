@@ -282,18 +282,29 @@
   --ef-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono",
     Consolas, monospace;
 
-  /* 字阶：以 16px 为基准 */
+  /* 字阶：以 16px 为基准；每档配一个行高，覆盖字号后不用再手写 line-height */
   --ef-text-micro: 0.625rem;
+  --ef-text-micro--line-height: 1;
   --ef-text-xs: 0.75rem;
+  --ef-text-xs--line-height: 1.25;
   --ef-text-sm: 0.875rem;
+  --ef-text-sm--line-height: 1.4;
   --ef-text-base: 1rem;
+  --ef-text-base--line-height: 1.6;
   --ef-text-lg: 1.25rem;
+  --ef-text-lg--line-height: 1.2;
   --ef-text-xl: 1.5rem;
+  --ef-text-xl--line-height: 1.1;
   --ef-text-2xl: 2rem;
+  --ef-text-2xl--line-height: 1.1;
   --ef-text-3xl: 2.5rem;
+  --ef-text-3xl--line-height: 1;
   --ef-text-4xl: 3.25rem;
+  --ef-text-4xl--line-height: 1;
   --ef-text-5xl: 4.5rem;
+  --ef-text-5xl--line-height: 1;
   --ef-text-6xl: 6rem;
+  --ef-text-6xl--line-height: 1;
 
   /* 巨型幽灵字：随视口缩放，封顶 12.5rem，行高贴字顶字底 */
   --ef-text-ghost: clamp(5rem, 10.4vw, 12.5rem);

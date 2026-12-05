@@ -6,7 +6,7 @@
  * 文案全部虚构；标题带里的控件用真实组件，验证反转主题对嵌套控件、
  * 焦点环和下拉浮层同样生效。
  */
-import { ref } from "vue";
+import { h, ref } from "vue";
 import Panel from "./Panel.vue";
 import PanelBody from "./PanelBody.vue";
 import PanelHeader from "./PanelHeader.vue";
@@ -18,7 +18,16 @@ import Button from "../action/Button.vue";
 import IconButton from "../action/IconButton.vue";
 import DropdownMenu from "../overlay/DropdownMenu.vue";
 import DropdownMenuItem from "../overlay/DropdownMenuItem.vue";
-import { Menu } from "../../icons/Menu";
+import { createIcon } from "../../icons/create-icon";
+
+/* “更多”：三个小方块，和参考故事的 MoreIcon 同一画法 */
+const MoreIcon = createIcon("MoreIcon", () =>
+  h("path", {
+    d: "M4 10.5h3v3H4zM10.5 10.5h3v3h-3zM17 10.5h3v3h-3z",
+    fill: "currentColor",
+    stroke: "none",
+  }),
+);
 
 const unreadOnly = ref(true);
 
@@ -78,7 +87,7 @@ const rows = [
             <DropdownMenu align="end">
               <template #trigger>
                 <IconButton size="sm" aria-label="更多操作">
-                  <Menu />
+                  <MoreIcon />
                 </IconButton>
               </template>
               <DropdownMenuItem>重新测绘</DropdownMenuItem>
@@ -102,9 +111,12 @@ const rows = [
     </section>
 
     <section>
-      <h3>使用方覆盖描边</h3>
+      <h3>使用方覆盖底色与描边</h3>
       <Panel class="card accent">
         <PanelBody class="copy">一个 class 换成强调色描边，默认令牌不动。</PanelBody>
+      </Panel>
+      <Panel class="card tinted">
+        <PanelBody class="copy">底色走 --ef-panel-bg，不依赖样式表加载顺序。</PanelBody>
       </Panel>
     </section>
   </div>
@@ -147,6 +159,9 @@ h3 {
 /* 单类覆盖走组件暴露的变量，不依赖样式加载顺序 */
 .accent {
   --ef-panel-border: 1px solid var(--ef-action);
+}
+.tinted {
+  --ef-panel-bg: var(--ef-surface-sunken);
 }
 .tech {
   font-family: var(--ef-font-tech);

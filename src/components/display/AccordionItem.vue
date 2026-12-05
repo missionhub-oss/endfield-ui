@@ -17,12 +17,13 @@
  */
 import {
   computed,
+  onBeforeUnmount,
   onMounted,
-  onUpdated,
   ref,
-  useSlots,
+  watch,
   type ComponentPublicInstance,
 } from "vue";
+
 import {
   AccordionContent,
   AccordionHeader,
@@ -45,67 +46,78 @@ const props = withDefaults(
   { title: "", disabled: false },
 );
 
-const slots = useSlots();
 const { size, level, searchable } = useAccordionContext();
 const heading = computed(() => `h${level.value}`);
-const hasExtra = computed(
-  () => !!props.extra || slots.extra !== undefined,
-);
+const itemRoot = ref<ComponentPublicInstance | null>(null);
 const contentRoot = ref<ComponentPublicInstance | null>(null);
 
+/* Reka 的 item 把 open 暴露在实例上：data 钩子和动画起点都读这一份状态 */
+const isOpen = computed(
+  () => (itemRoot.value as { open?: boolean } | null)?.open === true,
+);
+let hiddenObserver: MutationObserver | undefined;
+
+function contentElement(): HTMLElement | null {
+  const el = contentRoot.value?.$el;
+  return el instanceof HTMLElement ? el : null;
+}
+
 /*
- * Vue 把 hidden 当布尔属性写，会把 Reka 的 "until-found" 压成空串；
- * 这里在每次更新后补回字符串，浏览器页内查找才会把收起的内容展开。
+ * searchable 时 Reka 每收回一次都会重新写 hidden="until-found"；Vue 把 hidden
+ * 当布尔属性写，会把字符串压成空串，页内查找第一次收起后就再也认不出这节正文。
+ * 盯住 content 的 hidden 属性，一落成空串立刻补回字符串。
  */
 function syncSearchableHidden() {
-  if (!searchable.value) return;
-  const el = contentRoot.value?.$el;
-  if (!(el instanceof HTMLElement)) return;
-  if (el.hasAttribute("hidden")) el.setAttribute("hidden", "until-found");
+  const el = contentElement();
+  if (!el || !el.hasAttribute("hidden")) return;
+  const value = searchable.value ? "until-found" : "";
+  if (el.getAttribute("hidden") !== value) el.setAttribute("hidden", value);
 }
 
-onMounted(syncSearchableHidden);
-onUpdated(syncSearchableHidden);
-
-/* 切换前记下内容区此刻的高度，动画从看得见的位置接着走，中途反向也不会跳 */
-function rememberContentHeight() {
-  const el = contentRoot.value?.$el;
-  if (!(el instanceof HTMLElement)) return;
-  el.style.setProperty(
-    "--ef-accordion-start-height",
-    `${el.getBoundingClientRect().height}px`,
-  );
+function observeContentHidden() {
+  hiddenObserver?.disconnect();
+  const el = contentElement();
+  if (!el || typeof MutationObserver === "undefined") return;
+  hiddenObserver = new MutationObserver(syncSearchableHidden);
+  hiddenObserver.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+  syncSearchableHidden();
 }
+
+onMounted(observeContentHidden);
+onBeforeUnmount(() => hiddenObserver?.disconnect());
+watch([contentRoot, searchable], observeContentHidden, { flush: "post" });
+
+/*
+ * 收起动画的起点不能只在点标题时量：单选点另一项、受控外部改值、
+ * searchable 的 beforematch 都会绕过标题 click。watch 在 DOM 更新前读旧状态，
+ * 拿到的就是当前看得见的高度，跨项切换也不会先跳到满高。
+ */
+watch(
+  () => (itemRoot.value as { open?: boolean } | null)?.open,
+  () => {
+    const el = contentElement();
+    if (!el) return;
+    el.style.setProperty(
+      "--ef-accordion-start-height",
+      `${el.getBoundingClientRect().height}px`,
+    );
+  },
+  /* open 是 Reka 内部算出来的：同步跑在它重算的那一刻，DOM 还没换成新状态 */
+  { flush: "sync" },
+);
 
 /* 动画结束后清掉临时高度，下一次程序化切换仍按满高 / 0 起算 */
 function clearContentHeight(event: AnimationEvent) {
-  const el = contentRoot.value?.$el;
-  if (!(el instanceof HTMLElement) || event.target !== el) return;
+  const el = contentElement();
+  if (!el || event.target !== el) return;
   el.style.removeProperty("--ef-accordion-start-height");
 }
 
 /*
- * Reka 在 item 根上把 ↑/↓/←/→/Home/End 当方向键：会挪走焦点，还 preventDefault 掉页面滚动。
- * 设计规范明确不要这套——标题是 Tab 停靠点，方向键留给页面滚动。
- * 在按钮上拦住不让它冒泡，也不 preventDefault，滚动交还浏览器。
+ * 和原生按钮同一套时序：回车在 keydown 激活，空格在 keyup 激活；
+ * 按住空格产生的重复 keydown 不切换。
  */
 function onTriggerKeydown(event: KeyboardEvent) {
-  if (
-    event.key === "ArrowUp" ||
-    event.key === "ArrowDown" ||
-    event.key === "ArrowLeft" ||
-    event.key === "ArrowRight" ||
-    event.key === "Home" ||
-    event.key === "End"
-  ) {
-    event.stopPropagation();
-    return;
-  }
-
-  /*
-   * 和原生按钮同一套时序：回车在 keydown 激活，空格在 keyup 激活；
-   * 按住空格产生的重复 keydown 不切换。
-   */
   if (event.key === "Enter") {
     event.preventDefault();
     (event.currentTarget as HTMLElement).click();
@@ -123,23 +135,25 @@ function onTriggerKeyup(event: KeyboardEvent) {
 
 <template>
   <RekaAccordionItem
+    ref="itemRoot"
     :value="value"
     :disabled="disabled"
+    :data-open="isOpen ? '' : undefined"
     class="ef-accordion-item"
   >
-    <AccordionHeader
-      :as="heading"
-      class="ef-accordion-item__heading"
-      @click.capture="rememberContentHeight"
-    >
+    <AccordionHeader :as="heading" class="ef-accordion-item__heading">
       <!--
         as-child：Reka 的 aria-expanded / aria-controls / data-state 都合并到这个按钮上。
         原生 disabled 固定为 false：禁用项仍然要能被聚焦，读屏靠 aria-disabled 知道。
+        data-reka-collection-item 置空：Reka 靠它把方向键当组内导航，设计规范不要这套；
+        去掉标记后它的 item 级处理器找不到目标，会原样放行，事件继续冒泡给祖先。
       -->
       <AccordionTrigger as-child>
         <button
           type="button"
           :disabled="false"
+          :data-reka-collection-item="undefined"
+          :data-panel-open="isOpen ? '' : undefined"
           :class="['ef-accordion-item__trigger', `ef-accordion-item__trigger--${size}`]"
           @keydown="onTriggerKeydown"
           @keyup="onTriggerKeyup"
@@ -148,8 +162,10 @@ function onTriggerKeyup(event: KeyboardEvent) {
             <slot name="title">{{ title }}</slot>
           </span>
 
-          <span v-if="hasExtra" class="ef-accordion-item__extra">
-            <slot name="extra">{{ extra }}</slot>
+          <!-- 插槽可能晚到或中途移除：容器常驻，空了由 :empty 收掉，不占 gap -->
+          <span class="ef-accordion-item__extra">
+            <template v-if="!$slots.extra && extra">{{ extra }}</template>
+            <slot name="extra" />
           </span>
 
           <!-- 加号：两笔叠着，竖的那一笔在展开时转平，和横的重合成减号 -->
@@ -163,6 +179,7 @@ function onTriggerKeyup(event: KeyboardEvent) {
 
     <AccordionContent
       ref="contentRoot"
+      :data-open="isOpen ? '' : undefined"
       class="ef-accordion-item__content"
       @animationend="clearContentHeight"
     >
@@ -260,6 +277,11 @@ function onTriggerKeyup(event: KeyboardEvent) {
   color: var(--ef-ink-secondary);
 }
 
+/* 没有 extra / 插槽被移除时不占位，标题到记号的 12px 间距也不会多出来 */
+.ef-accordion-item__extra:empty {
+  display: none;
+}
+
 .ef-accordion-item__trigger[data-disabled] .ef-accordion-item__extra {
   color: var(--ef-ink-disabled);
 }
@@ -297,7 +319,7 @@ function onTriggerKeyup(event: KeyboardEvent) {
 
 /*
  * 内容的高度从当前高度过渡到 0 / 实测高度，开合都用 --duration-base。
- * --ef-accordion-start-height 在点击前由脚本写入；没有时展开从 0、收起从满高起算。
+ * --ef-accordion-start-height 在状态变化时由脚本写入；没有时展开从 0、收起从满高起算。
  */
 .ef-accordion-item__content {
   overflow: hidden;
@@ -339,7 +361,8 @@ function onTriggerKeyup(event: KeyboardEvent) {
 }
 
 @media (forced-colors: active) {
-  .ef-accordion-item__trigger[data-state="open"] {
+  /* 打开项的常驻描边让开焦点：键盘聚焦时保留 2px focus-visible 环 */
+  .ef-accordion-item__trigger[data-state="open"]:not(:focus-visible) {
     outline: 1px solid ButtonText;
     outline-offset: -1px;
   }

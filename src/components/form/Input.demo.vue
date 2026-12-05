@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /*
- * Input 演示：两种变体、三种尺寸、前后内容、错误、禁用、只读。
+ * Input 演示：两种变体、三种尺寸、前后内容、原生初值与属性、错误、禁用、只读。
  */
 import { ref } from "vue";
 import Input from "./Input.vue";
@@ -22,6 +22,12 @@ const qty = ref("12");
       <Input v-model="text" size="md" aria-label="中号示例" placeholder="中号 40" />
       <Input v-model="text" size="lg" aria-label="大号示例" placeholder="大号 56" />
     </div>
+
+    <Input default-value="SEVENTH" aria-label="默认值示例" placeholder="default-value 初始内容" />
+    <Input value="SEVENTH" aria-label="原生 value 示例" placeholder="原生 value 初始内容" />
+    <label class="demo-label" for="demo-codename">原生 id 关联</label>
+    <Input id="demo-codename" default-value="SEVENTH" />
+    <Input model-value="SEVENTH" style="letter-spacing: 0.12em" aria-label="内联样式示例" />
 
     <Input v-model="text" aria-label="带开始图标的输入">
       <template #start><Crosshair :size="16" /></template>
@@ -84,6 +90,7 @@ const qty = ref("12");
 .demo { display: grid; gap: 1rem; max-width: 28rem; }
 .row { display: grid; gap: 0.75rem; }
 .stack { display: grid; gap: 1.25rem; }
+.demo-label { font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
 .outline {
   padding: 1rem;
   background: var(--ef-surface-sunken);

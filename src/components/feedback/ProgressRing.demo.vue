@@ -76,6 +76,8 @@ h3 {
   align-items: center;
   gap: 0.5rem;
   font-size: var(--ef-text-sm);
+  /* 参考 story 的 text-sm 行高是 1.4；reset 的 1.5 会让 16px 行内环多出约 1.4px 行盒 */
+  line-height: var(--ef-text-sm--line-height, 1.4);
   color: var(--ef-ink-secondary);
 }
 .avatar {
@@ -87,6 +89,8 @@ h3 {
   border-radius: 9999px;
   background: var(--ef-surface-muted);
   font-size: var(--ef-text-sm);
+  /* 头像里的字也按 text-sm 的 1.4 行高走，和参考组合的垂直光学位置一致 */
+  line-height: var(--ef-text-sm--line-height, 1.4);
   font-weight: 700;
 }
 </style>

@@ -12,10 +12,15 @@
  *
  * 只做一层，不要在子菜单里再套子菜单。Esc 只收起这一级，主菜单留着；
  * 禁用行仍会进入方向键的候选，读屏通过 aria-disabled 知道它不可用。
+ *
+ * 公开类型：自有 props + 原生 div 属性（aria-*、data-*、title 等），运行时
+ * 这些属性继续经 $attrs 落到子面板根节点。按 Input / Field 的两层写法，
+ * 避免 `interface extends 导入类型` 丢掉运行时 props。
  */
-import type { Component } from "vue";
+import type { Component, HTMLAttributes } from "vue";
 
-export type DropdownMenuSubProps = {
+/* 组件自己的 props；运行时只注册这些。 */
+type DropdownMenuSubOwnProps = {
   /** 这一行的文字 */
   label?: string;
   /** 文字左侧的图标组件，也可以用 #icon-start 插槽 */
@@ -23,6 +28,23 @@ export type DropdownMenuSubProps = {
   /** 这一行不可用；方向键仍然走得到 */
   disabled?: boolean;
 };
+
+/* 参考的原生 div 也接受任意 data-*；Vue 的 HTMLAttributes 默认不含它。 */
+type DataAttributes = {
+  [key: `data-${string}`]: unknown;
+};
+
+type DropdownMenuSubNativeProps = Omit<
+  HTMLAttributes,
+  "children" | "id" | "style" | "onClick"
+> &
+  DataAttributes;
+
+type DropdownMenuSubDefineProps = DropdownMenuSubOwnProps &
+  /* @vue-ignore */ DropdownMenuSubNativeProps;
+
+/** 公开类型：自有 props + 原生 div 属性，方便 TSX / h() 使用。 */
+export type DropdownMenuSubProps = DropdownMenuSubDefineProps;
 </script>
 
 <script setup lang="ts">
@@ -33,7 +55,6 @@ import {
   onBeforeUnmount,
   ref,
   watch,
-  watchEffect,
   type ComponentPublicInstance,
 } from "vue";
 import {
@@ -51,7 +72,7 @@ import {
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<DropdownMenuSubProps>(), {
+const props = withDefaults(defineProps<DropdownMenuSubDefineProps>(), {
   disabled: false,
 });
 
@@ -75,7 +96,20 @@ watch(subOpen, (open) => {
   if (open) sync();
 });
 
-const subContentRef = ref<ComponentPublicInstance | null>(null);
+/*
+ * Reka 的 MenuItemImpl 在 disabled 时跳过 focus 分支，不写面板的 highlightedElement，
+ * 触发行因此只剩焦点环、没有参考那层 5% 底。这里让高亮跟焦点走，禁用行也补上。
+ */
+const isFocused = ref(false);
+
+function onFocus() {
+  isFocused.value = true;
+}
+
+function onBlur() {
+  isFocused.value = false;
+}
+
 let subContentEl: HTMLElement | null = null;
 
 function focusTrigger() {
@@ -88,40 +122,44 @@ function closeSub() {
   focusTrigger();
 }
 
-/* 参考里 Esc 只退一级；Reka 默认会关掉整棵菜单，所以在捕获阶段截住 */
+/*
+ * 参考里 Esc 只退一级；Reka 默认会关掉整棵菜单。
+ * 监听放在冒泡阶段（挂在子面板内容上，不是捕获）：子项和使用方绑在里面的
+ * keydown 先收到事件，事件冒到这里时拦下（preventDefault），window 上 Reka
+ * 的关闭监听看到已处理就不再关主菜单。使用方处理过的不再抢。
+ */
 function onSubEscape(event: KeyboardEvent) {
   if (event.key !== "Escape" || !subOpen.value) return;
+  if (event.defaultPrevented) return;
   event.preventDefault();
-  event.stopPropagation();
   closeSub();
 }
 
-/* 子面板在 Presence 里晚于这一层挂载，挂上之后再接捕获监听 */
-function bindSubContent(instance: ComponentPublicInstance | null) {
-  const el = elementOf(instance);
+/* 子面板在 Presence 里晚于这一层挂载；触发行上的 aria-controls 指向面板 id */
+function bindSubContent() {
+  if (!subOpen.value) return;
+  const trigger = elementOf(subTriggerRef.value);
+  const id = trigger?.getAttribute("aria-controls");
+  const el = id ? document.getElementById(id) : null;
   if (el === subContentEl) return;
-  subContentEl?.removeEventListener("keydown", onSubEscape, true);
+  subContentEl?.removeEventListener("keydown", onSubEscape);
   subContentEl = el;
-  subContentEl?.addEventListener("keydown", onSubEscape, true);
+  subContentEl?.addEventListener("keydown", onSubEscape);
 }
 
-watch(subContentRef, bindSubContent, { flush: "post" });
-
-onBeforeUnmount(() => {
-  subContentEl?.removeEventListener("keydown", onSubEscape, true);
-  subContentEl = null;
+watch(subOpen, (open) => {
+  if (!open) {
+    subContentEl?.removeEventListener("keydown", onSubEscape);
+    subContentEl = null;
+    return;
+  }
+  nextTick(bindSubContent);
 });
 
-/*
- * Reka 的方向键候选会跳过 [data-disabled]；参考要求禁用行也能走到。
- * 只摘掉这个给导航看的属性，ARIA 的 aria-disabled 还留着给读屏。
- */
-watchEffect(
-  () => {
-    if (props.disabled) elementOf(subTriggerRef.value)?.removeAttribute("data-disabled");
-  },
-  { flush: "post" },
-);
+onBeforeUnmount(() => {
+  subContentEl?.removeEventListener("keydown", onSubEscape);
+  subContentEl = null;
+});
 
 /* 动态禁用：已经展开的子面板跟着收起来，焦点回到这一行 */
 watch(
@@ -135,7 +173,13 @@ watch(
 <template>
   <RekaDropdownMenuSub :open="subOpen" @update:open="onSubOpenChange">
     <RekaDropdownMenuSubTrigger ref="subTriggerRef" as-child :disabled="disabled">
-      <span class="ef-menu-item ef-menu-item--sub">
+      <span
+        class="ef-menu-item ef-menu-item--sub"
+        :data-popup-open="subOpen ? '' : undefined"
+        :data-highlighted="isFocused ? '' : undefined"
+        @focus="onFocus"
+        @blur="onBlur"
+      >
         <span class="ef-menu-item__icon" aria-hidden="true">
           <slot name="icon-start">
             <component :is="iconStart" v-if="iconStart" />
@@ -150,7 +194,6 @@ watch(
 
     <RekaDropdownMenuPortal>
       <RekaDropdownMenuSubContent
-        ref="subContentRef"
         v-bind="$attrs"
         class="ef-menu ef-menu--sub"
         :side-offset="2"
@@ -170,67 +213,17 @@ watch(
 <style scoped lang="scss">
 @use "./overlay-shared" as *;
 
-.ef-menu {
-  @include menu-panel;
-
-  max-height: var(--reka-popper-available-height, calc(100vh - 2rem));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-
-  --ef-sub-shift-x: 0px;
-
-  /* 淡入 200ms、位移 300ms：两条时长、两条缓动按属性分开走 */
-  transition:
-    opacity var(--ef-duration-fast) var(--ef-ease-standard),
-    translate var(--ef-duration-base) var(--ef-ease-exit);
-
-  /* 顶部细条和面板同一拍展开 */
-  &::before {
-    transition: transform var(--ef-duration-base) var(--ef-ease-exit);
-  }
-
-  /* 子面板从这一行旁边挪过来 4px；方向由 Reka 写在 data-side 上 */
-  &[data-side="left"] {
-    --ef-sub-shift-x: 4px;
-  }
-
-  &[data-side="right"] {
-    --ef-sub-shift-x: -4px;
-  }
-
-  /* 进场起点只写在 starting-style：元素一挂上就淡入、挪回原位 */
-  @starting-style {
-    &[data-state="open"] {
-      opacity: 0;
-      translate: var(--ef-sub-shift-x) 0;
-    }
-
-    &[data-state="open"]::before {
-      transform: scaleX(0);
-    }
-  }
-
-  /*
-   * 退场只淡出，不写位移。Reka 的 Presence 只看 animation，不看 transition，
-   * 所以补一段不画东西的动画把淡出的 200ms 撑住。
-   */
-  &[data-state="closed"] {
-    opacity: 0;
-    animation: ef-sub-exit-hold var(--ef-duration-fast) linear;
-  }
-}
-
+/*
+ * 子面板的边框、底色、黄条、尺寸与开合动效都在共享 _overlay-roots.scss 里；
+ * 面板根经 Teleport 后不带本组件的 data-v，写在这里也命中不了，故不再重复。
+ */
 .ef-menu-item {
   @include menu-item;
 }
 
-/* 摘掉 data-disabled 后颜色改看 aria-disabled；行仍可被方向键走到 */
-.ef-menu-item[aria-disabled="true"] {
-  color: var(--ef-ink-disabled);
-}
-
 /* 子面板开着的时候这一行保持高亮：看得出面板是从哪一行出来的 */
-.ef-menu-item[data-state="open"] {
+.ef-menu-item[data-state="open"],
+.ef-menu-item[data-popup-open] {
   background: color-mix(in srgb, var(--ef-ink) 5%, transparent);
 }
 
@@ -263,12 +256,5 @@ watch(
   align-items: center;
   margin-left: 1rem;
   color: var(--ef-ink-secondary);
-}
-
-@keyframes ef-sub-exit-hold {
-  from,
-  to {
-    visibility: visible;
-  }
 }
 </style>

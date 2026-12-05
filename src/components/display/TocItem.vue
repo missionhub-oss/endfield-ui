@@ -188,21 +188,21 @@ watch(section, () => context.notify());
   position: relative;
   display: block;
   padding-block: 0.5rem;
-  padding-inline-end: 0.5rem;
+  /* 左右留白写物理方向：引线和粗条都钉在左边，RTL 下缩进也要跟着左边走 */
+  padding-right: 0.5rem;
   line-height: 1.375;
   /* 长标题正常折行、不截断：目录可能被挤到很窄 */
   white-space: normal;
   text-overflow: clip;
   overflow-wrap: anywhere;
   color: var(--ef-ink-secondary);
-  /* 和参考的 transition-colors 同一组属性：以后加背景、边框、下划线也一起过渡 */
-  transition:
-    color var(--ef-duration-fast) var(--ef-ease-standard),
-    background-color var(--ef-duration-fast) var(--ef-ease-standard),
-    border-color var(--ef-duration-fast) var(--ef-ease-standard),
-    text-decoration-color var(--ef-duration-fast) var(--ef-ease-standard),
-    fill var(--ef-duration-fast) var(--ef-ease-standard),
-    stroke var(--ef-duration-fast) var(--ef-ease-standard);
+  /* 和参考的 transition-colors 同一组属性：以后加背景、边框、下划线也一起过渡；
+     焦点环的 outline-color 也在内，键盘聚焦时颜色是渐变过去的 */
+  transition-property:
+    color, background-color, border-color, outline-color, text-decoration-color,
+    fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to;
+  transition-duration: var(--ef-duration-fast);
+  transition-timing-function: var(--ef-ease-standard);
   @include focus-ring-inset;
 
   &:hover {
@@ -215,10 +215,10 @@ watch(section, () => context.notify());
   }
 }
 
-/* 三级缩进：4 / 7 / 10 个 0.25rem */
-.ef-toc__link--level-1 { padding-inline-start: 1rem; }
-.ef-toc__link--level-2 { padding-inline-start: 1.75rem; }
-.ef-toc__link--level-3 { padding-inline-start: 2.5rem; }
+/* 三级缩进：4 / 7 / 10 个 0.25rem，和参考的 pl-4/7/10 一样按物理左侧算 */
+.ef-toc__link--level-1 { padding-left: 1rem; }
+.ef-toc__link--level-2 { padding-left: 1.75rem; }
+.ef-toc__link--level-3 { padding-left: 2.5rem; }
 
 /* 量不到位置时的兜底：当前项自己画一条粗条。列表能画滑动条时让出来。 */
 .ef-toc__link.is-current::before {

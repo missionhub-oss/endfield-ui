@@ -2,6 +2,7 @@
 /* 公开类型：选项结构和下拉属性。 */
 export type RoundedSelectOption<T extends string = string> = {
   value: T;
+  /** 纯文本标签；富内容用 #option-label 插槽（对应参考的 ReactNode）。 */
   label: string;
   disabled?: boolean;
   /** 不进入面板，也不参与键盘导航。 */
@@ -26,6 +27,7 @@ export type RoundedSelectProps<T extends string = string> = {
   options: readonly RoundedSelectOption<T>[];
   modelValue?: T | null;
   defaultValue?: T | null;
+  /** 纯文本占位；富内容用 #placeholder 插槽。 */
   placeholder?: string;
   name?: string;
   /** 关联到页面里的某个 form，和原生控件一样。 */
@@ -63,12 +65,26 @@ export type RoundedSelectProps<T extends string = string> = {
  *   #option-right   行尾内容
  *   #placeholder    未选择时显示的内容
  *
+ * Vue 写法与参考的 React API 对应关系：
+ *   value / onValueChange → v-model / @value-change
+ *   open / onOpenChange   → v-model:open / @open-change
+ *   ReactNode 标签、left/right 函数 → 上面的槽位（插槽参数里带 selected）
+ *   触发按钮 ref → defineExpose 的 trigger / focus
+ *
  * 焦点、键盘、定位由 reka-ui Select 负责；面板挂在 body 下，
  * 顶部与触发器下半部重叠，触发器在面板里用一块镜像继续显示。
+ *
+ * 已知限制：
+ *   1. reka Select 没有非模态开关（内部固定 useHideOthers + Tab preventDefault），
+ *      打开面板时页面其余部分会被 aria-hidden，Tab 不能离开面板。
+ *   2. 原生 <ef-rounded-select> 的 light DOM 下，面板里的 #option-* 槽位
+ *      不会随动态面板重新分配；富内容请使用 Vue 入口或 left/right 字符串。
  */
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
+  onMounted,
   ref,
   useAttrs,
   watch,
@@ -89,7 +105,7 @@ import {
   SelectTrigger,
 } from "reka-ui";
 import { useControllableState } from "../../composables/useControllableState";
-import { useFieldControl } from "../../composables/useField";
+import { useFieldContext } from "../../composables/useField";
 import { usePortalScope } from "../../composables/usePortalScope";
 
 defineOptions({ inheritAttrs: false });
@@ -114,18 +130,18 @@ const emit = defineEmits<{
 
 const attrs = useAttrs();
 
-const {
-  id,
-  disabled,
-  required,
-  invalid: fieldInvalid,
-  describedBy,
-} = useFieldControl({
-  id: props.id,
-  disabled: props.disabled,
-  required: props.required,
-  invalid: props.invalid,
-});
+const field = useFieldContext();
+
+/*
+ * 不用 useFieldControl 的值快照：它在 setup 时把 props 闭包进去，挂载后父级
+ * 改 disabled / required / invalid / id 永远不会重读。这里每个都是 computed，
+ * 运行期切换会一路传到触发器、面板和表单控件。
+ */
+const id = computed(() => props.id ?? field?.value.controlId);
+const disabled = computed(() => props.disabled ?? field?.value.disabled ?? false);
+const required = computed(() => props.required ?? field?.value.required ?? false);
+const fieldInvalid = computed(() => props.invalid ?? field?.value.invalid ?? false);
+const fieldDescribedBy = computed(() => field?.value.describedBy);
 
 const invalid = computed(
   () =>
@@ -159,10 +175,25 @@ const triggerAttrs = computed(() => {
 const mergedDescribedBy = computed(() => {
   const external = attrs["aria-describedby"];
   return (
-    [describedBy.value, typeof external === "string" ? external : undefined]
+    [fieldDescribedBy.value, typeof external === "string" ? external : undefined]
       .filter(Boolean)
       .join(" ") || undefined
   );
+});
+
+/* 面板在 body 下，Field 的 <label for> 指不到 listbox，用 label 的 id 补上名称；
+   使用方直接写的 aria-labelledby 优先级更高，aria-label 已经覆盖时不再叠加 */
+const listboxLabelledBy = computed(() => {
+  if (props.ariaLabel) return undefined;
+  const external = attrs["aria-labelledby"];
+  if (typeof external === "string" && external) return external;
+  return field?.value.labelId;
+});
+
+const listboxLabel = computed(() => {
+  if (props.ariaLabel) return props.ariaLabel;
+  const external = attrs["aria-label"];
+  return typeof external === "string" ? external : undefined;
 });
 
 const [current, setCurrent] = useControllableState<T | null>({
@@ -201,6 +232,7 @@ watch(
 const hovered = ref(false);
 const pressed = ref(false);
 const scrolling = ref(false);
+const scrollbarHovered = ref(false);
 let scrollTimer: number | undefined;
 
 /* 滚动时让细轨淡入；面板里通常一直有焦点，focus-within 也会保持可见 */
@@ -232,14 +264,59 @@ const currentLabel = computed(
 const { anchorRef, portalRef } = usePortalScope();
 
 const triggerEl = ref<HTMLElement | null>(null);
+const nativeSelectEl = ref<HTMLSelectElement | null>(null);
+
+/* <select> 的 value 依赖 option 已经渲染；Vue 挂载时属性写在子节点前面，
+   所以挂载后和值/选项变化后再同步一次，表单一读就是当前值。 */
+function syncNativeValue() {
+  const el = nativeSelectEl.value;
+  if (!el) return;
+  const next = current.value ?? "";
+  if (el.value !== next) el.value = next;
+}
+
+onMounted(syncNativeValue);
+
+watch([current, () => props.options, () => props.name], syncNativeValue, {
+  flush: "post",
+});
 
 /* reka 的浮层外面还有一层定位包装；它默认会挡住触发器下半部，
-   这里只把包着本组件内容的那一层设成穿透，再交给 portalRef 抄主题。 */
+   这里只把包着本组件内容的那一层设成穿透，再交给 portalRef 抄主题。
+   触发器由 reka 固定写到定位层的 aria-controls，同步改指真正的 listbox。 */
+const contentEl = ref<HTMLElement | null>(null);
+
+function syncListboxControls() {
+  const content = contentEl.value;
+  const listbox = content?.querySelector<HTMLElement>('[role="listbox"]');
+  if (!content?.id || !listbox) return;
+  listbox.id = `${content.id}-listbox`;
+  triggerEl.value?.setAttribute("aria-controls", listbox.id);
+}
+
+/* 关闭时内容渲染在文档碎片里（给集合用），没有 id 也不该改触发器；
+   打开后内容元素的 id 晚一拍才写入，等一个 tick 再同步。 */
 function setPortal(node: unknown) {
-  const el = node instanceof HTMLElement ? node : null;
+  const el = node instanceof HTMLElement && node.isConnected ? node : null;
+  contentEl.value = el;
   portalRef(el);
   if (el?.parentElement) el.parentElement.style.pointerEvents = "none";
+  syncListboxControls();
 }
+
+watch(
+  popupOpen,
+  async (open) => {
+    if (!open) {
+      /* 面板卸载后 listbox 已不存在，不把触发器指向空 id */
+      triggerEl.value?.removeAttribute("aria-controls");
+      return;
+    }
+    await nextTick();
+    syncListboxControls();
+  },
+  { flush: "post" },
+);
 
 function setAnchor(node: unknown) {
   const el =
@@ -266,6 +343,16 @@ defineExpose({ trigger: triggerEl, focus: focusTrigger });
 function handleValueChange(next: unknown) {
   if (typeof next !== "string" || next === current.value) return;
   setCurrent(next as T);
+}
+
+/* 原生 select 只负责表单提交与浏览器校验；浏览器自动填充时也把值接回来 */
+function handleNativeChange(event: Event) {
+  const next = (event.target as HTMLSelectElement).value;
+  if (next === "") {
+    if (current.value !== null) setCurrent(null);
+    return;
+  }
+  handleValueChange(next);
 }
 
 function handleOpenChange(next: boolean) {
@@ -321,6 +408,7 @@ function onPointerEnter(event: PointerEvent) {
         <SelectIcon
           class="ef-rounded-select__chevron"
           :data-open="popupOpen ? '' : undefined"
+          :data-popup-open="popupOpen ? '' : undefined"
         >
           <svg
             aria-hidden="true"
@@ -347,10 +435,13 @@ function onPointerEnter(event: PointerEvent) {
           :body-lock="false"
           :disable-outside-pointer-events="false"
         >
-          <!-- as-child：面板本身就是 reka 的内容元素，data-state / data-side 都落在它上面 -->
+          <!-- as-child：面板本身就是 reka 的内容元素，data-state / data-side 都落在它上面；
+               reka 会在这里写死 role="listbox"，这里改成 presentation，
+               把 listbox 交给真正的滚动视口（参考实现也把 List 渲染在 Viewport 上） -->
           <div
             :ref="setPortal"
-            class="ef-rounded-select__content"
+            role="presentation"
+            class="ef-rounded-select__content ef-rounded-select-positioner"
           >
             <!-- 触发器下半部被面板盖住，这里画一块镜像接回去；
                  镜像不在缩放动画里，只随面板整体淡入淡出 -->
@@ -374,6 +465,7 @@ function onPointerEnter(event: PointerEvent) {
               <span
                 class="ef-rounded-select__chevron"
                 :data-open="popupOpen ? '' : undefined"
+                :data-popup-open="popupOpen ? '' : undefined"
               >
                 <svg
                   aria-hidden="true"
@@ -390,7 +482,7 @@ function onPointerEnter(event: PointerEvent) {
             </span>
 
             <div
-              class="ef-rounded-select__panel"
+              class="ef-rounded-select__panel ef-rounded-select-popup"
               :class="classNames?.optionContainer"
             >
               <ScrollAreaRoot
@@ -399,7 +491,10 @@ function onPointerEnter(event: PointerEvent) {
                 :class="classNames?.optionScrollArea"
               >
                 <ScrollAreaViewport
-                  class="ef-rounded-select__viewport"
+                  role="listbox"
+                  :aria-label="listboxLabel"
+                  :aria-labelledby="listboxLabelledBy"
+                  class="ef-rounded-select__viewport ef-rounded-select-viewport"
                   @scroll="onScroll"
                 >
                   <SelectItem
@@ -408,6 +503,7 @@ function onPointerEnter(event: PointerEvent) {
                     :value="option.value"
                     :text-value="option.textValue ?? option.label"
                     :disabled="disabled || option.disabled"
+                    :data-selected="option.value === current ? '' : undefined"
                     :class="['ef-rounded-select__option', classNames?.option]"
                   >
                     <!-- 左右内容放在 ItemText 里，aria-labelledby 才能读全 -->
@@ -468,7 +564,10 @@ function onPointerEnter(event: PointerEvent) {
                 <ScrollAreaScrollbar
                   orientation="vertical"
                   class="ef-rounded-select__scrollbar"
+                  :data-hovering="scrollbarHovered ? '' : undefined"
                   :data-scrolling="scrolling ? '' : undefined"
+                  @pointerenter="scrollbarHovered = true"
+                  @pointerleave="scrollbarHovered = false"
                 >
                   <ScrollAreaThumb class="ef-rounded-select__thumb" />
                 </ScrollAreaScrollbar>
@@ -479,15 +578,33 @@ function onPointerEnter(event: PointerEvent) {
       </SelectPortal>
     </SelectRoot>
 
-    <!-- 值随表单提交；不依赖 hidden 项是否真的渲染出来 -->
-    <input
-      v-if="name && current !== null"
-      type="hidden"
+    <!--
+      真实 <select> 负责表单提交与约束校验：required 在空值时能拦住提交，
+      name/form 和原生控件一样关联表单；hidden 输入不参与校验，所以不能替代。
+      视觉上裁剪到 1px，仍留在可访问树外，避免和触发器重复播报。
+    -->
+    <select
+      v-if="name"
+      ref="nativeSelectEl"
+      class="ef-rounded-select__native"
       :name="name"
-      :value="current"
       :form="form"
+      :required="required"
       :disabled="disabled"
-    />
+      aria-hidden="true"
+      tabindex="-1"
+      @input="handleNativeChange"
+      @change="handleNativeChange"
+    >
+      <option value="" :selected="current === null"></option>
+      <option
+        v-for="option in props.options"
+        :key="option.value"
+        :value="option.value"
+        :disabled="option.disabled"
+        :selected="option.value === current"
+      >{{ option.textValue ?? option.label }}</option>
+    </select>
   </div>
 </template>
 
@@ -501,6 +618,21 @@ function onPointerEnter(event: PointerEvent) {
   width: 100%;
   min-width: 0;
   color: var(--ef-game-ink-soft);
+}
+
+/* 原生 select：只给表单和浏览器校验用，视觉上完全隐藏但保留可聚焦性，
+   让 required 的校验气泡有落点。 */
+.ef-rounded-select__native {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .ef-rounded-select__trigger {
@@ -591,17 +723,9 @@ function onPointerEnter(event: PointerEvent) {
 }
 
 /* 根节点只是 Presence 的计时器：保持原样 150ms，让面板退场播完；
-   真正的缩放与淡出都在面板上，镜像不会被压扁。 */
+   真正的缩放与淡出在面板上用 transition 完成，中途反向会从当前值折返。 */
 .ef-rounded-select__content[data-state="closed"] {
   animation: ef-rounded-select-hold 150ms linear both;
-}
-
-.ef-rounded-select__content[data-state="open"] .ef-rounded-select__panel {
-  animation: ef-rounded-select-open 150ms ease-out both;
-}
-
-.ef-rounded-select__content[data-state="closed"] .ef-rounded-select__panel {
-  animation: ef-rounded-select-close 150ms ease-out both;
 }
 
 @keyframes ef-rounded-select-hold {
@@ -611,30 +735,6 @@ function onPointerEnter(event: PointerEvent) {
 
   to {
     opacity: 1;
-  }
-}
-
-@keyframes ef-rounded-select-open {
-  from {
-    opacity: 0;
-    transform: scaleY(0);
-  }
-
-  to {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-}
-
-@keyframes ef-rounded-select-close {
-  from {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-
-  to {
-    opacity: 0;
-    transform: scaleY(0);
   }
 }
 
@@ -657,8 +757,27 @@ function onPointerEnter(event: PointerEvent) {
   box-shadow:
     0 4px 6px -1px rgb(0 0 0 / 10%),
     0 2px 4px -2px rgb(0 0 0 / 10%);
+  opacity: 1;
+  transform: scaleY(1);
   transform-origin: top;
+  transition:
+    transform 150ms ease-out,
+    opacity 150ms ease-out;
   pointer-events: none;
+}
+
+.ef-rounded-select__content[data-state="closed"] .ef-rounded-select__panel {
+  opacity: 0;
+  transform: scaleY(0);
+}
+
+/* 进场的第一帧由 @starting-style 提供，transition 才有 0 → 1 可插值；
+   不支持该规则的浏览器只是没有入场动画，不影响退场和中途折返。 */
+@starting-style {
+  .ef-rounded-select__content[data-state="open"] .ef-rounded-select__panel {
+    opacity: 0;
+    transform: scaleY(0);
+  }
 }
 
 .ef-rounded-select__content[data-side="top"] .ef-rounded-select__panel {
@@ -729,7 +848,8 @@ function onPointerEnter(event: PointerEvent) {
   outline: none;
 }
 
-/* 12px 轨道里只画 3px 的线，滑块 5px；悬停 / 滚动 / 焦点内淡入 */
+/* 12px 轨道里只画 3px 的线，滑块 5px；
+   悬停范围收窄到滚动条自身（参考的 [data-hovering]），再保留滚动 / 焦点内淡入 */
 .ef-rounded-select__scrollbar {
   --reka-scroll-area-thumb-width: 5px;
 
@@ -741,7 +861,7 @@ function onPointerEnter(event: PointerEvent) {
   transition: opacity 300ms ease;
 }
 
-.ef-rounded-select__scroll-area:hover .ef-rounded-select__scrollbar,
+.ef-rounded-select__scrollbar[data-hovering],
 .ef-rounded-select__scroll-area:focus-within .ef-rounded-select__scrollbar,
 .ef-rounded-select__scrollbar[data-scrolling] {
   opacity: 1;
@@ -762,7 +882,8 @@ function onPointerEnter(event: PointerEvent) {
   z-index: 1;
   width: 5px;
   border-radius: 9999px;
-  background: var(--ef-game-paper);
+  /* 参考值 #fcfefe；--ef-game-paper 是 #fefcfc，差 2 个 RGB 级，按原值对齐 */
+  background: #fcfefe;
   box-shadow: 0 0 2px rgb(0 0 0 / 20%);
   cursor: grab;
 }
@@ -861,12 +982,12 @@ function onPointerEnter(event: PointerEvent) {
 
 @media (prefers-reduced-motion: reduce) {
   .ef-rounded-select__chevron,
-  .ef-rounded-select__scrollbar {
+  .ef-rounded-select__scrollbar,
+  .ef-rounded-select__panel {
     transition: none;
   }
 
-  .ef-rounded-select__content[data-state],
-  .ef-rounded-select__content[data-state] .ef-rounded-select__panel {
+  .ef-rounded-select__content[data-state] {
     animation: none;
   }
 }

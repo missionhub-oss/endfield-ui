@@ -13,6 +13,7 @@ const limited = ref<CalendarValue>("2026-10-12");
 const range = ref<DateRange | null>(["2026-10-07", "2026-10-15"]);
 const english = ref<CalendarValue>("2026-10-15");
 const controlled = ref<CalendarValue>("2026-10-12");
+const edge = ref<CalendarValue>("2026-10-01");
 
 const singleText = computed(() => (typeof single.value === "string" ? single.value : "还没选"));
 const rangeText = computed(() =>
@@ -107,6 +108,22 @@ function clearControlled() {
       <div class="frame">
         <Calendar v-model="english" :today="TODAY" locale="en-US" :week-starts-on="0" />
       </div>
+    </section>
+
+    <section>
+      <h3>端点落在不可选日</h3>
+      <div class="row row--top">
+        <div class="frame">
+          <!-- 起点早于 min：端点仍画实心块，不挂删除线；读屏照常播报不可选 -->
+          <Calendar
+            v-model="edge"
+            :today="TODAY"
+            min="2026-10-05"
+            max="2026-10-23"
+          />
+        </div>
+      </div>
+      <p class="status">// 选中 {{ typeof edge === "string" ? edge : "—" }}，起点在 min 之前</p>
     </section>
   </div>
 </template>

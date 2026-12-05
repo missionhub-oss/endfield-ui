@@ -1,12 +1,13 @@
 <script lang="ts">
-import type { InjectionKey, Ref, VNodeChild } from "vue";
+import type { HTMLAttributes, InjectionKey, Ref, VNodeChild } from "vue";
 
 export type TocLevel = 1 | 2 | 3;
 
 /** 小标可以是纯文本，也可以是一段节点 */
 export type TocTitle = VNodeChild;
 
-export type TocProps = {
+/* 组件自己的 props；原生 <nav> 属性只进类型，继续经 $attrs 落到根节点。 */
+type TocOwnProps = {
   /** 列表上面的一行小标。有它时目录以它命名。 */
   title?: TocTitle;
   /**
@@ -14,11 +15,25 @@ export type TocProps = {
    * 并给各节标题加同样大小的 scroll-mt。
    */
   offset?: number;
-  /** 内容在哪个滚动容器里。不传就是整个页面。 */
-  target?: HTMLElement | null;
+  /**
+   * 内容在哪个滚动容器里。不传就是整个页面。
+   * 原生自定义元素只能把属性写成字符串，所以也接受容器 id。
+   */
+  target?: HTMLElement | string | null;
   /** 目录的读屏名称；缺省时用标题或“本页目录”。 */
   "aria-label"?: string;
 };
+
+/*
+ * 公开类型：根节点是 <nav>，id、role、class、data-*、aria-*、事件等原生属性都能传。
+ * 原生属性由 attrs 接管，不生成运行时 props。
+ */
+export interface TocProps
+  extends TocOwnProps,
+    /* @vue-ignore */ Omit<HTMLAttributes, keyof TocOwnProps> {
+  /** 主题覆盖和测试常用的原生 data-* 钩子。 */
+  [key: `data-${string}`]: unknown;
+}
 
 export type TocContext = {
   active: Readonly<Ref<string | null>>;
@@ -75,6 +90,24 @@ const navRef = ref<HTMLElement | null>(null);
 const listRef = ref<HTMLUListElement | null>(null);
 const titleId = useId();
 
+/* 属性可能以字符串到达（原生自定义元素只能写属性）：先换成数值，避免被拼成 "801" */
+const offsetPx = computed(() => {
+  const value = Number(props.offset);
+  return Number.isFinite(value) ? value : 0;
+});
+
+/*
+ * target 既可以是元素，也可以是容器 id：原生页面只能写 target="scroller"，
+ * 属性到不了对象，这里按 id 找回来；找不到就当整页滚动。
+ * 每次现取而不是缓存：容器和目录可能分两次挂载，读的时候看到的就是最新的。
+ */
+function containerNow(): HTMLElement | null {
+  const target = props.target;
+  if (!target) return null;
+  if (typeof target === "string") return document.getElementById(target);
+  return target instanceof HTMLElement ? target : null;
+}
+
 /* Vue 的模板 ref 拿到的是组件实例：把根节点单独露出来。 */
 defineExpose({ root: navRef });
 
@@ -99,7 +132,7 @@ function read(): string | null {
   const nav = navRef.value;
   if (!nav) return null;
 
-  const container = props.target;
+  const container = containerNow();
   const top = container ? container.getBoundingClientRect().top : 0;
   let activeId: string | null = null;
   let lastId: string | null = null;
@@ -111,7 +144,7 @@ function read(): string | null {
     if (!section) continue;
     lastId = id;
     // 最后一个顶边已经到了上沿的，就是当前节
-    if (section.getBoundingClientRect().top - top <= props.offset + 1) {
+    if (section.getBoundingClientRect().top - top <= offsetPx.value + 1) {
       activeId = id;
     }
   }
@@ -147,7 +180,7 @@ function teardown() {
 function setupListeners() {
   teardown();
 
-  const container = props.target;
+  const container = containerNow();
   scrollSource = container ?? window;
   scrollSource.addEventListener("scroll", refresh, { passive: true });
   window.addEventListener("resize", refresh);
@@ -171,7 +204,7 @@ function setupListeners() {
     if (elements.length > 0) {
       intersection = new IntersectionObserver(() => refresh(), {
         root: container,
-        rootMargin: `-${props.offset}px 0px 0px 0px`,
+        rootMargin: `-${offsetPx.value}px 0px 0px 0px`,
         threshold: [0, 0.01, 0.25, 0.5, 1],
       });
       for (const element of elements) intersection.observe(element);
@@ -183,7 +216,7 @@ function setupListeners() {
 }
 
 watch(
-  [version, () => props.target, () => props.offset],
+  [version, () => props.target, offsetPx],
   () => {
     void nextTick(setupListeners);
   },
@@ -248,7 +281,7 @@ function pick(section: string) {
   }
 
   // 小节在容器里时，页面也可能跟着滚（把它带到眼前）：两处一起
-  const container = props.target;
+  const container = containerNow();
   restoreScroll.value = smoothOnce(
     container ? [container, document.documentElement] : [document.documentElement],
   );
@@ -257,7 +290,7 @@ function pick(section: string) {
 // 点了谁就一直亮到这一次滚动停下；用户之后再滚，才让监听结果接管
 watch(pinned, (value, _previous, onCleanup) => {
   if (value === null) return;
-  const source: HTMLElement | Window = props.target ?? window;
+  const source: HTMLElement | Window = containerNow() ?? window;
   let settled = false;
   let timer = window.setTimeout(() => {
     settled = true;
@@ -489,7 +522,8 @@ onBeforeUnmount(() => {
 
 .ef-toc__title {
   margin-block-end: 0.5rem;
-  padding-inline-start: 1rem;
+  /* 引线与粗条都钉在物理左侧，标题缩进也按左边算，RTL 下不翻面 */
+  padding-left: 1rem;
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
   line-height: 1.25;

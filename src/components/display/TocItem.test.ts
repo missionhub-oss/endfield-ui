@@ -343,4 +343,50 @@ describe("TocItem", () => {
     expect(css).toContain(".ef-toc__link.is-current::before");
     expect(css).not.toContain("[aria-current]");
   });
+
+  it("缩进和左右留白用物理方向，RTL 下仍贴着左侧引线", () => {
+    const css = itemSource.slice(itemSource.indexOf("<style"));
+
+    // 参考是 pl-4/7/10、pr-2：逻辑属性会在 RTL 下翻边，和左侧引线脱开
+    expect(css).toContain("padding-left: 1rem;");
+    expect(css).toContain("padding-left: 1.75rem;");
+    expect(css).toContain("padding-left: 2.5rem;");
+    expect(css).toContain("padding-right: 0.5rem;");
+    expect(css).not.toContain("padding-inline-start");
+    expect(css).not.toContain("padding-inline-end");
+
+    // 兜底粗条和列表引线都钉在左边，缩进也按左边算，两者始终同一条竖线
+    const before = css.slice(
+      css.indexOf(".ef-toc__link.is-current::before"),
+      css.indexOf(".ef-toc__list[data-indicator]"),
+    );
+    expect(before).toContain("left: 0;");
+    expect(before).not.toContain("inset-inline-start");
+  });
+
+  it("颜色过渡覆盖 outline-color 和渐变变量", () => {
+    const css = itemSource.slice(itemSource.indexOf("<style"));
+    const transition = css.slice(
+      css.indexOf("transition-property:"),
+      css.indexOf("@include focus-ring-inset;"),
+    );
+
+    // 参考的 transition-colors 是这一整组：少了 outline-color 焦点环会瞬间变色
+    for (const property of [
+      "color",
+      "background-color",
+      "border-color",
+      "outline-color",
+      "text-decoration-color",
+      "fill",
+      "stroke",
+      "--tw-gradient-from",
+      "--tw-gradient-via",
+      "--tw-gradient-to",
+    ]) {
+      expect(transition).toContain(property);
+    }
+    expect(css).toContain("transition-duration: var(--ef-duration-fast);");
+    expect(css).toContain("transition-timing-function: var(--ef-ease-standard);");
+  });
 });

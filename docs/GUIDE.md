@@ -30,6 +30,29 @@ src/components/<类别>/<Name>.test.ts    行为测试：渲染 + 一次关键�
   `<script setup>` 里不要再写 `export`。
 - 原生属性（`id`、`aria-*`、`class`、`style`、`data-*`）靠 Vue 的 fallthrough 直接落到根元素；
   多根组件要 `inheritAttrs: false` 并显式 `v-bind="$attrs"`。
+
+#### 类型面与运行时 props（易踩的坑）
+
+`defineProps<T>()` 的运行时 props 由编译器从 `T` 推导。下面两种写法会让编译器
+**整份丢掉运行时声明**，字段永远是 `undefined`，而类型检查全绿：
+
+- `interface X extends /* @vue-ignore */ 导入类型 { …有自有字段… }`
+- 注释里出现 `@vue-ignore` 字面量、紧挨着接口声明
+
+正确写法是把两层分开：
+
+```ts
+// 运行时：不 extends 任何导入类型
+type XOwnProps = { size?: "sm" | "md"; label?: string };
+const props = withDefaults(defineProps<XOwnProps>(), { size: "md" });
+
+// 公开类型：在普通 <script lang="ts"> 里导出，把原生属性并进来
+export type XProps = XOwnProps &
+  Omit<HTMLAttributes, "children"> & { [key: `data-${string}`]: unknown };
+```
+
+`src/props-contract.test.ts` 会真的导入每个组件、比对运行时 props；出现缺字段直接失败。
+`onXxx` 事件监听器不算自有字段——它们走 attrs，只在类型层补全。
 - 受控/非受控都用 `useControllableState`。
 
 ### 事件与 v-model
@@ -98,6 +121,20 @@ const visible = computed(() => props.count > 0 || props.showZero) // 0 默认不
 - 用 `@vue/test-utils` + `vitest`，不依赖真实网络与图片。
 - 演示覆盖组件的全部变体；用本库自己的组件搭，不引外部图。
 - 演示文件会自动出现在 playground，不需要登记。
+
+### 原生入口（`<ef-*>`）
+
+- `src/web-host.ts` 统一负责四件事，组件里不要各自打补丁：
+  宿主 `display`（`HOST_DISPLAY`）、父先子后注册（`REGISTRATION_DEPTH`）、
+  整棵组件树的 provides 桥、Teleport 目标补登。
+- 宿主属性由同一层收口：`id` / `title` / `slot` 只留宿主，`data-*` 与多词 `aria-*`
+  在内层保持原名，不会被 camelize 成 `datatestid`。
+- 组件里判断“是否在自定义元素里”用 `useIsCustomElement()`，不要各自
+  `getCurrentInstance()?.isCE`。
+- 原生下 `emit("click")` 会和原生冒泡重复；按钮类组件统一在自定义元素里
+  只冒泡、不手动 emit（见 `Button.vue`、`RoundedButton.vue`）。
+- 新增宿主规则只加到 `src/web-host.ts` 的数据表，不要在组件的 scoped 样式里
+  写 `:global(ef-xxx)`；前缀是可配置的，硬编码会漏掉其他前缀。
 
 ## 七、验收清单
 

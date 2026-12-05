@@ -1,11 +1,14 @@
 <script setup lang="ts">
 /*
- * Carousel 演示：默认、进度短横 + 循环、宽幅、受控、幻灯片内链接、自动播放。
+ * Carousel 演示：默认、进度短横 + 循环、宽幅、受控、幻灯片内链接、动态删减。
+ * 前五节对应参考故事 Playground / Indicator / Wide / Controlled / WithLinks；
  * 画面用 CSS 渐变和网格占位，不引外部图片。
+ * 参考明确不自动播放，所以这里不演示自动翻页。
  */
 import { ref } from "vue";
 import Carousel from "./Carousel.vue";
 import CarouselSlide from "./CarouselSlide.vue";
+import Button from "../action/Button.vue";
 
 const scenes = [
   {
@@ -31,7 +34,6 @@ const scenes = [
 ];
 
 const index = ref(1);
-const autoplay = ref(false);
 /* 动态删减：当前张在本次更新里不能被短暂 inert 掉 */
 const dynamicScenes = ref(scenes.slice());
 const dynamicIndex = ref(scenes.length - 1);
@@ -88,7 +90,7 @@ function restoreScenes() {
       <div class="frame">
         <Carousel aria-label="站点全景" ratio="21/9" indicator>
           <CarouselSlide
-            v-for="(scene, position) in scenes.slice(0, 3)"
+            v-for="(scene, position) in scenes"
             :key="scene.title"
             :title="scene.title"
             :description="scene.description"
@@ -113,12 +115,32 @@ function restoreScenes() {
           </CarouselSlide>
         </Carousel>
         <div class="row">
-          <button type="button" class="demo-button" @click="index = 0">回到第一张</button>
-          <button type="button" class="demo-button" @click="index = scenes.length - 1">
+          <Button size="sm" variant="light" @click="index = 0">回到第一张</Button>
+          <Button size="sm" variant="light" @click="index = scenes.length - 1">
             跳到最后一张
-          </button>
+          </Button>
           <span class="readout">index = {{ index }}</span>
         </div>
+      </div>
+    </section>
+
+    <section>
+      <h3>幻灯片里有链接</h3>
+      <div class="frame">
+        <Carousel aria-label="站点介绍">
+          <CarouselSlide
+            v-for="(scene, position) in scenes.slice(0, 3)"
+            :key="scene.title"
+            :title="scene.title"
+            :description="scene.description"
+          >
+            <!-- 链接和占位图一样是幻灯片的直接子元素；尺寸由 .scene__link 自己定 -->
+            <div class="scene" :class="`scene--${position}`" />
+            <a class="scene__link" :href="`#carousel-scene-${position + 1}`">
+              了解{{ scene.title }}
+            </a>
+          </CarouselSlide>
+        </Carousel>
       </div>
     </section>
 
@@ -136,65 +158,19 @@ function restoreScenes() {
           </CarouselSlide>
         </Carousel>
         <div class="row">
-          <button
-            type="button"
-            class="demo-button"
+          <Button
+            size="sm"
+            variant="light"
             :disabled="dynamicScenes.length <= 1"
             @click="removeFirstScene"
           >
             删掉第一张
-          </button>
-          <button type="button" class="demo-button" @click="restoreScenes">
+          </Button>
+          <Button size="sm" variant="light" @click="restoreScenes">
             恢复五张
-          </button>
+          </Button>
           <span class="readout">index = {{ dynamicIndex }}</span>
         </div>
-      </div>
-    </section>
-
-    <section>
-      <h3>幻灯片里有链接</h3>
-      <div class="frame">
-        <Carousel aria-label="站点介绍">
-          <CarouselSlide
-            v-for="(scene, position) in scenes.slice(0, 3)"
-            :key="scene.title"
-            :title="scene.title"
-            :description="scene.description"
-          >
-            <div class="scene" :class="`scene--${position}`">
-              <a class="scene__link" :href="`#carousel-scene-${position + 1}`">
-                了解{{ scene.title }}
-              </a>
-            </div>
-          </CarouselSlide>
-        </Carousel>
-      </div>
-    </section>
-
-    <section>
-      <h3>自动播放</h3>
-      <div class="frame stack">
-        <Carousel
-          aria-label="玩法介绍"
-          indicator
-          loop
-          :autoplay="autoplay"
-          :autoplay-interval="2500"
-        >
-          <CarouselSlide
-            v-for="(scene, position) in scenes"
-            :key="scene.title"
-            :title="scene.title"
-            :description="scene.description"
-          >
-            <div class="scene" :class="`scene--${position}`" />
-          </CarouselSlide>
-        </Carousel>
-        <label class="toggle">
-          <input v-model="autoplay" type="checkbox" />
-          <span>自动翻页（组件内有暂停钮，悬停或聚焦也会暂停）</span>
-        </label>
       </div>
     </section>
   </div>
@@ -210,7 +186,8 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.frame { max-width: 38rem; }
+/* 参考故事装饰器 max-w-2xl：42rem。演示不额外缩窄，截图对比才看得出真实比例 */
+.frame { max-width: 42rem; }
 .stack { display: grid; gap: 0.75rem; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 
@@ -237,10 +214,17 @@ h3 {
   letter-spacing: 0.08em;
   color: color-mix(in srgb, var(--ef-neutral-0) 70%, transparent);
 }
-.scene__link {
+/*
+ * 幻灯片会对直接子元素套 100% 宽高；链接要按内容定尺寸。
+ * 参考用 size-auto!（带 !important），这里靠多一级类选择器加组件作用域属性
+ * 盖过它，不写 !important。
+ */
+.ef-carousel__slide .scene__link {
   position: absolute;
   top: 0.75rem;
   right: 0.75rem;
+  inline-size: auto;
+  block-size: auto;
   padding: 0.375rem 0.75rem;
   background: var(--ef-surface);
   color: var(--ef-ink);
@@ -250,22 +234,13 @@ h3 {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.scene__link:focus-visible {
+.ef-carousel__slide .scene__link:focus-visible {
   outline: 2px solid var(--ef-focus);
   outline-offset: 2px;
 }
-.demo-button {
-  padding: 0.5rem 0.875rem;
-  border: 1px solid var(--ef-line-strong);
-  background: var(--ef-surface);
-  color: var(--ef-ink);
-  font-size: var(--ef-text-sm);
-}
-.demo-button:hover { background: var(--ef-surface-muted); }
 .readout {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
   color: var(--ef-ink-secondary);
 }
-.toggle { display: inline-flex; align-items: center; gap: 0.5rem; font-size: var(--ef-text-sm); }
 </style>

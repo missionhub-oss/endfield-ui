@@ -20,6 +20,12 @@ const inventory = [
 
 const selected = ref("合金锭");
 
+/* 路由链接替身：演示 `as` 形态下 to 与根属性分流，不依赖真实路由器 */
+const DemoLink = {
+  props: { to: { type: String, required: true } },
+  template: "<a :href=\"to\"><slot /></a>",
+};
+
 const states = [
   ["默认", {}],
   ["选中", { selected: true }],
@@ -29,6 +35,7 @@ const states = [
   ["已装备", { badge: "甲" }],
   ["售罄", { unavailable: "售罄" }],
   ["不可用", { unavailable: true }],
+  ["静态禁用", { disabled: true }],
 ] as const;
 </script>
 
@@ -91,6 +98,45 @@ const states = [
     </section>
 
     <section>
+      <h3>链接与路由链接</h3>
+      <div class="states">
+        <figure>
+          <ItemSlot name="合金锭" href="#alloy" :count="12" :rarity="2">
+            <span class="gem gem--b" />
+          </ItemSlot>
+          <figcaption>href</figcaption>
+        </figure>
+        <figure>
+          <ItemSlot
+            name="合金锭"
+            :as="DemoLink"
+            to="#alloy"
+            :count="12"
+            :rarity="2"
+            data-testid="alloy-slot"
+            role="gridcell"
+          >
+            <span class="gem gem--b" />
+          </ItemSlot>
+          <figcaption>as 路由链接</figcaption>
+        </figure>
+        <figure>
+          <ItemSlot
+            name="合金锭"
+            :as="DemoLink"
+            to="#alloy"
+            :count="12"
+            :rarity="2"
+            disabled
+          >
+            <span class="gem gem--b" />
+          </ItemSlot>
+          <figcaption>禁用的 as 链接</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section>
       <h3>4:5 的格子</h3>
       <div class="grid grid--portrait">
         <ItemSlot name="合金锭" ratio="4/5" :count="128" :rarity="2">
@@ -124,7 +170,7 @@ h3 {
   display: grid;
   width: max-content;
   grid-template-columns: repeat(4, 4.5rem);
-  gap: 0.5rem 0.5rem;
+  gap: 0.25rem 0.5rem;
   padding: 0.25rem;
 }
 figure { margin: 0; }

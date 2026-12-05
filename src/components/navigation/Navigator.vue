@@ -22,13 +22,18 @@ type NavigatorOwnProps = {
   positionLabel?: (position: number, count: number) => string;
 };
 
+/* 原生 <div> 的属性面；data-* 单独补上，和 Panel.vue / Input.vue 的写法一致。 */
+type NavigatorNativeProps = Omit<HTMLAttributes, "onChange"> & {
+  /** 测试 / 主题钩子用的原生 data-* 属性。 */
+  [key: `data-${string}`]: unknown;
+};
+
 /*
- * 公开类型：连同原生 <div> 的属性一起接受，aria-label / title / data-* / class / style 都有补全。
+ * 公开类型：自有 props + 原生 div 属性，aria-label / title / class / style / data-* 都有补全。
  * change 由组件自己发出，从原生属性里去掉，避免和 onChange 混淆。
+ * 运行时只注册 NavigatorOwnProps；原生属性不进 props，继续经 attrs 落到根节点。
  */
-export interface NavigatorProps
-  extends NavigatorOwnProps,
-    /* @vue-ignore */ Omit<HTMLAttributes, "onChange"> {}
+export type NavigatorProps = NavigatorOwnProps & NavigatorNativeProps;
 </script>
 
 <script setup lang="ts">
@@ -48,7 +53,7 @@ import { ChevronRight } from "../../icons/ChevronRight";
 import { useControllableState } from "../../composables/useControllableState";
 import IconButton from "../action/IconButton.vue";
 
-const props = withDefaults(defineProps<NavigatorProps>(), {
+const props = withDefaults(defineProps<NavigatorOwnProps>(), {
   defaultIndex: 0,
   loop: false,
   size: "md",
@@ -130,7 +135,6 @@ const classes = computed(() => [
       @click="go(current - 1)"
     >
       <ChevronLeft />
-      <span class="ef-navigator__sr">{{ prevLabel }}</span>
     </IconButton>
 
     <div class="ef-navigator__stage" aria-live="polite" aria-atomic="true">
@@ -162,7 +166,6 @@ const classes = computed(() => [
       @click="go(current + 1)"
     >
       <ChevronRight />
-      <span class="ef-navigator__sr">{{ nextLabel }}</span>
     </IconButton>
   </div>
 </template>
@@ -177,7 +180,7 @@ const classes = computed(() => [
   max-width: 100%;
   align-items: center;
   border-radius: 9999px;
-  background: var(--ef-surface-muted);
+  background-color: var(--ef-surface-muted);
   color: var(--ef-ink);
 }
 
@@ -222,11 +225,6 @@ const classes = computed(() => [
   @include sr-only;
 }
 
-/* 按钮名称放在内容里，IconButton 的图标本身对读屏隐藏 */
-.ef-navigator__sr {
-  @include sr-only;
-}
-
 .ef-navigator__names {
   display: grid;
   min-width: 0;
@@ -242,13 +240,5 @@ const classes = computed(() => [
 
 .ef-navigator__name.is-hidden {
   visibility: hidden;
-}
-
-/* 高对比模式下胶囊底和圆钮底都被系统换掉，补一条外线把整组圈起来 */
-@media (forced-colors: active) {
-  .ef-navigator {
-    outline: 1px solid CanvasText;
-    outline-offset: -1px;
-  }
 }
 </style>

@@ -2,6 +2,7 @@
 /*
  * RoundedSelect 演示：默认值、占位、禁用、错误态、左右内容、长列表、窄容器。
  * 面板挂在 body 下，滚动条是 DOM 上的细轨。
+ * 默认展开的面板由按钮按需挂载、再按需卸载，组件墙上不会常驻一层浮层。
  */
 import { ref } from "vue";
 import RoundedSelect from "./RoundedSelect.vue";
@@ -9,6 +10,8 @@ import Field from "../form/Field.vue";
 
 const region = ref<string | null>("valley");
 const empty = ref<string | null>(null);
+const disabled = ref(false);
+const openPreview = ref(false);
 const submitted = ref("");
 
 const regions = [
@@ -34,6 +37,11 @@ function onSubmit(event: Event) {
     new FormData(event.currentTarget as HTMLFormElement).get("region") ?? "",
   );
 }
+
+/* 展开的预览面板在关闭时卸载，演示页与组件墙不会常驻一层浮层 */
+function onPreviewOpenChange(open: boolean) {
+  if (!open) openPreview.value = false;
+}
 </script>
 
 <template>
@@ -47,7 +55,24 @@ function onSubmit(event: Event) {
     </section>
 
     <section>
-      <h3>未选择 / 禁用 / 错误</h3>
+      <h3>默认展开</h3>
+      <div class="w-64">
+        <RoundedSelect
+          v-if="openPreview"
+          aria-label="默认展开"
+          :options="regions"
+          default-value="wuling"
+          default-open
+          @open-change="onPreviewOpenChange"
+        />
+      </div>
+      <button type="button" class="submit" @click="openPreview = !openPreview">
+        {{ openPreview ? "收起面板" : "挂载展开的面板" }}
+      </button>
+    </section>
+
+    <section>
+      <h3>未选择 / 禁用 / 动态禁用 / 错误</h3>
       <div class="row">
         <div class="w-64">
           <RoundedSelect
@@ -61,9 +86,20 @@ function onSubmit(event: Event) {
           <RoundedSelect aria-label="禁用" :options="regions" default-value="wuling" disabled />
         </div>
         <div class="w-64">
+          <RoundedSelect
+            aria-label="动态禁用"
+            :options="regions"
+            default-value="wuling"
+            :disabled="disabled"
+          />
+        </div>
+        <div class="w-64">
           <RoundedSelect aria-label="错误" :options="regions" default-value="other" invalid />
         </div>
       </div>
+      <button type="button" class="submit" @click="disabled = !disabled">
+        {{ disabled ? "重新启用动态项" : "禁用动态项" }}
+      </button>
     </section>
 
     <section>
@@ -103,7 +139,7 @@ function onSubmit(event: Event) {
             :options="regions"
           />
         </Field>
-        <Field label="备用地区" disabled>
+        <Field label="备用地区" error="还没选备用补给线" disabled>
           <RoundedSelect :options="regions" placeholder="请选择" />
         </Field>
         <div class="row">

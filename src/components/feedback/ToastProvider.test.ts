@@ -1,6 +1,7 @@
 /*
- * ToastProvider / useToast 的行为测试：队列、语气、操作、自动消失、悬停暂停、
- * 关闭、F6 焦点链、Escape、划走与无障碍标记。视觉由演示页与像素审查负责。
+ * ToastProvider / useToast 的行为测试：队列、语气、操作、自动消失、悬停/焦点暂停、
+ * 关闭、F6 焦点链与守卫、Escape、划走与反向取消、多 Provider id、max 上限、
+ * 富内容播报、原生入口，以及无障碍标记。视觉由演示页与像素审查负责。
  */
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, nextTick } from "vue";
@@ -436,6 +437,285 @@ describe("ToastProvider", () => {
     pointer("pointermove", 160); // 划够 40px 阈值
     pointer("pointerup", 160);
     await settleLeave();
+    expect(toastNode()).toBeNull();
+  });
+
+  it("警告的隐藏副本直接渲染节点：组件型正文也有字", async () => {
+    const Notice = defineComponent({
+      name: "ToastProbeNotice",
+      setup: () => () => h("span", null, ["网络", h("strong", null, "中断")]),
+    });
+    const { click } = setup({ message: h(Notice), tone: "danger" });
+    await click();
+
+    const alert = document.querySelector(".ef-toast__announcer [role=alert]");
+    expect(alert?.textContent).toContain("网络中断");
+    // 副本是独立挂载的一份：不在可见提示里，不会和正文共用同一个 DOM
+    expect(toastNode()?.contains(alert ?? null)).toBe(false);
+  });
+
+  it("带 message 属性的组件节点仍按正文渲染，不当成选项对象", async () => {
+    const MessageLike = defineComponent({
+      name: "ToastMessageLike",
+      props: { message: { type: String, required: true } },
+      setup: (props) => () => h("span", { class: "message-like" }, props.message),
+    });
+
+    const { click } = setup(h(MessageLike, { message: "组件正文" }));
+    await click();
+
+    const node = document.querySelector(".ef-toast__message .message-like");
+    expect(node?.textContent).toBe("组件正文");
+    // 被当成 options 的话，这句话会变成字符串 "组件正文" 直接渲染，组件本身不出现
+    expect(document.querySelector(".ef-toast__message")?.textContent).toBe("组件正文");
+  });
+
+  it("action.label 为空时不渲染空按钮，但关闭图标仍在", async () => {
+    const { click } = setup({
+      message: "已销毁 1 件物资",
+      action: { label: "", onClick: () => {} },
+    });
+    await click();
+
+    expect(document.querySelector(".ef-toast__action")).toBeNull();
+    expect(document.querySelector(".ef-toast__close")).not.toBeNull();
+  });
+
+  it("F6 聚焦后隐藏播报副本撤下，离开焦点再放回来仍读得出字", async () => {
+    const Notice = defineComponent({
+      name: "ToastProbeNotice2",
+      setup: () => () => h("span", null, ["磁盘", h("strong", null, "已满")]),
+    });
+    const { click } = setup({ message: h(Notice), tone: "warning" });
+    await click();
+
+    const alertOf = () =>
+      document.querySelector(".ef-toast__announcer [role=alert]")?.textContent;
+    expect(alertOf()).toContain("磁盘已满");
+
+    // 键盘进入区域：根节点解除 aria-hidden，隐藏副本要让位
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F6" }));
+    await nextTick();
+    expect(document.querySelector(".ef-toast__announcer")).toBeNull();
+    expect(toastNode()?.getAttribute("aria-hidden")).toBeNull();
+
+    // 焦点离开区域：副本回来，且仍是独立挂载的一份节点
+    (document.activeElement as HTMLElement | null)?.blur();
+    await nextTick();
+    expect(alertOf()).toContain("磁盘已满");
+  });
+
+  it("视口与内容输出 data-expanded / data-behind 钩子", async () => {
+    const { click } = setup("已保存");
+    await click();
+
+    const viewport = document.querySelector<HTMLElement>(".ef-toast__viewport");
+    const content = document.querySelector<HTMLElement>(".ef-toast__content");
+    // 静止的单条：没有展开，也没有“在后面”
+    expect(viewport?.hasAttribute("data-expanded")).toBe(false);
+    expect(content?.hasAttribute("data-expanded")).toBe(false);
+    expect(content?.hasAttribute("data-behind")).toBe(false);
+
+    viewport?.dispatchEvent(new MouseEvent("mouseenter"));
+    await nextTick();
+    expect(viewport?.hasAttribute("data-expanded")).toBe(true);
+    expect(toastNode()?.hasAttribute("data-expanded")).toBe(true);
+    expect(content?.hasAttribute("data-expanded")).toBe(true);
+  });
+
+  it("两个 Provider 的提示 id 不重复，aria-labelledby 各指各的", async () => {
+    const first = setup("第一份");
+    const second = setup("第二份");
+    await first.click();
+    await second.click();
+
+    const nodes = [...document.querySelectorAll<HTMLElement>(".ef-toast")];
+    expect(nodes).toHaveLength(2);
+    const ids = nodes.map((node) => node.dataset.toastId);
+    expect(new Set(ids).size).toBe(2);
+
+    for (const node of nodes) {
+      const labelledBy = node.getAttribute("aria-labelledby");
+      const message = document.getElementById(labelledBy ?? "");
+      expect(message).not.toBeNull();
+      expect(node.contains(message)).toBe(true);
+    }
+  });
+
+  it("max 超过上限时按 3 条封顶", async () => {
+    vi.useFakeTimers();
+    const { click } = setupMany(["一", "二", "三", "四", "五"], {
+      max: 10,
+      duration: 0,
+    });
+    for (let index = 0; index < 5; index += 1) await click(index);
+    await settleLeave();
+
+    const toasts = [...document.querySelectorAll(".ef-toast")];
+    expect(toasts).toHaveLength(3);
+    expect(toasts.map((node) => node.textContent)).toEqual(["三", "四", "五"]);
+
+    // 越靠后的越新；只有最上面那条不是 behind
+    const contents = toasts.map((node) =>
+      node.querySelector<HTMLElement>(".ef-toast__content"),
+    );
+    expect(contents.map((node) => node?.hasAttribute("data-behind"))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it("鼠标焦点不进入键盘展开态，指针移动与离开按参考暂停/恢复", async () => {
+    vi.useFakeTimers();
+    const { click } = setup("已保存", { duration: 2000 });
+    await click();
+
+    const viewport = document.querySelector<HTMLElement>(".ef-toast__viewport");
+    expect(viewport?.hasAttribute("data-expanded")).toBe(false);
+
+    viewport?.dispatchEvent(new MouseEvent("mouseenter"));
+    await nextTick();
+    expect(viewport?.hasAttribute("data-expanded")).toBe(true);
+    vi.advanceTimersByTime(5000);
+    expect(toastNode()).not.toBeNull();
+
+    // 只发 mousemove 也应维持悬停：替换后的新条不能偷偷开始计时
+    viewport?.dispatchEvent(new MouseEvent("mousemove"));
+    vi.advanceTimersByTime(5000);
+    expect(toastNode()).not.toBeNull();
+
+    viewport?.dispatchEvent(new MouseEvent("mouseleave"));
+    vi.advanceTimersByTime(2500);
+    await settleLeave();
+    expect(toastNode()).toBeNull();
+  });
+
+  it("键盘焦点进入区域会暂停计时并展开；焦点移出后继续", async () => {
+    vi.useFakeTimers();
+    const { click } = setup("已保存", { duration: 2000 });
+    await click();
+
+    const toast = toastNode();
+    if (!toast) throw new Error("提示没有渲染出来");
+    const viewport = document.querySelector<HTMLElement>(".ef-toast__viewport");
+
+    // Tab 进入提示本身：模拟键盘来源
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    toast.focus();
+    await nextTick();
+    expect(viewport?.hasAttribute("data-expanded")).toBe(true);
+
+    vi.advanceTimersByTime(5000);
+    expect(toastNode()).not.toBeNull();
+
+    (document.activeElement as HTMLElement | null)?.blur();
+    vi.advanceTimersByTime(2500);
+    await settleLeave();
+    expect(toastNode()).toBeNull();
+  });
+
+  it("划出阈值后回退 10px 视为反悔，松手不收起", async () => {
+    vi.useFakeTimers();
+    const { click } = setup({ message: "连接已断开", tone: "warning", duration: 0 });
+    await click();
+
+    const toast = toastNode();
+    if (!toast) throw new Error("提示没有渲染出来");
+    const pointer = (type: string, x: number) =>
+      toast.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: 100,
+          button: 0,
+        }),
+      );
+
+    pointer("pointerdown", 100);
+    pointer("pointermove", 104); // 第一次移动重新起算
+    pointer("pointermove", 164); // 划出 60px，越过阈值
+    await nextTick();
+    expect(toast.getAttribute("data-swipe-direction")).toBe("right");
+
+    pointer("pointermove", 145); // 回退 19px（松手时仍有 41px），已经算反悔
+    pointer("pointerup", 145);
+    await settleLeave();
+
+    expect(toastNode()).not.toBeNull();
+    expect(toast.style.transform).toBe("none");
+    expect(toast.hasAttribute("data-swipe-direction")).toBe(false);
+  });
+
+  it("F6 后焦点守卫补齐 Tab 链：转到末尾守卫回到原触发点", async () => {
+    vi.useFakeTimers();
+    const { wrapper, click } = setupMany(["第一条"], { duration: 0 });
+    const trigger = wrapper.findAll("button")[0];
+    if (!trigger) throw new Error("没有触发按钮");
+    trigger.element.focus();
+    await click(0);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F6" }));
+    await nextTick();
+
+    const guard = document.querySelector<HTMLElement>('[data-ef-toast-guard="end"]');
+    expect(guard).not.toBeNull();
+    guard?.focus();
+    await nextTick();
+
+    expect(document.activeElement).toBe(trigger.element);
+  });
+
+  it("max 调小时立刻裁掉多出来的旧条", async () => {
+    vi.useFakeTimers();
+    const { wrapper, click } = setupMany(["一", "二", "三"], {
+      max: 3,
+      duration: 0,
+    });
+    for (let index = 0; index < 3; index += 1) await click(index);
+    await settleLeave();
+    expect(document.querySelectorAll(".ef-toast")).toHaveLength(3);
+
+    await wrapper.setProps({ max: 1 });
+    await settleLeave();
+    expect(document.querySelectorAll(".ef-toast")).toHaveLength(1);
+    expect(toastNode()?.textContent).toContain("三");
+  });
+
+  it("max 给非有限数时按默认 1 条处理", async () => {
+    vi.useFakeTimers();
+    const { click } = setupMany(["一", "二"], {
+      max: Number.NaN,
+      duration: 0,
+    });
+    await click(0);
+    await click(1);
+    await settleLeave();
+
+    const toasts = [...document.querySelectorAll(".ef-toast")];
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.textContent).toContain("二");
+  });
+
+  it("Provider 暴露 toast / dismiss，原生自定义元素也能直接调用", async () => {
+    const wrapper = mount(ToastProvider, { attachTo: document.body });
+    wrappers.push(wrapper);
+
+    // defineExpose 会挂到 wrapper.vm；defineCustomElement 再把它们镜像到元素上
+    const exposed = wrapper.vm as unknown as {
+      toast: (input: ToastInput) => string;
+      dismiss: (id?: string) => void;
+    };
+    expect(typeof exposed.toast).toBe("function");
+    expect(typeof exposed.dismiss).toBe("function");
+
+    const id = exposed.toast("原生用法");
+    await nextTick();
+    expect(toastNode()?.textContent).toContain("原生用法");
+
+    exposed.dismiss(id);
+    await nextTick();
     expect(toastNode()).toBeNull();
   });
 

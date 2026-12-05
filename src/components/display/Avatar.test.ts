@@ -47,6 +47,52 @@ describe("Avatar", () => {
     expect(wrapper.attributes("data-selected")).toBe("");
   });
 
+  it("src 传 null：等同没有图，显示首字而不是空图", () => {
+    const wrapper = mount(Avatar, {
+      props: { name: "陈知远", src: null },
+    });
+    expect(wrapper.find("img").exists()).toBe(false);
+    expect(wrapper.find(".ef-avatar__fallback").exists()).toBe(true);
+    expect(wrapper.text()).toContain("陈");
+  });
+
+  it("外部 role / aria-label 不会改掉图片语义，其余原生属性照旧透传", () => {
+    const wrapper = mount(Avatar, {
+      props: { name: "陈知远" },
+      attrs: {
+        role: "button",
+        "aria-label": "外部名称",
+        title: "标题",
+        "data-testid": "avatar",
+      },
+    });
+    expect(wrapper.attributes("role")).toBe("img");
+    expect(wrapper.attributes("aria-label")).toBe("陈知远");
+    expect(wrapper.attributes("title")).toBe("标题");
+    expect(wrapper.attributes("data-testid")).toBe("avatar");
+  });
+
+  it("装饰头像不会被外部 aria-hidden / role 重新暴露", () => {
+    const wrapper = mount(Avatar, {
+      props: { name: "陈知远", alt: "" },
+      attrs: { "aria-hidden": "false", role: "listitem", "aria-label": "外部名称" },
+    });
+    expect(wrapper.attributes("aria-hidden")).toBe("true");
+    expect(wrapper.attributes("role")).toBeUndefined();
+    expect(wrapper.attributes("aria-label")).toBeUndefined();
+  });
+
+  it("外部 class / style 仍和内置类合并", () => {
+    const wrapper = mount(Avatar, {
+      props: { name: "林澈" },
+      attrs: { class: "size-24", style: "opacity: 0.5" },
+    });
+    expect(wrapper.classes()).toEqual(
+      expect.arrayContaining(["ef-avatar", "size-24"]),
+    );
+    expect(wrapper.attributes("style")).toContain("opacity");
+  });
+
   it("子元素代替首字", () => {
     const wrapper = mount(Avatar, {
       props: { name: "访客" },

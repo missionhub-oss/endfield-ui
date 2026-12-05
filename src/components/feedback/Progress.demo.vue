@@ -21,7 +21,7 @@ const run = ref(0);
 
     <section>
       <h3>从空到满</h3>
-      <div class="stack">
+      <div class="stack stack--tight">
         <Progress
           v-for="value in [0, 8, 50, 92, 100]"
           :key="value"
@@ -69,7 +69,7 @@ const run = ref(0);
 
     <section>
       <h3>入场充填</h3>
-      <div class="stack">
+      <div class="stack stack--tight">
         <Progress :key="run" :value="72" animate show-value class="full" aria-label="同步进度" />
         <div><Button variant="light" size="sm" @click="run += 1">重播</Button></div>
       </div>
@@ -88,6 +88,8 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .stack { display: grid; gap: 1.5rem; max-width: 28rem; }
+/* “从空到满”和“入场充填”在参考故事里是 gap-4（16px），比其余组紧一档 */
+.stack--tight { gap: 1rem; }
 .full { width: 100%; }
 .fraction { color: var(--ef-ink-secondary); font-weight: 400; }
 </style>

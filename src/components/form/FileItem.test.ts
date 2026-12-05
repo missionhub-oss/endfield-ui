@@ -2,9 +2,10 @@
  * FileItem 的行为测试：扩展名、大小、四种状态、移除与重试、链接、as 路由属性。
  */
 import { mount } from "@vue/test-utils";
-import { defineComponent, h } from "vue";
+import { defineComponent, defineCustomElement, h, nextTick } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import FileItem from "./FileItem.vue";
+import { withHostBridge } from "../../web-host";
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -194,5 +195,91 @@ describe("FileItem", () => {
   it("大文件按 MB 显示", () => {
     const wrapper = mount(FileItem, { props: { name: "a.pdf", size: 2.1 * MB } });
     expect(wrapper.find("[data-meta]").text()).toBe("2.1 MB");
+  });
+
+  it("error 但没给说明（也没有 #error）：错误行里没有内容，:has(:empty) 才收得掉", () => {
+    const wrapper = mount(FileItem, {
+      props: { name: "a.pdf", status: "error" },
+    });
+    // 样式层的 :has 依赖这一句为空；DOM 里锁住这个前提
+    expect(wrapper.find(".ef-file-item__error").exists()).toBe(true);
+    expect(wrapper.find(".ef-file-item__error-text").text()).toBe("");
+  });
+
+  it("as 用字符串 'a' 时按链接渲染，href 照常落到链接上", () => {
+    const wrapper = mount(FileItem, {
+      props: { name: "a.pdf", as: "a", href: "/files/a.pdf" },
+    });
+    const link = wrapper.get("a.ef-file-item__link");
+    expect(link.attributes("href")).toBe("/files/a.pdf");
+    expect(link.text()).toBe("a.pdf");
+  });
+
+  it("aria-current-value 交给路由链接，不留在行根", () => {
+    const wrapper = mount(FileItem, {
+      props: { name: "a.pdf", as: RouterLink },
+      attrs: { to: "/archive/a.pdf", "aria-current-value": "page" },
+    });
+    expect(wrapper.attributes("aria-current-value")).toBeUndefined();
+    expect(wrapper.find("[data-router-link]").exists()).toBe(true);
+  });
+
+  it("原生自定义元素：status 属性进到真实那一行的 data-status", async () => {
+    if (typeof customElements === "undefined") return;
+    const tag = "ef-file-item-test";
+    if (!customElements.get(tag)) {
+      customElements.define(
+        tag,
+        withHostBridge(defineCustomElement(FileItem, { shadowRoot: false })),
+      );
+    }
+    const element = document.createElement(tag);
+    element.setAttribute("name", "a.pdf");
+    element.setAttribute("status", "error");
+    element.setAttribute("error", "网络断了。");
+    document.body.append(element);
+    await nextTick();
+    await nextTick();
+
+    const row = element.querySelector(".ef-file-item");
+    expect(row).not.toBeNull();
+    expect(row!.getAttribute("data-status")).toBe("error");
+    expect(element.querySelector(".ef-file-item__error-text")!.textContent).toContain(
+      "网络断了。",
+    );
+    element.remove();
+  });
+
+  it("真实 RouterLink：to 对象、replace、aria-current-value 都交给路由", async () => {
+    /*
+     * 用真实的 vue-router 走一遍：to 对象要变成地址，replace 不进历史，
+     * aria-current-value 由 RouterLink 自己决定当前页的 aria-current。
+     */
+    const { createMemoryHistory, createRouter, RouterLink } = await import("vue-router");
+    const Page = defineComponent({ render: () => null });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/files/:id", name: "file", component: Page },
+        { path: "/archive/:id", component: Page },
+      ],
+    });
+    await router.push("/files/a.pdf");
+    await router.isReady();
+
+    const wrapper = mount(FileItem, {
+      props: { name: "a.pdf", as: RouterLink, replace: true },
+      attrs: {
+        to: { name: "file", params: { id: "a.pdf" } },
+        "aria-current-value": "page",
+      },
+      global: { plugins: [router] },
+    });
+    const link = wrapper.get("a.ef-file-item__link");
+    expect(link.attributes("href")).toBe("/files/a.pdf");
+    // 当前页的链接由 RouterLink 输出 aria-current；它得真的收到这个参数
+    expect(link.attributes("aria-current")).toBe("page");
+    // replace 是 RouterLink 的 prop：行根上不该再留一份
+    expect(wrapper.attributes("replace")).toBeUndefined();
   });
 });

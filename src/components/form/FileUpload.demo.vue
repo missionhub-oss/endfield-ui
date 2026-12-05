@@ -293,6 +293,6 @@ h3 {
   padding: 0;
   list-style: none;
 }
-.form { display: grid; gap: 1rem; }
+.form { display: grid; gap: 1.25rem; }
 .form__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
 </style>

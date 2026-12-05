@@ -88,12 +88,14 @@ function markDone() {
           :on-close="guardClose"
         >
           <template #trigger><Button variant="light">打开阶段记录</Button></template>
-          <p>这里的“关闭”包在 DialogClose 里，会先走 AnimatedDialog 的 onClose。</p>
-          <div class="actions">
-            <Button size="sm" @click="markDone">标记已完成</Button>
-            <DialogClose><Button size="sm">关闭</Button></DialogClose>
+          <div class="body">
+            <p>这里的“关闭”包在 DialogClose 里，会先走 AnimatedDialog 的 onClose。</p>
+            <div class="actions">
+              <Button size="sm" @click="markDone">标记已完成</Button>
+              <DialogClose><Button size="sm">关闭</Button></DialogClose>
+            </div>
+            <p v-if="note" class="note">{{ note }}</p>
           </div>
-          <p v-if="note" class="note">{{ note }}</p>
         </AnimatedDialog>
       </div>
     </section>
@@ -111,6 +113,8 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+/* AnimatedDialog 的正文本身不带内边距，示例自己补 24px，和参考 story 一致 */
+.body { padding: 1.5rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block: 1rem; }
 .note { color: var(--ef-ink-secondary); }
 </style>

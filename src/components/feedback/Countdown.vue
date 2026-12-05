@@ -25,12 +25,22 @@ export interface CountdownOwnProps {
 }
 
 export interface CountdownAttrs extends HTMLAttributes {
-  /** 原生 data-* 属性透传到根节点。 */
+  /** 原生 data-* 属性透传到根节点；data-state 以组件内部状态为准，传了也不生效。 */
   [key: `data-${string}`]: unknown;
+}
+
+/*
+ * 事件单独成层：参考的 CountdownProps 直接带 onExpire。
+ * 只进类型、不进运行时声明，@expire 仍由 emits 接管，监听器不会多挂一份。
+ */
+export interface CountdownEvents {
+  /** 到期的那一刻调用一次；挂载时就已过期则不调用。 */
+  onExpire?: () => void;
 }
 
 export interface CountdownProps
   extends CountdownOwnProps,
+    /* @vue-ignore */ CountdownEvents,
     /* @vue-ignore */ CountdownAttrs {}
 </script>
 
@@ -51,6 +61,9 @@ export interface CountdownProps
  * 不会每秒播报——读屏拿到的是静态的截止时间，走到这里时才读当前剩余。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+
+/* 透传属性先落到根上，再写组件自己的 data-state / class，顺序和参考的 {...props} 后置一致 */
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(defineProps<CountdownProps>(), {
   urgentWithin: 86_400_000,
@@ -124,7 +137,11 @@ watch(
     }
     previousState = next;
   },
-  { immediate: true },
+  /*
+   * post：等 DOM patch 完再通知，@expire 里读 data-state 已经是 expired。
+   * immediate 首次仍在 setup 里同步执行，只记初态；挂载即过期照旧不触发。
+   */
+  { immediate: true, flush: "post" },
 );
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -149,6 +166,7 @@ const localDeadline = computed(() => new Date(target.value).toLocaleString());
 
 <template>
   <span
+    v-bind="$attrs"
     :data-state="state"
     :class="['ef-countdown', `ef-countdown--${size}`]"
   >
@@ -184,7 +202,11 @@ const localDeadline = computed(() => new Date(target.value).toLocaleString());
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-.ef-countdown {
+/*
+ * 默认规则全部放进 :where()，特异性降到 0：
+ * 使用方 class="h-10 px-6 hidden" 能像参考的 className 一样覆盖尺寸、内边距和显示方式。
+ */
+:where(.ef-countdown) {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -197,14 +219,14 @@ const localDeadline = computed(() => new Date(target.value).toLocaleString());
   @include tabular;
 }
 
-.ef-countdown--sm {
+:where(.ef-countdown--sm) {
   height: 1.25rem;
   gap: 0.25rem;
   padding-inline: 0.5rem;
   font-size: var(--ef-text-xs);
 }
 
-.ef-countdown--md {
+:where(.ef-countdown--md) {
   height: 1.75rem;
   gap: 0.375rem;
   padding-inline: 0.75rem;
@@ -214,18 +236,19 @@ const localDeadline = computed(() => new Date(target.value).toLocaleString());
 /*
  * 状态色用文字档的语义令牌作底、ink-inverse 作字：两个主题下都 ≥ 4.5:1。
  * 角色色里的 alert 红作底时，墨字白字都不够。
+ * 同样用 :where()：使用方按参考习惯传 bg-* 时能替换状态底色。
  */
-.ef-countdown[data-state="ample"] {
+:where(.ef-countdown[data-state="ample"]) {
   background: var(--ef-success);
   color: var(--ef-ink-inverse);
 }
 
-.ef-countdown[data-state="urgent"] {
+:where(.ef-countdown[data-state="urgent"]) {
   background: var(--ef-danger);
   color: var(--ef-ink-inverse);
 }
 
-.ef-countdown[data-state="expired"] {
+:where(.ef-countdown[data-state="expired"]) {
   background: var(--ef-surface-muted);
   color: var(--ef-ink-secondary);
 }
@@ -243,5 +266,15 @@ const localDeadline = computed(() => new Date(target.value).toLocaleString());
     border-width: 2px;
     font-weight: 700;
   }
+}
+</style>
+
+<style lang="scss">
+/*
+ * 原生入口的宿主盒：<ef-countdown> 默认继承行高 1.5，sm 胶囊会被撑到 24px。
+ * 只写元素选择器（特异性 0,0,1），使用方 class 永远盖得住；Vue 入口没有这个标签，不受影响。
+ */
+ef-countdown {
+  line-height: 1;
 }
 </style>

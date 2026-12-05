@@ -16,7 +16,19 @@ import Button from "../action/Button.vue";
 import IconButton from "../action/IconButton.vue";
 import DropdownMenu from "../overlay/DropdownMenu.vue";
 import DropdownMenuItem from "../overlay/DropdownMenuItem.vue";
-import { Menu } from "../../icons/Menu";
+import { createIcon } from "../../icons/create-icon";
+
+/*
+ * “更多”：三个小方块，和参考故事的 MoreIcon 同一画法。
+ * 演示用来验证标题带右侧的图标按钮，不新增组件内部的图标依赖。
+ */
+const MoreIcon = createIcon("MoreIcon", () =>
+  h("path", {
+    d: "M4 10.5h3v3H4zM10.5 10.5h3v3h-3zM17 10.5h3v3h-3z",
+    fill: "currentColor",
+    stroke: "none",
+  }),
+);
 
 const rows = [
   ["采样点", "128"],
@@ -28,8 +40,21 @@ const rows = [
 const unreadOnly = ref(true);
 const showCount = ref(true);
 
-/* extra 可以直接传节点，对应参考里的 ReactNode 用法 */
-const count = h("span", { class: "tech" }, "04");
+/*
+ * 第一处 extra 直接传节点，对应参考里的 ReactNode 用法。
+ * 节点在 setup 里创建，拿不到本文件 scoped 的 .tech；字号字族写进 style，
+ * 和第四处模板插槽里的 04 保持同一种 tech 字体。
+ */
+const count = h(
+  "span",
+  {
+    style: {
+      fontFamily: "var(--ef-font-tech)",
+      fontVariantNumeric: "tabular-nums",
+    },
+  },
+  "04",
+);
 </script>
 
 <template>
@@ -42,6 +67,24 @@ const count = h("span", { class: "tech" }, "04");
           <PanelRow v-for="[label, value] in rows" :key="label" :label="label">
             {{ value }}
           </PanelRow>
+        </PanelRows>
+      </Panel>
+    </section>
+
+    <section>
+      <h3>标签插槽与无内边距的行</h3>
+      <Panel class="card">
+        <PanelHeader variant="line">
+          属性明细
+          <template #extra><Tag size="sm" variant="outline">草稿</Tag></template>
+        </PanelHeader>
+        <PanelRows class="bleed">
+          <PanelRow>
+            <template #label><span class="label-mark">采样点</span></template>
+            497
+          </PanelRow>
+          <PanelRow label="已完成">96</PanelRow>
+          <PanelRow label="最近更新">2026.10.08</PanelRow>
         </PanelRows>
       </Panel>
     </section>
@@ -77,7 +120,7 @@ const count = h("span", { class: "tech" }, "04");
             <DropdownMenu align="end">
               <template #trigger>
                 <IconButton size="sm" aria-label="更多操作">
-                  <Menu />
+                  <MoreIcon />
                 </IconButton>
               </template>
               <DropdownMenuItem>重新测绘</DropdownMenuItem>
@@ -157,5 +200,13 @@ h3 {
 .tech {
   font-family: var(--ef-font-tech);
   font-variant-numeric: tabular-nums;
+}
+/* 标签插槽里的自定义节点，验证 #label 优先于 label 属性 */
+.label-mark {
+  border-bottom: 1px dashed var(--ef-line);
+}
+/* PanelRows 的默认左右内边距由 :where 给出，单个 class 就能清零 */
+.bleed {
+  padding-inline: 0;
 }
 </style>

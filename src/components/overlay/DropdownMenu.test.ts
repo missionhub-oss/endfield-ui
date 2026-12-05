@@ -124,7 +124,10 @@ describe("DropdownMenu", () => {
 
     expect(checked.value).toBe(true);
     expect(menu()).not.toBeNull();
-    expect(document.querySelector(".ef-menu-item__check-box[data-checked]")).not.toBeNull();
+    /* data-checked 挂在根与定位盒上，内层方格不再重复（参考也是两份） */
+    expect(item?.hasAttribute("data-checked")).toBe(true);
+    expect(item?.querySelector(".ef-menu-item__check[data-checked]")).not.toBeNull();
+    expect(item?.querySelector(".ef-menu-item__check-box[data-checked]")).toBeNull();
   });
 
   it("方向键走到禁用复选项，再继续走到下一项", async () => {

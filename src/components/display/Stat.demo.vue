@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /*
  * Stat 演示：默认、增量（升/降/无）、并排时让一个更大、放进滚动数字、
- * 窄容器里不溢出。数据虚构。
+ * 只用微标插槽、空字符串占位、窄容器里不溢出。数据虚构。
  */
 import RollingNumber from "./RollingNumber.vue";
 import Stat from "./Stat.vue";
@@ -51,6 +51,16 @@ import Stat from "./Stat.vue";
         <Stat label="深度" unit="m">
           <template #value><RollingNumber :value="42.5" /></template>
         </Stat>
+      </div>
+    </section>
+
+    <section>
+      <h3>只用插槽 / 空字符串占位</h3>
+      <div class="row">
+        <Stat value="0">
+          <template #label>SLOT LABEL</template>
+        </Stat>
+        <Stat label="STANDBY" value="—" unit="" delta="" />
       </div>
     </section>
 

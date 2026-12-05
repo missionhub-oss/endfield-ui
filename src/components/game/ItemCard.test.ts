@@ -1,12 +1,20 @@
 /*
  * ItemCard 行为测试：名称/稀有度、选择按钮、禁用原因、链接、
  * 库存数量与外置名称、缺图回退、空 kind、根节点结构、角标空盒、
- * data-ef-game-images 开关与 as 路由链接。
+ * data-ef-game-images 开关、as 路由链接、动态 #image、交互根 ARIA、
+ * 数值字符串归一、图片失败恢复、函数式 props 与原生布尔属性。
  */
 import { mount } from "@vue/test-utils";
-import { defineComponent, h } from "vue";
+import {
+  defineComponent,
+  defineCustomElement,
+  h,
+  nextTick,
+  ref,
+} from "vue";
 import { describe, expect, it, vi } from "vitest";
 import ItemCard, { type ItemCardLinkProps } from "./ItemCard.vue";
+import type { ItemIconImageProps } from "./ItemIcon.vue";
 
 const base = {
   kind: "item" as const,
@@ -239,5 +247,298 @@ describe("ItemCard", () => {
     expect(wrapper.get(".custom-image").attributes("data-src")).toBe(
       "/prism.webp",
     );
+  });
+
+  it("动态增删 #image 时适配器立即启用或退出", async () => {
+    const showImage = ref(false);
+    const Host = defineComponent({
+      setup() {
+        return () =>
+          h(
+            ItemCard,
+            { ...base },
+            showImage.value
+              ? {
+                  image: ({ src }: { src: string }) =>
+                    h("span", { class: "custom-image", "data-src": src }),
+                }
+              : {},
+          );
+      },
+    });
+    const wrapper = mount(Host);
+    expect(wrapper.find(".custom-image").exists()).toBe(false);
+    expect(wrapper.get("img").attributes("src")).toBe("/prism.webp");
+
+    showImage.value = true;
+    await nextTick();
+    expect(wrapper.get(".custom-image").attributes("data-src")).toBe(
+      "/prism.webp",
+    );
+    expect(wrapper.find("img").exists()).toBe(false);
+
+    showImage.value = false;
+    await nextTick();
+    expect(wrapper.find(".custom-image").exists()).toBe(false);
+    expect(wrapper.get("img").attributes("src")).toBe("/prism.webp");
+  });
+
+  it("交互卡的 id、ARIA、hidden、tabindex 落在焦点根，卡面只留 class/style/data", () => {
+    const wrapper = mount(ItemCard, {
+      props: { ...base, action: { onSelect: () => {} } },
+      attrs: {
+        id: "card-1",
+        "aria-describedby": "card-desc",
+        hidden: true,
+        tabindex: 0,
+        class: "outer-class",
+        "data-testid": "card",
+        style: "width: 80px",
+      },
+    });
+    const button = wrapper.get("button");
+    expect(button.attributes("id")).toBe("card-1");
+    expect(button.attributes("aria-describedby")).toBe("card-desc");
+    expect(button.attributes("hidden")).toBeDefined();
+    expect(button.attributes("tabindex")).toBe("0");
+    expect(button.classes()).not.toContain("outer-class");
+    expect(button.attributes("data-testid")).toBeUndefined();
+
+    const card = wrapper.get(".ef-item-card");
+    expect(card.classes()).toContain("outer-class");
+    expect(card.attributes("data-testid")).toBe("card");
+    expect(card.attributes("id")).toBeUndefined();
+    expect(card.attributes("aria-describedby")).toBeUndefined();
+    expect(card.attributes("style")).toContain("width: 80px");
+  });
+
+  it("链接的 aria-current 与 id 落在链接根，不落到卡面", () => {
+    const wrapper = mount(ItemCard, {
+      props: { ...base, href: "/entries/协议棱柱组" },
+      attrs: { "aria-current": "page", id: "card-link" },
+    });
+    const link = wrapper.get("a");
+    expect(link.attributes("aria-current")).toBe("page");
+    expect(link.attributes("id")).toBe("card-link");
+    expect(wrapper.get(".ef-item-card").attributes("aria-current")).toBeUndefined();
+    expect(wrapper.get(".ef-item-card").attributes("id")).toBeUndefined();
+  });
+
+  it("原生入口把 rarity/count 字符串归一成数值", () => {
+    const wrapper = mount(ItemCard, {
+      props: {
+        ...base,
+        rarity: "5" as unknown as number,
+        variant: "inventory",
+        count: "12000" as unknown as number,
+      },
+    });
+    expect(wrapper.get(".ef-item-card").attributes("data-rarity")).toBe("5");
+    expect(wrapper.get(".ef-item-card-count").text()).toBe("12000");
+
+    const slotWrapper = mount(ItemCard, {
+      props: {
+        ...base,
+        variant: "inventory",
+        count: "12000" as unknown as number,
+      },
+      slots: {
+        count: ({ count }: { count: number }) => `${typeof count}:${count}`,
+      },
+    });
+    expect(slotWrapper.get(".ef-item-card-count").text()).toBe("number:12000");
+  });
+
+  it("主图加载失败显示 NO IMAGE，换地址后恢复", async () => {
+    const wrapper = mount(ItemCard, { props: base });
+    await wrapper.get("img").trigger("error");
+    expect(wrapper.text()).toContain("NO IMAGE");
+
+    await wrapper.setProps({ imageUrl: "/prism-recovered.webp" });
+    expect(wrapper.text()).not.toContain("NO IMAGE");
+    expect(wrapper.get("img").attributes("src")).toBe(
+      "/prism-recovered.webp",
+    );
+  });
+
+  it("renderImage 逐层接管图片，主图仍按 imageUrl 覆盖 iconUrl", () => {
+    const renderImage = vi.fn(({ src, alt }: ItemIconImageProps) =>
+      h("img", { src, alt, class: "rendered-image" }),
+    );
+    const wrapper = mount(ItemCard, {
+      props: {
+        ...base,
+        icon: { iconUrl: "/old.webp", iconBgUrl: "/plate.webp" },
+        renderImage,
+      },
+    });
+    expect(renderImage).toHaveBeenCalledWith(
+      expect.objectContaining({ src: "/plate.webp", alt: "" }),
+    );
+    expect(renderImage).toHaveBeenCalledWith(
+      expect.objectContaining({ src: "/prism.webp", alt: "协议棱柱组" }),
+    );
+    /* 背景层与主体层都由适配器接管，主体图是 imageUrl 而不是 icon.iconUrl */
+    const sources = wrapper
+      .findAll(".rendered-image")
+      .map((image) => image.attributes("src"));
+    expect(sources).toContain("/plate.webp");
+    expect(sources).toContain("/prism.webp");
+    expect(sources).not.toContain("/old.webp");
+  });
+
+  it("badges / fallback 也接受函数式 props，槽位优先", () => {
+    const withBadges = mount(ItemCard, {
+      props: {
+        ...base,
+        badges: h("span", { class: "prop-badge" }, "精选"),
+      },
+    });
+    expect(withBadges.get(".prop-badge").text()).toBe("精选");
+
+    const slotWins = mount(ItemCard, {
+      props: {
+        ...base,
+        badges: h("span", { class: "prop-badge" }, "精选"),
+      },
+      slots: {
+        badges: () => h("span", { class: "slot-badge" }, "活动"),
+      },
+    });
+    expect(slotWins.find(".prop-badge").exists()).toBe(false);
+    expect(slotWins.get(".slot-badge").text()).toBe("活动");
+
+    const fallback = mount(ItemCard, {
+      props: {
+        ...base,
+        imageUrl: "",
+        fallback: h("span", { class: "prop-fallback" }, "待补图"),
+      },
+    });
+    expect(fallback.get(".prop-fallback").text()).toBe("待补图");
+  });
+
+  it("fallback=null 抑制默认 NO IMAGE，自定义 fallback 与函数式 props 生效", () => {
+    const suppressed = mount(ItemCard, {
+      props: { ...base, imageUrl: "", fallback: null },
+    });
+    expect(suppressed.text()).not.toContain("NO IMAGE");
+    expect(suppressed.find(".ef-item-card-fallback").exists()).toBe(false);
+
+    const custom = mount(ItemCard, {
+      props: { ...base, imageUrl: "" },
+      slots: {
+        fallback: () => h("span", { class: "custom-fallback" }, "缺图"),
+      },
+    });
+    expect(custom.get(".custom-fallback").text()).toBe("缺图");
+
+    const rendered = mount(ItemCard, {
+      props: {
+        ...base,
+        variant: "inventory",
+        count: 12000,
+        renderName: (name: string) =>
+          h("strong", { class: "rendered-name" }, name),
+        renderCount: (count: number) => `#${count}`,
+      },
+    });
+    expect(rendered.get(".rendered-name").text()).toBe("协议棱柱组");
+    expect(rendered.get(".ef-item-card-count").text()).toBe("#12000");
+  });
+
+  it("className 与 class 合并到卡面", () => {
+    const wrapper = mount(ItemCard, {
+      props: { ...base, className: "migrated" },
+      attrs: { class: "extra-class" },
+    });
+    const classes = wrapper.get(".ef-item-card").classes();
+    expect(classes).toContain("ef-item-card");
+    expect(classes).toContain("migrated");
+    expect(classes).toContain("extra-class");
+  });
+
+  it('原生 show-name="false" 也隐藏名称，而不是被当成真值', async () => {
+    const tag = "ef-item-card-test-showname";
+    if (!customElements.get(tag)) {
+      customElements.define(
+        tag,
+        defineCustomElement(ItemCard, { shadowRoot: false }),
+      );
+    }
+
+    const host = document.createElement(tag);
+    host.setAttribute("kind", "item");
+    host.setAttribute("name", "不显示名称");
+    host.setAttribute("image-url", "/native.webp");
+    host.setAttribute("show-name", "false");
+    document.body.append(host);
+    await nextTick();
+
+    expect(host.querySelector(".ef-item-card-name")?.textContent).toBe("\u00a0");
+    expect(host.textContent).not.toContain("不显示名称");
+
+    host.remove();
+    await nextTick();
+  });
+
+  it("原生入口的 renderImage property 也能接管图片层", async () => {
+    const tag = "ef-item-card-test-render-image";
+    if (!customElements.get(tag)) {
+      customElements.define(
+        tag,
+        defineCustomElement(ItemCard, { shadowRoot: false }),
+      );
+    }
+
+    const host = document.createElement(tag) as HTMLElement & {
+      renderImage?: (props: ItemIconImageProps) => unknown;
+    };
+    host.setAttribute("kind", "item");
+    host.setAttribute("name", "原生适配器");
+    host.setAttribute("image-url", "/native.webp");
+    host.setAttribute("rarity", "4");
+    host.renderImage = ({ src, alt }: ItemIconImageProps) =>
+      h("img", { src, alt, class: "native-rendered" });
+    document.body.append(host);
+    await nextTick();
+    await nextTick();
+
+    const image = host.querySelector(".native-rendered");
+    expect(image?.getAttribute("src")).toBe("/native.webp");
+    expect(image?.getAttribute("alt")).toBe("原生适配器");
+
+    host.remove();
+    await nextTick();
+  });
+
+  it("原生自定义元素读取 rarity/count 属性", async () => {
+    const tag = "ef-item-card-test-native";
+    if (!customElements.get(tag)) {
+      customElements.define(
+        tag,
+        defineCustomElement(ItemCard, { shadowRoot: false }),
+      );
+    }
+
+    const host = document.createElement(tag);
+    host.setAttribute("kind", "item");
+    host.setAttribute("name", "原生卡");
+    host.setAttribute("image-url", "/native.webp");
+    host.setAttribute("rarity", "4");
+    host.setAttribute("variant", "inventory");
+    host.setAttribute("count", "12000");
+    document.body.append(host);
+    await nextTick();
+
+    expect(host.querySelector(".ef-item-card")?.getAttribute("data-rarity")).toBe(
+      "4",
+    );
+    expect(host.querySelector(".ef-item-card-count")?.textContent).toContain(
+      "12000",
+    );
+
+    host.remove();
+    await nextTick();
   });
 });

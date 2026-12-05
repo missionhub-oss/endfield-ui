@@ -66,7 +66,7 @@ export type CalendarProps = CalendarBaseProps & {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from "vue";
+import { computed, nextTick, onUpdated, ref, useId, watch } from "vue";
 import { ChevronLeft } from "../../icons/ChevronLeft";
 import { ChevronRight } from "../../icons/ChevronRight";
 import {
@@ -186,35 +186,38 @@ watch(
  */
 const turned = { month: month.value, until: 0, length: 0 };
 
-watch(
-  month,
-  (next) => {
-    if (turned.month === next) return;
-    const forward = next > turned.month;
-    turned.month = next;
-    const grid = gridRef.value;
-    if (!grid) return;
+/*
+ * 方向属性要在新月份的 DOM 落地后、绘制前写好。参考用 useLayoutEffect。
+ * Vue 的 post 队列（flush:"post" 的 watcher、onUpdated）都在补丁之后、同一个
+ * 微任务里跑完，两者相位相同；挂在 onUpdated 上是为了让这段跟着组件自己的
+ * DOM 更新走，不再依赖一个额外 watcher 在同批后置回调里的先后顺序。
+ */
+onUpdated(() => {
+  const next = month.value;
+  if (turned.month === next) return;
+  const forward = next > turned.month;
+  turned.month = next;
+  const grid = gridRef.value;
+  if (!grid) return;
 
-    const now = performance.now();
-    delete grid.dataset.turn;
-    // 上一次的还没播完又翻了（按住 PageDown、连点翻月钮）：这一次不播，直接换
-    if (now < turned.until) {
-      turned.until = now + turned.length;
-      return;
-    }
-    // 先让上一次的撤干净：同一个方向连着翻，标记没变也要重播
-    void grid.offsetWidth;
-    grid.dataset.turn = forward ? "next" : "previous";
-    // 多久算“还没播完”：问刚起的这一个动画，不另抄一份时长
-    const running =
-      typeof grid.getAnimations === "function"
-        ? grid.getAnimations()[0]
-        : undefined;
-    turned.length = Number(running?.effect?.getComputedTiming().endTime ?? 0);
+  const now = performance.now();
+  delete grid.dataset.turn;
+  // 上一次的还没播完又翻了（按住 PageDown、连点翻月钮）：这一次不播，直接换
+  if (now < turned.until) {
     turned.until = now + turned.length;
-  },
-  { flush: "post" },
-);
+    return;
+  }
+  // 先让上一次的撤干净：同一个方向连着翻，标记没变也要重播
+  void grid.offsetWidth;
+  grid.dataset.turn = forward ? "next" : "previous";
+  // 多久算“还没播完”：问刚起的这一个动画，不另抄一份时长
+  const running =
+    typeof grid.getAnimations === "function"
+      ? grid.getAnimations()[0]
+      : undefined;
+  turned.length = Number(running?.effect?.getComputedTiming().endTime ?? 0);
+  turned.until = now + turned.length;
+});
 
 const weeks = computed(() => monthGrid(month.value, props.weekStartsOn));
 const weekdayRow = computed(() => weeks.value[0] ?? []);
@@ -374,6 +377,8 @@ const anchorNote = computed(() => {
         :aria-label="previousLabel"
         :disabled="previousDisabled"
         class="ef-calendar__nav"
+        data-variant="plain"
+        data-size="sm"
         @click="turn(-1)"
       >
         <ChevronLeft />
@@ -386,6 +391,8 @@ const anchorNote = computed(() => {
         :aria-label="nextLabel"
         :disabled="nextDisabled"
         class="ef-calendar__nav"
+        data-variant="plain"
+        data-size="sm"
         @click="turn(1)"
       >
         <ChevronRight />
@@ -490,7 +497,8 @@ const anchorNote = computed(() => {
 }
 
 /* 翻月钮：和 IconButton 的 plain / sm 同一套画法；这里直接画，
-   因为按钮必须有 aria-label，不能靠外层包一个没有名字的图标钮 */
+   因为按钮必须有 aria-label，不能靠外层包一个没有名字的图标钮。
+   data-variant / data-size 是参考 IconButton 的公开钩子，宿主按它们做覆盖时要能选中 */
 .ef-calendar__nav {
   position: relative;
   display: inline-flex;
@@ -613,6 +621,17 @@ const anchorNote = computed(() => {
   color: var(--ef-ink-disabled);
   text-decoration: line-through;
   cursor: not-allowed;
+}
+
+/*
+ * 端点优先于 disabled：参考的端点分支不挂删除线和禁止光标，只保留实心选中块。
+ * 受控值本来落在不可选日、或选完后 min/max 收紧时，数字不该被划掉。
+ * 字色和底色继续由后面的 .is-endpoint 给（包括强制色的 HighlightText），
+ * 这里只关掉 disabled 的文字装饰。读屏仍按 aria-disabled 播报不可选。
+ */
+.ef-calendar__day.is-endpoint.is-disabled {
+  text-decoration: none;
+  cursor: default;
 }
 
 /* 两端是实心的块：焦点环换成反转块上的强调色，普通的焦点色在亮色下和块撞色 */

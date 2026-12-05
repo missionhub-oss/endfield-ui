@@ -7,7 +7,8 @@ import { ref } from "vue";
 import Pagination from "./Pagination.vue";
 
 const page = ref(6);
-const jumpPage = ref(1);
+/* 与参考 story 一致：跳页从第 7 页起，看得见补零后的 007 */
+const jumpPage = ref(7);
 </script>
 
 <template>
@@ -58,7 +59,8 @@ const jumpPage = ref(1);
 
 <style scoped>
 .demo { display: grid; gap: 2rem; }
-section { display: grid; gap: 0.75rem; }
+/* 参考 story 的装饰器把所有示例限在 max-w-md，条不随宽屏拉满 */
+section { display: grid; gap: 0.75rem; max-width: 28rem; }
 h3 {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
@@ -66,7 +68,8 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.stack { display: grid; gap: 0.75rem; max-width: 28rem; }
+/* 尺寸/边界两组的行距对齐参考的 gap-6（24px） */
+.stack { display: grid; gap: 1.5rem; max-width: 28rem; }
 .narrow { width: 14rem; }
 .dark { padding: 1.5rem; background: var(--ef-surface-sunken); }
 .hint { color: var(--ef-ink-secondary); font-size: var(--ef-text-sm); }

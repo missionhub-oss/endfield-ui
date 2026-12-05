@@ -473,4 +473,14 @@ describe("Slider", () => {
     await nextTick();
     expect(wrapper.get('[role="slider"]').attributes("aria-disabled")).toBe("true");
   });
+
+  it("RTL：滑块根拿到 dir=rtl，指针与键盘才会和逻辑方向一致", async () => {
+    const wrapper = mount(Slider, {
+      props: { defaultValue: 30, dir: "rtl" },
+      attachTo: document.body,
+    });
+    const root = wrapper.get(".ef-slider__root");
+    expect(root.attributes("dir")).toBe("rtl");
+    wrapper.unmount();
+  });
 });

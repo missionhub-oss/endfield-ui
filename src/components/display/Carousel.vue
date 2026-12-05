@@ -3,11 +3,18 @@
  * Carousel 的公开类型与子组件上下文。
  * 子组件 CarouselSlide 从这里拿到自己在轨道里的序号、总数和“是不是当前这张”。
  */
-import type { InjectionKey, Ref, VNode } from "vue";
+import type {
+  HTMLAttributes,
+  InjectionKey,
+  Ref,
+  VNode,
+  VNodeChild,
+} from "vue";
 
 export type CarouselRatio = "16/9" | "4/3" | "1/1" | "3/4" | "21/9";
 
-export type CarouselProps = {
+/* 组件自己的 props；运行时只声明这些，其余原生 section 属性继续走 attrs 透传。 */
+type CarouselOwnProps = {
   /** 这组媒体是什么，比如“玩法介绍”。 */
   "aria-label": string;
   /** 现在是第几张，从 0 起。传了就是受控。 */
@@ -22,20 +29,22 @@ export type CarouselProps = {
   indicator?: boolean;
   previousLabel?: string;
   nextLabel?: string;
-  /** 自动翻页。默认关闭；开启后计数行会出现暂停钮，系统开了“减少动态效果”时停用。 */
-  autoplay?: boolean;
-  /** 自动翻页间隔，毫秒。低于 1000 按 1000 算。 */
-  autoplayInterval?: number;
 };
 
-/** 子组件登记给父组件的一份元数据；标题与说明由 Carousel 画在媒体下方。 */
+/*
+ * 公开类型：连同原生 <section> 的属性一起接受，id / class / style / data-* / 事件都有补全。
+ * aria-label 是组件自己的必填名称；onChange 和 update:index 容易混淆，从原生事件里去掉。
+ */
+export type CarouselProps = CarouselOwnProps &
+  Omit<HTMLAttributes, "aria-label" | "onChange"> & {
+    /** 原生 data-* 属性。 */
+    [key: `data-${string}`]: unknown;
+  };
+
+/** 子组件登记给父组件的一份元数据；标题与说明由 Carousel 从插槽 vnode 上直接读。 */
 export type CarouselSlideRecord = {
   id: number;
   element: HTMLElement | null;
-  title: () => string | undefined;
-  description: () => string | undefined;
-  titleSlot?: () => VNode[];
-  descriptionSlot?: () => VNode[];
 };
 
 export type CarouselContext = {
@@ -62,7 +71,10 @@ export const carouselContextKey: InjectionKey<CarouselContext> =
  *     </CarouselSlide>
  *   </Carousel>
  *
- *   <Carousel v-model:index="current" aria-label="截图" :autoplay="true" />
+ *   <Carousel v-model:index="current" aria-label="截图" />
+ *
+ * 参考明确不自动播放：读屏会被定时翻页反复打断，所以这里也不提供。
+ * 需要自动前进时，由使用方在外层用定时器改 v-model:index。
  *
  * 轨道是原生横向滚动 + scroll-snap，触屏滑动和惯性都交给浏览器；
  * 下标与滚动位置互相同步：按钮改下标，轨道滚过去；用户滑完停稳，由位置反推下标。
@@ -89,19 +101,20 @@ import {
 import { ChevronLeft } from "../../icons/ChevronLeft";
 import { ChevronRight } from "../../icons/ChevronRight";
 import { useControllableState } from "../../composables/useControllableState";
+import { useReducedMotion } from "../../composables/useReducedMotion";
 import IconButton from "../action/IconButton.vue";
 import DashIndicator from "../navigation/DashIndicator.vue";
 
-const props = withDefaults(defineProps<CarouselProps>(), {
+const props = withDefaults(defineProps<CarouselOwnProps>(), {
   defaultIndex: 0,
   loop: false,
   ratio: "16/9",
   indicator: false,
   previousLabel: "上一张",
   nextLabel: "下一张",
-  autoplay: false,
-  autoplayInterval: 5000,
 });
+
+defineOptions({ inheritAttrs: false });
 
 const emit = defineEmits<{
   "update:index": [index: number];
@@ -187,8 +200,7 @@ function orderSlides() {
 
 function register(record: CarouselSlideRecord) {
   slides.value.push(record);
-  // 条件命名槽位变化会 unregister/register 一次；已在 DOM 里的记录立刻按实际位置归位，
-  // 不让 position 在下一次 orderSlides 之前短暂落到末位
+  // 已在 DOM 里的记录立刻按实际位置归位，不让 position 掉到末位
   if (record.element) orderSlides();
   // DOM 里的顺序可能和 setup 登记顺序不同（比如 v-for 换了 key），下一拍对齐
   void nextTick(orderSlides);
@@ -296,92 +308,13 @@ function onTrackKeydown(event: KeyboardEvent) {
   if (event.target === event.currentTarget) onKeydown(event);
 }
 
-/* --- 自动播放 ------------------------------------------------------ */
+/* --- 动效 ---------------------------------------------------------- */
 
-const motionQuery =
-  typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)")
-    : null;
-const reducedMotion = ref(motionQuery?.matches ?? false);
-const hovering = ref(false);
-const focusing = ref(false);
-const pageHidden = ref(
-  typeof document !== "undefined" ? document.hidden : false,
-);
-/* 用户按了暂停钮；和悬停/聚焦造成的临时暂停分开记 */
-const userPaused = ref(false);
-const paused = computed(
-  () =>
-    userPaused.value ||
-    hovering.value ||
-    focusing.value ||
-    pageHidden.value ||
-    reducedMotion.value,
-);
-
-let autoplayTimer: ReturnType<typeof setTimeout> | undefined;
-
-function stopAutoplay() {
-  clearTimeout(autoplayTimer);
-  autoplayTimer = undefined;
-}
-
-function scheduleAutoplay() {
-  stopAutoplay();
-  if (!props.autoplay || paused.value || slideCount() < 2) return;
-  autoplayTimer = setTimeout(advance, Math.max(1000, props.autoplayInterval));
-}
-
-function advance() {
-  if (!props.autoplay || paused.value || slideCount() < 2) return;
-  const next = currentIndex() + 1;
-  // 不循环时停在最后一张；循环时回到第一张
-  if (next > lastIndex()) {
-    if (!props.loop) return;
-    go(0);
-    return;
-  }
-  go(next);
-}
-
-/* 自动播放必须有一个看得见、按得着的暂停入口，不能只靠悬停 */
-function toggleAutoplay() {
-  userPaused.value = !userPaused.value;
-}
-
-watch(
-  [
-    () => props.autoplay,
-    () => props.autoplayInterval,
-    () => slides.value.length,
-    activeIndex,
-    paused,
-  ],
-  scheduleAutoplay,
-  { flush: "post" },
-);
-
-watch(
-  () => props.autoplay,
-  (on) => {
-    // 关掉自动播放就把“用户暂停”清掉，下次打开从播放状态开始
-    if (!on) userPaused.value = false;
-  },
-);
-
-function onMotionChange() {
-  reducedMotion.value = motionQuery?.matches ?? false;
-}
-
-function onVisibilityChange() {
-  pageHidden.value = document.hidden;
-}
-
-function onFocusOut(event: FocusEvent) {
-  const root = event.currentTarget as HTMLElement | null;
-  const next = event.relatedTarget as Node | null;
-  if (!root || !next || !root.contains(next)) focusing.value = false;
-}
+/*
+ * 只用于滚动：系统开了“减少动态效果”时直接换位，不从中间滑过去。
+ * 参考明确不自动播放，所以这里没有定时器，也没有悬停/聚焦暂停那一套。
+ */
+const reducedMotion = useReducedMotion();
 
 /* --- 标题与说明：从当前这一张的 vnode 上读 ------------------------- */
 
@@ -405,18 +338,22 @@ function currentVNode(): VNode | undefined {
   return slideVNodes[currentIndex()];
 }
 
-function textProp(vnode: VNode | undefined, name: string): string | undefined {
+/* 标题/说明可能是字符串、数字或 VNode；转成字符串会把节点变成 [object Object] */
+function propValue(
+  vnode: VNode | undefined,
+  name: string,
+): VNodeChild | undefined {
   const value = vnode?.props?.[name];
   if (value === undefined || value === null || value === "") return undefined;
-  return String(value);
+  return value as VNodeChild;
 }
 
-function titleText(): string | undefined {
-  return textProp(currentVNode(), "title");
+function titleNode(): VNodeChild | undefined {
+  return propValue(currentVNode(), "title");
 }
 
-function descriptionText(): string | undefined {
-  return textProp(currentVNode(), "description");
+function descriptionNode(): VNodeChild | undefined {
+  return propValue(currentVNode(), "description");
 }
 
 function titleSlot(): (() => VNode[]) | undefined {
@@ -427,25 +364,43 @@ function descriptionSlot(): (() => VNode[]) | undefined {
   return slotRenderer(currentVNode(), "description");
 }
 
+/* 槽位优先，其次才是 title / description 属性；两边都可能是文本或节点 */
+function titleContent(): VNodeChild | undefined {
+  return titleSlot()?.() ?? titleNode();
+}
+
+function descriptionContent(): VNodeChild | undefined {
+  return descriptionSlot()?.() ?? descriptionNode();
+}
+
+function hasContent(value: VNodeChild | undefined): boolean {
+  if (value === undefined || value === null || value === false || value === "")
+    return false;
+  return !Array.isArray(value) || value.length > 0;
+}
+
 function hasTitle(): boolean {
-  return titleSlot() !== undefined || titleText() !== undefined;
+  return hasContent(titleContent());
 }
 
 function hasDescription(): boolean {
-  return descriptionSlot() !== undefined || descriptionText() !== undefined;
+  return hasContent(descriptionContent());
 }
 
-/* 把拼出来的槽位渲染出来；槽位是函数，不能直接当文本插进去 */
+/*
+ * 槽位和属性值都从这里渲染：直接插值会把 VNode 变成 [object Object]。
+ * 内容在父级 render 里先算好，再作为 prop 传进来，插槽的响应式依赖仍挂在父级。
+ */
 const SlotContent = defineComponent({
   name: "EfCarouselSlotContent",
   props: {
-    render: {
-      type: Function as PropType<(() => VNode[]) | undefined>,
+    content: {
+      type: null as unknown as PropType<VNodeChild | undefined>,
       default: undefined,
     },
   },
   setup(slotProps) {
-    return () => slotProps.render?.() ?? null;
+    return () => slotProps.content ?? null;
   },
 });
 
@@ -472,11 +427,27 @@ function place(): string {
 
 let resizeObserver: ResizeObserver | undefined;
 
+/*
+ * keyed 换位不会重新挂载，DOM 顺序变了但登记表还是旧的；
+ * 父级只用一个观察器盯轨道，增删和换位都按实际 DOM 顺序重排。
+ * 幻灯片自己不建观察器：n 张幻灯片看同一块区域是 n 份浪费。
+ */
+let trackObserver: MutationObserver | undefined;
+
+function observeTrack() {
+  const track = trackRef.value;
+  if (!track) return;
+  // 极旧环境没有 MutationObserver；父级 onUpdated 仍会排序，少了这层保险而已
+  if (typeof MutationObserver === "undefined") return;
+  trackObserver = new MutationObserver(() => orderSlides());
+  trackObserver.observe(track, { childList: true });
+}
+
 onMounted(() => {
   mounted = true;
   countChanged = false;
-  motionQuery?.addEventListener("change", onMotionChange);
-  document.addEventListener("visibilitychange", onVisibilityChange);
+
+  observeTrack();
 
   // 初始下标可能不是 0：挂上后直接对到那一张
   void nextTick(() => syncTrack(currentIndex()));
@@ -493,8 +464,6 @@ onMounted(() => {
     });
     if (trackRef.value) resizeObserver.observe(trackRef.value);
   }
-
-  scheduleAutoplay();
 });
 
 onUpdated(() => {
@@ -508,30 +477,23 @@ onUpdated(() => {
 });
 
 onBeforeUnmount(() => {
-  motionQuery?.removeEventListener("change", onMotionChange);
-  document.removeEventListener("visibilitychange", onVisibilityChange);
+  trackObserver?.disconnect();
   resizeObserver?.disconnect();
-  stopAutoplay();
   clearTimeout(settleTimer);
 });
 </script>
 
 <template>
   <section
+    v-bind="$attrs"
     class="ef-carousel"
     role="group"
     aria-roledescription="轮播"
     :aria-label="ariaLabel"
     :data-ratio="ratio"
   >
-    <!-- 悬停/聚焦暂停只管媒体和媒体上的控件；暂停钮本身在说明区，不能被自己暂停 -->
-    <div
-      class="ef-carousel__media"
-      @pointerenter="hovering = true"
-      @pointerleave="hovering = false"
-      @focusin="focusing = true"
-      @focusout="onFocusOut"
-    >
+    <!-- 媒体与压在它上面的翻页钮；按钮在轨道外面，轨道滚的时候不跟着走 -->
+    <div class="ef-carousel__media">
       <div
         ref="trackRef"
         class="ef-carousel__track"
@@ -542,7 +504,10 @@ onBeforeUnmount(() => {
         <CarouselNodes :nodes="renderSlides()" />
       </div>
 
-      <!-- 压在媒体左下角的一对圆钮；放在轨道外面，轨道滚的时候不跟着走 -->
+      <!--
+        只有图标，可访问名称交给 IconButton 自己的 aria-label；
+        再补一段隐藏文字只会让读屏多读一遍。
+      -->
       <div class="ef-carousel__controls" @keydown="onKeydown">
         <IconButton
           variant="floating"
@@ -551,8 +516,6 @@ onBeforeUnmount(() => {
           @click="go(currentIndex() - 1)"
         >
           <ChevronLeft />
-          <!-- 地基 IconButton 目前不落 aria-label：补一段隐藏文字，读屏名称不变 -->
-          <span class="ef-carousel__sr-only">{{ previousLabel }}</span>
         </IconButton>
         <IconButton
           variant="floating"
@@ -561,7 +524,6 @@ onBeforeUnmount(() => {
           @click="go(currentIndex() + 1)"
         >
           <ChevronRight />
-          <span class="ef-carousel__sr-only">{{ nextLabel }}</span>
         </IconButton>
       </div>
     </div>
@@ -577,28 +539,15 @@ onBeforeUnmount(() => {
             :index="currentIndex()"
           />
         </div>
-        <!-- 自动播放不是参考的能力；开了就必须有看得见的暂停入口 -->
-        <button
-          v-if="autoplay && !reducedMotion && slideCount() > 1"
-          type="button"
-          class="ef-carousel__autoplay"
-          :aria-label="userPaused ? '继续自动翻页' : '暂停自动翻页'"
-          @click="toggleAutoplay"
-        >{{ userPaused ? "继续" : "暂停" }}</button>
       </div>
 
       <div class="ef-carousel__live" aria-live="polite">
         <span class="ef-carousel__sr-only">{{ place() }}</span>
         <p v-if="hasTitle()" class="ef-carousel__title">
-          <SlotContent v-if="titleSlot()" :render="titleSlot()" />
-          <template v-else>{{ titleText() }}</template>
+          <SlotContent :content="titleContent()" />
         </p>
         <p v-if="hasDescription()" class="ef-carousel__description">
-          <SlotContent
-            v-if="descriptionSlot()"
-            :render="descriptionSlot()"
-          />
-          <template v-else>{{ descriptionText() }}</template>
+          <SlotContent :content="descriptionContent()" />
         </p>
       </div>
     </div>
@@ -608,7 +557,8 @@ onBeforeUnmount(() => {
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-.ef-carousel {
+/* 根级默认值放进 :where()：特异性 0，使用方一个普通 class 就能换间距/颜色/布局 */
+:where(.ef-carousel) {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -635,12 +585,15 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 设计规范的五个比例：轨道由宽高比定高，幻灯片铺满轨道 */
-.ef-carousel[data-ratio="16/9"] .ef-carousel__track { aspect-ratio: 16 / 9; }
-.ef-carousel[data-ratio="4/3"] .ef-carousel__track { aspect-ratio: 4 / 3; }
-.ef-carousel[data-ratio="1/1"] .ef-carousel__track { aspect-ratio: 1 / 1; }
-.ef-carousel[data-ratio="3/4"] .ef-carousel__track { aspect-ratio: 3 / 4; }
-.ef-carousel[data-ratio="21/9"] .ef-carousel__track { aspect-ratio: 21 / 9; }
+/*
+ * 设计规范的五个比例；写在轨道上（参考同样落在轨道），
+ * 用 :where() 让使用方的普通 class 能改高度，不必抬特异性。
+ */
+:where(.ef-carousel[data-ratio="16/9"] .ef-carousel__track) { aspect-ratio: 16 / 9; }
+:where(.ef-carousel[data-ratio="4/3"] .ef-carousel__track) { aspect-ratio: 4 / 3; }
+:where(.ef-carousel[data-ratio="1/1"] .ef-carousel__track) { aspect-ratio: 1 / 1; }
+:where(.ef-carousel[data-ratio="3/4"] .ef-carousel__track) { aspect-ratio: 3 / 4; }
+:where(.ef-carousel[data-ratio="21/9"] .ef-carousel__track) { aspect-ratio: 21 / 9; }
 
 .ef-carousel__controls {
   position: absolute;
@@ -678,31 +631,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   color: var(--ef-ink-secondary);
   @include tabular;
-}
-
-/* 自动播放的暂停/继续：只在开启时出现，排在计数这一行右端 */
-.ef-carousel__autoplay {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  /* 12px 字 × 1.25 只有 15px 高；补到 24×24 的触控目标 */
-  min-inline-size: 1.5rem;
-  min-block-size: 1.5rem;
-  padding-inline: 0.25rem;
-  margin-inline-start: auto;
-  font-family: var(--ef-font-tech);
-  font-size: var(--ef-text-xs);
-  line-height: 1.25;
-  letter-spacing: 0.05em;
-  color: var(--ef-ink-secondary);
-  text-decoration: underline;
-  text-underline-offset: 0.25rem;
-  @include focus-ring;
-
-  &:hover {
-    color: var(--ef-ink);
-  }
 }
 
 .ef-carousel__live {

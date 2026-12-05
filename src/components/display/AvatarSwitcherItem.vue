@@ -1,3 +1,27 @@
+<script lang="ts">
+/*
+ * 属性面：根节点是原生 <label>，接受 label 的全部属性
+ * （title、aria-*、data-*、事件等）；自有 prop 由组件自己管。
+ * @vue-ignore 只影响运行时：这些属性不注册成 props，继续作为 attrs 落到根节点。
+ */
+import type { LabelHTMLAttributes } from "vue";
+
+interface AvatarSwitcherItemOwnProps {
+  value: string;
+  /** 名字：这一项的可访问名称，没有图时显示它的首字。 */
+  label: string;
+  /** 头像图片地址。 */
+  src?: string;
+  disabled?: boolean;
+  /** 主题覆盖和测试常用的原生 data-* 钩子。 */
+  [key: `data-${string}`]: unknown;
+}
+
+interface AvatarSwitcherItemProps
+  extends /* @vue-ignore */ LabelHTMLAttributes,
+    AvatarSwitcherItemOwnProps {}
+</script>
+
 <script setup lang="ts">
 /*
  * 头像切换里的一项：一个原生 radio 叠在圆形头像上。
@@ -11,22 +35,14 @@
  */
 import { computed, inject, onBeforeUnmount, reactive, watch } from "vue";
 import { avatarSwitcherKey } from "./AvatarSwitcher.vue";
-import Avatar from "./Avatar.vue";
+import Avatar, { initialsOf } from "./Avatar.vue";
 
 /* label 上的其余属性（class/style、data-* 和 aria-*）显式落到根节点，和参考里的 {...props} 一致 */
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    value: string;
-    /** 名字：这一项的可访问名称，没有图时显示它的首字。 */
-    label: string;
-    /** 头像图片地址。 */
-    src?: string;
-    disabled?: boolean;
-  }>(),
-  { disabled: false },
-);
+const props = withDefaults(defineProps<AvatarSwitcherItemProps>(), {
+  disabled: false,
+});
 
 const context = inject(avatarSwitcherKey);
 if (!context) {
@@ -49,14 +65,16 @@ onBeforeUnmount(unregister);
 const checked = computed(() => context.current.value === props.value);
 const groupName = computed(() => context.name.value);
 const avatarSize = computed(() => context.size.value);
+/* 原生 Web Components 下 Avatar 的空 slot 会被当成真实内容，首字兜底要在这一层也给一份 */
+const initials = computed(() => initialsOf(props.label));
 </script>
 
 <template>
   <label
     v-bind="$attrs"
     class="ef-avatar-switcher-item"
+    :class="{ 'is-disabled': disabled }"
     :data-current="checked ? '' : undefined"
-    :data-disabled="disabled ? '' : undefined"
   >
     <input
       class="ef-avatar-switcher-item__input"
@@ -76,21 +94,26 @@ const avatarSize = computed(() => context.size.value);
       :size="avatarSize"
       :selected="checked"
     >
-      <slot />
+      <slot>{{ initials }}</slot>
     </Avatar>
   </label>
 </template>
 
 <style scoped lang="scss">
-.ef-avatar-switcher-item {
+/*
+ * 内建样式放在 :where 里（零特异性）：参考把 className 合并在内建类之后，
+ * 使用方写 rounded-none / cursor-default 这类自己的类时，能真的盖过默认布局和光标。
+ */
+:where(.ef-avatar-switcher-item) {
   position: relative;
   display: flex;
   flex-shrink: 0;
   border-radius: 9999px;
   cursor: pointer;
-
-  &[data-disabled] { cursor: not-allowed; }
 }
+
+/* 禁用态用类表达，和参考的条件类一致；根节点只保留参考有的 data-current */
+:where(.ef-avatar-switcher-item.is-disabled) { cursor: not-allowed; }
 
 /* 原生 radio 铺满整个头像，透明；视觉由下面的 Avatar 画 */
 .ef-avatar-switcher-item__input {
@@ -116,20 +139,14 @@ const avatarSize = computed(() => context.size.value);
 
 .ef-avatar-switcher-item:hover .ef-avatar-switcher-item__avatar { opacity: 1; }
 .ef-avatar-switcher-item[data-current] .ef-avatar-switcher-item__avatar { opacity: 1; }
-.ef-avatar-switcher-item[data-disabled] .ef-avatar-switcher-item__avatar,
-.ef-avatar-switcher-item[data-disabled]:hover .ef-avatar-switcher-item__avatar {
+.ef-avatar-switcher-item.is-disabled .ef-avatar-switcher-item__avatar,
+.ef-avatar-switcher-item.is-disabled:hover .ef-avatar-switcher-item__avatar {
   opacity: 0.3;
 }
 
-/* 焦点环画在选中环（6px）外面，隔 1px */
+/* 焦点环画在选中环（6px）外面，隔 1px；高对比模式下颜色由系统强制，不写死 Highlight */
 .ef-avatar-switcher-item__input:focus-visible + .ef-avatar-switcher-item__avatar {
   outline: 2px solid var(--ef-focus);
   outline-offset: 7px;
-}
-
-@media (forced-colors: active) {
-  .ef-avatar-switcher-item__input:focus-visible + .ef-avatar-switcher-item__avatar {
-    outline: 2px solid Highlight;
-  }
 }
 </style>

@@ -5,10 +5,18 @@
  * 用法：
  *   <DropdownMenuRadioItem value="count">按数量</DropdownMenuRadioItem>
  *   <DropdownMenuRadioItem value="name" end="N">按名称</DropdownMenuRadioItem>
+ *   <DropdownMenuRadioItem value="zh" aria-label="简体中文" data-testid="lang-zh" />
  *
  * 禁用项仍留在方向键序列里，读屏能读到它但激活不了。
+ *
+ * 公开类型：自有 props + 原生 div 属性（aria-*、data-*、title、事件等）。
+ * 原生属性不进运行时 props，继续经 $attrs 落到选项根节点。
+ * 按 Input / Field 的两层写法，避免 `interface extends 导入类型` 丢掉运行时 props。
  */
-export type DropdownMenuRadioItemProps = {
+import type { HTMLAttributes } from "vue";
+
+/* 组件自己的 props；运行时只注册这些。 */
+type DropdownMenuRadioItemOwnProps = {
   value: string;
   /** 不可用：方向键走得到、读屏读得到，但点击、回车、空格都不会选中 */
   disabled?: boolean;
@@ -17,10 +25,35 @@ export type DropdownMenuRadioItemProps = {
   /** 选了之后是否关掉菜单，默认关 */
   closeOnClick?: boolean;
 };
+
+/* 参考的原生 div 也接受任意 data-*；Vue 的 HTMLAttributes 默认不含它。 */
+type DataAttributes = {
+  [key: `data-${string}`]: unknown;
+};
+
+/* id / style / onClick 参考里也排除：点击走 select，外层要接管就自己包一层 */
+type DropdownMenuRadioItemNativeProps = Omit<
+  HTMLAttributes,
+  "children" | "id" | "style" | "onClick"
+> &
+  DataAttributes;
+
+type DropdownMenuRadioItemDefineProps = DropdownMenuRadioItemOwnProps &
+  /* @vue-ignore */ DropdownMenuRadioItemNativeProps;
+
+/** 公开类型：自有 props + 原生 div 属性，方便 TSX / h() 使用。 */
+export type DropdownMenuRadioItemProps = DropdownMenuRadioItemDefineProps;
 </script>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, inject, ref, useSlots } from "vue";
+import {
+  computed,
+  getCurrentInstance,
+  inject,
+  ref,
+  useAttrs,
+  useSlots,
+} from "vue";
 import { DropdownMenuRadioItem as RekaDropdownMenuRadioItem } from "reka-ui";
 import {
   MENU_RADIO_DISABLED_KEY,
@@ -29,11 +62,12 @@ import {
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<DropdownMenuRadioItemProps>(), {
+const props = withDefaults(defineProps<DropdownMenuRadioItemDefineProps>(), {
   disabled: false,
   closeOnClick: true,
 });
 
+const attrs = useAttrs();
 const slots = useSlots();
 const variant = inject(MENU_VARIANT_KEY, computed(() => "plain" as const));
 const groupDisabled = inject(MENU_RADIO_DISABLED_KEY, computed(() => false));
@@ -54,6 +88,25 @@ const showEnd = computed(
     (props.end !== undefined && props.end !== null && props.end !== ""),
 );
 
+/* 点击由这里转交：禁用判断必须在使用方的 @click 之前 */
+function attrsWithoutClick(source: Record<string, unknown>) {
+  const { onClick, ...rest } = source;
+  return rest;
+}
+
+function handleClick(event: MouseEvent) {
+  if (!isDisabled.value) {
+    const listener = attrs.onClick as
+      | ((event: MouseEvent) => void)
+      | Array<(event: MouseEvent) => void>
+      | undefined;
+    if (Array.isArray(listener)) listener.forEach((fn) => fn(event));
+    else listener?.(event);
+    return;
+  }
+  event.preventDefault();
+}
+
 /*
  * Reka 的 MenuItemImpl 在 disabled 时跳过 focus 分支，不更新面板的 highlightedElement；
  * 方向键停到禁用项后，上一项会一直带 data-highlighted。这里让高亮跟焦点走：
@@ -73,6 +126,13 @@ function onSelect(event: Event) {
   if (!props.closeOnClick) event.preventDefault();
 }
 
+/* 禁用项获焦后按 Enter / 空格：Reka 直接 return，空格会滚动菜单，参考会阻止 */
+function onDisabledKeydown(event: KeyboardEvent) {
+  if (!isDisabled.value) return;
+  if (event.key !== " " && event.key !== "Enter") return;
+  event.preventDefault();
+}
+
 /*
  * Reka 的方向键候选排除了 [data-disabled]，参考却要求禁用项也走得到（读屏要读到它）。
  * 只在 Reka 会漏掉禁用项的那一步接管：下一项是禁用的，或当前项自己就是禁用的。
@@ -85,6 +145,7 @@ function onNavKeydown(event: KeyboardEvent) {
     event.key !== "Home" &&
     event.key !== "End"
   ) {
+    onDisabledKeydown(event);
     return;
   }
   if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -113,8 +174,11 @@ function onNavKeydown(event: KeyboardEvent) {
   const nextDisabled = next.hasAttribute("data-disabled");
   if (!currentDisabled && !nextDisabled) return;
 
+  /*
+   * 只写到事件被处理为止：祖先的 keydown（使用方的快捷键、统计）照常能收到，
+   * 参考的菜单导航也不在选项上 stopPropagation。
+   */
   event.preventDefault();
-  event.stopPropagation();
   next.focus();
   next.scrollIntoView?.({ block: "nearest" });
 }
@@ -123,7 +187,7 @@ function onNavKeydown(event: KeyboardEvent) {
 <template>
   <RekaDropdownMenuRadioItem
     v-slot="{ checked }"
-    v-bind="$attrs"
+    v-bind="attrsWithoutClick($attrs)"
     as-child
     :value="value"
     :disabled="isDisabled"
@@ -140,6 +204,7 @@ function onNavKeydown(event: KeyboardEvent) {
       :data-highlighted="isFocused ? '' : undefined"
       @focus="onFocus"
       @blur="onBlur"
+      @click="handleClick"
       @keydown="onNavKeydown"
     >
       <span class="ef-menu-item__label"><slot /></span>
@@ -202,6 +267,7 @@ function onNavKeydown(event: KeyboardEvent) {
   margin-left: 1rem;
   color: var(--ef-ink-secondary);
   font-size: var(--ef-text-xs);
+  line-height: 1.25; /* 参考 text-xs 的行高；折行时每行 15px，不继承 1.4 */
 
   &:empty {
     display: none;

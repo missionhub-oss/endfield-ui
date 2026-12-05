@@ -47,6 +47,7 @@ export type ImageViewerItemProps = ImageViewerItemOwnProps &
 import {
   computed,
   defineComponent,
+  getCurrentInstance,
   h,
   inject,
   markRaw,
@@ -55,9 +56,11 @@ import {
   reactive,
   shallowRef,
   useSlots,
+  type ComponentInternalInstance,
   type ComponentPublicInstance,
   type VNode,
 } from "vue";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 import {
   imageViewerKey,
   type ImageViewerItemHandle,
@@ -71,6 +74,25 @@ if (!context) {
 }
 
 const slots = useSlots();
+const isCustomElement = useIsCustomElement();
+
+/*
+ * 原生入口的 light DOM 插槽在 setup 时读不到（Vue 把它们收进宿主的 _slots），
+ * 这里只为了判断缩略图是不是另给了小图：有 #thumbnail 时不再铺默认内容，
+ * 否则两张图会在按钮里叠在一起。
+ *
+ * `_slots` 是 Vue CE 运行时挂在实例 `ce` 上的内部字段，类型定义里没有，
+ * 所以按 Dialog 的写法显式收窄，不做整块强转。
+ */
+const self = getCurrentInstance() as
+  | (ComponentInternalInstance & {
+      ce?: { _slots?: Record<string, unknown[]> } | null;
+    })
+  | null;
+const nativeThumbnail = Boolean(self?.ce?._slots?.thumbnail?.length);
+const hasThumbnailSlot = computed(
+  () => nativeThumbnail || slots.thumbnail !== undefined,
+);
 
 /*
  * 挂载后才加的富文本槽也要跟上：记住最新的槽函数，只在“有/没有”翻转时通知父级。
@@ -99,6 +121,13 @@ function renderContent(): VNode[] {
   return slots.default?.() ?? [];
 }
 
+/* 参考只把 truthy 的标题/说明画出来：0、null、空串都不占一行 */
+function caption(value: string | number | null | undefined) {
+  return value === undefined || value === null || value === "" || value === 0
+    ? undefined
+    : value;
+}
+
 const Content = markRaw(
   defineComponent({
     name: "EfImageViewerItemContent",
@@ -110,11 +139,11 @@ const Content = markRaw(
 
 const handle = reactive<ImageViewerItemHandle>({
   get title() {
-    // 参考只把真值当标题；0 不显示，免得大图层下面孤零零挂一个“0”
-    return props.title === 0 ? undefined : props.title;
+    // 参考只看真值：0 / null / 空串都不显示，免得大图层下面孤零零挂一个“0”
+    return caption(props.title);
   },
   get description() {
-    return props.description;
+    return caption(props.description);
   },
   get titleSlot() {
     return hasTitleSlot.value ? liveTitleSlot : undefined;
@@ -141,13 +170,14 @@ const ariaLabel = computed(
 
 const name = computed(() => {
   const explicit = ariaLabel.value;
-  if (explicit !== undefined) return explicit;
-  const title = props.title;
+  // 参考用 ?? 回退：null / undefined 才落到位置名，空串是使用方明确给的名字
+  if (explicit !== undefined && explicit !== null) return explicit;
+  const title = caption(props.title);
   // 参考只拿字符串标题命名；数字标题照样显示，但读屏报第几张
   const label =
-    typeof title === "string" && title !== ""
+    typeof title === "string"
       ? title
-      : `第 ${position.value + 1} 张，共 ${total.value} 张`;
+      : `第 ${position.value + 1} 张，共 ${context.renderedCount()} 张`;
   return `${viewLabel.value}：${label}`;
 });
 

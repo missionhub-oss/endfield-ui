@@ -83,7 +83,6 @@ import {
   SelectPortal,
   SelectRoot,
   SelectTrigger,
-  SelectViewport,
 } from "reka-ui";
 import { StatusDanger } from "../../icons/StatusDanger";
 import { TriangleRight } from "../../icons/TriangleRight";
@@ -149,6 +148,17 @@ const [model, setModel] = useControllableState<string | string[] | null>({
   defaultValue:
     props.defaultValue ?? (props.multiple ? ([] as string[]) : null),
   onChange: (next) => emit("update:modelValue", next),
+});
+
+/*
+ * 打开状态自己记一份：Field 的 <label for> 只给触发器补一个合成 click，
+ * Reka 只在 pointerdown / 键盘路径里打开面板，合成 click 只聚焦。
+ * 组件要知道“现在是不是已经开着”，才能在这个 click 里补上打开。
+ */
+const [openState, setOpenState] = useControllableState<boolean>({
+  value: () => props.open,
+  defaultValue: props.defaultOpen ?? false,
+  onChange: (next) => emit("update:open", next),
 });
 
 const selectedValues = computed<string[]>(() => {
@@ -222,6 +232,16 @@ const panelThemeAttr = computed(() =>
   props.panelVariant === "strong" ? "dark" : panelTheme.value,
 );
 
+/*
+ * 打开动作统一走这里：先把触发处的主题带给面板，再改状态。
+ * 面板的打开状态由组件接管（和 Combobox 一样），Field 标签的合成 click
+ * 才有地方补上“打开”。
+ */
+function requestOpen(next: boolean) {
+  if (next) syncPanelScope();
+  setOpenState(next);
+}
+
 /* 多选时 Reka 给数组；单选给字符串 */
 function onModelUpdate(next: string | string[] | undefined) {
   if (props.multiple) {
@@ -232,10 +252,134 @@ function onModelUpdate(next: string | string[] | undefined) {
 }
 
 function onOpenUpdate(next: boolean) {
-  if (next) syncPanelScope();
-  emit("update:open", next);
+  requestOpen(next);
 }
 
+/*
+ * 点 Field 的 <label for> 时，浏览器只给按钮补一个 click，不经过 pointerdown；
+ * Reka 的打开路径只看 pointerdown / 键盘，合成 click 只会聚焦。
+ * 面板没开时在这里补一次打开。
+ *
+ * 指针按下会先经过 pointerdown（Reka 已经处理过开关），紧随其后的 click
+ * 不能再改状态，否则“再点一次收起”会被重新打开。标记在 click 里消费；
+ * 指针拖出触发器（不会产生 click）时在 pointerleave 清掉，避免吃掉
+ * 下一次标签点击。
+ */
+let pointerPressed = false;
+
+function onTriggerPointerDown(event: PointerEvent) {
+  /* 触屏在 pointerup 打开，不产生 click；和 Reka 一样只记鼠标路径 */
+  if (event.pointerType === "touch") return;
+  if (event.button !== 0 || event.ctrlKey) return;
+  pointerPressed = true;
+}
+
+function onTriggerPointerLeave() {
+  pointerPressed = false;
+}
+
+function onTriggerClick(event: MouseEvent) {
+  if (event.defaultPrevented) return;
+  if (pointerPressed) {
+    pointerPressed = false;
+    return;
+  }
+  if (control.disabled.value || openState.value) return;
+  requestOpen(true);
+}
+
+/*
+ * 方向键 / Home / End 自己走一遍：Reka 的集合会过滤掉禁用项，
+ * 而参考允许停在被禁用的选项上听读屏播报。集合按 DOM 顺序取全部 option，
+ * 同一条路径也保证自定义面板（分组、分隔线）顺序正确。
+ */
+const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
+
+/* typeahead 的累积串；1 秒没有新字符就重新开始 */
+let typeahead = "";
+let typeaheadTimer: ReturnType<typeof setTimeout> | undefined;
+
+function resetTypeaheadSoon() {
+  clearTimeout(typeaheadTimer);
+  typeaheadTimer = setTimeout(() => {
+    typeahead = "";
+  }, 1000);
+}
+
+/*
+ * 参考的 typeahead 只落在可用项上：键入“三”不会停在禁用的“三角洲”。
+ * Reka 会停住，所以这里自己找；找不到就把事件截住，保持焦点不动。
+ */
+function onTypeahead(event: KeyboardEvent, options: HTMLElement[]) {
+  if (event.key.length !== 1) return false;
+  if (event.ctrlKey || event.altKey || event.metaKey) return false;
+
+  typeahead += event.key;
+  resetTypeaheadSoon();
+  /* 连按同一个字符时回到单字符，和参考的“循环同首字”一致 */
+  const repeated =
+    typeahead.length > 1 && [...typeahead].every((char) => char === typeahead[0]);
+  const search = repeated ? typeahead[0]! : typeahead;
+  const enabled = options.filter(
+    (option) => !option.hasAttribute("data-disabled"),
+  );
+  if (enabled.length === 0) return true;
+
+  const active = document.activeElement as HTMLElement | null;
+  const start = active ? enabled.indexOf(active) : -1;
+  const ordered = [...enabled.slice(start + 1), ...enabled.slice(0, start + 1)];
+  /* 单字符时跳过当前项，否则焦点永远停在原地 */
+  const candidates =
+    search.length === 1 ? ordered.filter((option) => option !== active) : ordered;
+  const match = candidates.find((option) =>
+    (option.textContent ?? "").trim().toLowerCase().startsWith(search.toLowerCase()),
+  );
+  if (match) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    match.focus();
+    match.scrollIntoView?.({ block: "nearest" });
+  }
+  return true;
+}
+
+function onPanelKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  const panel = event.currentTarget as HTMLElement | null;
+  const options = Array.from(
+    panel?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
+  );
+  if (options.length === 0) return;
+
+  /* 字符键交给自己的 typeahead，不再让 Reka 把焦点送到禁用项上 */
+  if (onTypeahead(event, options)) return;
+
+  if (!NAV_KEYS.has(event.key)) return;
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
+  const active = document.activeElement as HTMLElement | null;
+  const index = active ? options.indexOf(active) : -1;
+  let target: HTMLElement | undefined;
+  if (event.key === "Home") target = options[0];
+  else if (event.key === "End") target = options[options.length - 1];
+  else if (event.key === "ArrowDown") {
+    target = options[index + 1];
+  } else {
+    // 焦点不在任何选项上时，向上从最后一项开始，和参考一致
+    target = index < 0 ? options[options.length - 1] : options[index - 1];
+  }
+  // 不让 Reka 的旧逻辑再跑一遍：它会在零延时里把焦点挪到下一个可用项
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  target?.focus();
+  target?.scrollIntoView?.({ block: "nearest" });
+}
+
+/* --- 原生表单桥：name / required 交给 Reka 的隐藏 <select> ------------ */
+/*
+ * 参考把 name、required 原样传给 Base UI，由它渲染带 name/required 的隐藏
+ * select：空值提交会被浏览器拦住，选中的值随表单提交，自动填充也能接回来。
+ * hidden input 不参与约束校验，所以不能用它替代。
+ */
 provide(SELECT_MULTIPLE_KEY, computed(() => props.multiple));
 provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
 </script>
@@ -243,8 +387,8 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
 <template>
   <SelectRoot
     :model-value="rootModel"
-    :open="open"
-    :default-open="defaultOpen"
+    :open="openState"
+    :name="name"
     :multiple="multiple"
     :required="control.required.value"
     :disabled="control.disabled.value"
@@ -269,11 +413,22 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
         :aria-required="control.required.value || undefined"
         :aria-describedby="control.describedBy.value"
         class="ef-select__trigger"
+        @pointerdown="onTriggerPointerDown"
+        @pointerleave="onTriggerPointerLeave"
+        @click="onTriggerClick"
       >
         <span class="ef-select__value">
-          <slot name="value" :selected="selectedOptions">
+          <!--
+            自定义值只在有选中项时顶替默认内容：空态统一走 placeholder，
+            和参考只在 selected.length > 0 时调用 renderValue 一致。
+          -->
+          <slot
+            v-if="selectedOptions.length > 0"
+            name="value"
+            :selected="selectedOptions"
+          >
             <template v-if="multiple">
-              <span v-if="selectedOptions.length" class="ef-select__joined">
+              <span class="ef-select__joined">
                 <span class="ef-select__joined-labels">
                   <template
                     v-for="(option, index) in selectedOptions"
@@ -288,19 +443,14 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
                   {{ selectedOptions.length }} 项
                 </span>
               </span>
-              <span v-else class="ef-select__placeholder">
-                <LabelContent :content="placeholder" />
-              </span>
             </template>
-            <template v-else>
-              <span v-if="singleOption" class="ef-select__joined-labels">
-                <LabelContent :content="singleOption.label" />
-              </span>
-              <span v-else class="ef-select__placeholder">
-                <LabelContent :content="placeholder" />
-              </span>
-            </template>
+            <span v-else-if="singleOption" class="ef-select__joined-labels">
+              <LabelContent :content="singleOption.label" />
+            </span>
           </slot>
+          <span v-else class="ef-select__placeholder">
+            <LabelContent :content="placeholder" />
+          </span>
         </span>
 
         <StatusDanger
@@ -317,6 +467,7 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
 
     <SelectPortal>
       <SelectContent
+        :reference="boxRef ?? undefined"
         class="ef-select__panel"
         :data-theme="panelThemeAttr"
         :data-variant="panelVariant"
@@ -326,8 +477,14 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
         side="bottom"
         align="start"
         :side-offset="4"
+        @keydown="onPanelKeydown"
       >
-        <SelectViewport class="ef-select__viewport">
+        <!--
+          不用 Reka 的 SelectViewport：它会注入 scrollbar-width:none 和
+          ::-webkit-scrollbar{display:none}，长列表在 Chromium/Firefox 里看不到滚动条；
+          它还把 x 轴强制成 hidden。这里只要一个能滚的普通容器。
+        -->
+        <div class="ef-select__viewport">
           <!-- 默认内容：slot 没给时才用 items 自动生成；给了就用调用方的分组结构 -->
           <slot>
             <SelectItem
@@ -339,21 +496,9 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
               <LabelContent :content="item.label" />
             </SelectItem>
           </slot>
-        </SelectViewport>
+        </div>
       </SelectContent>
     </SelectPortal>
-
-    <!-- 表单真正读的是这些隐藏字段：值不依赖面板里的选项是否已注册 -->
-    <template v-if="name">
-      <input
-        v-for="value in selectedValues"
-        :key="value"
-        type="hidden"
-        :name="name"
-        :value="value"
-        :disabled="control.disabled.value"
-      />
-    </template>
   </SelectRoot>
 </template>
 
@@ -371,10 +516,6 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
   transition: border-color var(--ef-duration-fast) var(--ef-ease-standard),
     background-color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring-within;
-
-  @media (forced-colors: active) {
-    border: 1px solid Canvas;
-  }
 }
 
 .ef-select__box--sm { height: 2rem; font-size: var(--ef-text-sm); line-height: 1.4; }
@@ -510,10 +651,7 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
   white-space: nowrap;
 }
 
-.ef-select__box[data-disabled] .ef-select__placeholder,
-.ef-select__box[data-disabled] .ef-select__count {
-  color: var(--ef-ink-disabled);
-}
+/* 禁用只压外框字色；占位与计数保持参考的层级（三级 / 二级墨色） */
 
 .ef-select__invalid {
   flex-shrink: 0;
@@ -531,112 +669,22 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
 .ef-select__trigger[data-state="open"] .ef-select__icon { rotate: -90deg; }
 .ef-select__box[data-disabled] .ef-select__icon { color: var(--ef-ink-disabled); }
 
-/* --- 面板：1px 边、柔光、左上角一截行动黄 -------------------------- */
-.ef-select__panel {
-  --ef-select-shift-x: 0px;
-  --ef-select-shift-y: calc(var(--ef-motion-shift) * -1);
-
-  position: relative;
-  z-index: var(--ef-z-overlay);
-  min-width: var(--reka-popper-anchor-width, 10rem);
-  max-width: var(--reka-popper-available-width, calc(100vw - 1rem));
-  border: 1px solid var(--ef-line);
-  background: var(--ef-surface-raised);
-  padding-block: 0.25rem;
-  color: var(--ef-ink);
-  box-shadow: var(--ef-shadow-sm);
-  outline: none;
-  transform-origin: var(--reka-popper-transform-origin, top left);
-}
-
-/* 面板在哪一侧，就从哪一侧挪过来 4px */
-.ef-select__panel[data-side="top"] {
-  --ef-select-shift-y: var(--ef-motion-shift);
-}
-
-.ef-select__panel[data-side="left"] {
-  --ef-select-shift-x: var(--ef-motion-shift);
-}
-
-.ef-select__panel[data-side="right"] {
-  --ef-select-shift-x: calc(var(--ef-motion-shift) * -1);
-}
-
-/* 进场：淡入 200ms；位移 300ms，和顶部黄条同一拍。退场只淡出 */
-.ef-select__panel[data-state="open"] {
-  animation:
-    ef-select-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
-    ef-select-shift-in var(--ef-duration-base) var(--ef-ease-exit);
-}
-
-.ef-select__panel[data-state="closed"] {
-  animation: ef-select-fade-out var(--ef-duration-fast) var(--ef-ease-standard)
-    forwards;
-}
-
-/* 一截 7px 高的黄条，末端切一刀；它是面板的记号，不是装饰边 */
-.ef-select__panel::before {
-  content: "";
-  position: absolute;
-  top: -1px;
-  left: -1px;
-  z-index: 1;
-  width: 50%;
-  height: 7px;
-  pointer-events: none;
-  background: var(--ef-action);
-  transform-origin: left;
-  clip-path: polygon(
-    0 0,
-    100% 0,
-    100% 3px,
-    36px 3px,
-    32px 100%,
-    28px 3px,
-    0 3px
-  );
-}
-
-/* 打开时从 0 伸到半宽；没有退场收回规则，面板直接淡出 */
-.ef-select__panel[data-state="open"]::before {
-  animation: ef-select-bar-in var(--ef-duration-base) var(--ef-ease-exit);
-}
-
-/* 选项多时在面板里滚，不把页面撑长 */
+/* --- 面板内部：只保留滚动容器 -------------------------------------- */
+/*
+ * 面板外壳（边框、底色、阴影、黄条、进出场）在共享 _overlay-roots.scss：
+ * Portal 把 popup 挪到 body 后，data-v 只落在 Popper 外层包装上，
+ * 写在这里的 .ef-select__panel 规则不会命中。
+ */
+/* 选项多时在面板里滚，不把页面撑长；x 轴不裁，和参考的 List 一致 */
 .ef-select__viewport {
   max-height: min(var(--reka-popper-available-height, 20rem), 20rem);
+  overflow-x: visible;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-@keyframes ef-select-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes ef-select-fade-out {
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes ef-select-shift-in {
-  from {
-    translate: var(--ef-select-shift-x) var(--ef-select-shift-y);
-  }
-}
-
-@keyframes ef-select-bar-in {
-  from {
-    transform: scaleX(0);
-  }
 }
 
 @media (forced-colors: active) {
   .ef-select__box:focus-within::before { background: Highlight; }
   .ef-select__invalid { color: CanvasText; }
-  .ef-select__panel { border-color: CanvasText; }
-  .ef-select__panel::before { display: none; }
 }
 </style>

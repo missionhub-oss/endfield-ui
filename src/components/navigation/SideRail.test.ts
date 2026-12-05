@@ -14,6 +14,13 @@ import sideRailSubSource from "./SideRailSub.vue?raw";
 
 const icon = () => h("svg", { "data-test": "icon" });
 
+/* 合成 pointer 事件：jsdom 的 PointerEvent 不能直接写 pointerType */
+function pointerEvent(type: string, pointerType: string) {
+  const event = new Event(type, { bubbles: false, cancelable: true });
+  Object.defineProperty(event, "pointerType", { value: pointerType });
+  return event;
+}
+
 const Harness = defineComponent({
   props: {
     collapsed: { type: Boolean, default: false },
@@ -283,6 +290,147 @@ describe("SideRail", () => {
   it("打开态底色的选择器只认 data-popup-open，不认 data-state", () => {
     expect(sideRailSubSource).toContain(".ef-rail-item[data-popup-open]");
     expect(sideRailSubSource).not.toContain('.ef-rail-item[data-state="open"]');
+  });
+
+  it("展开面板静止时高度是 auto，不会被 reka 的高度变量裁成 0", () => {
+    const baseRule =
+      sideRailSubSource.match(/\.ef-side-rail-sub__panel \{([\s\S]*?)\}/)?.[1] ??
+      "";
+    expect(baseRule).not.toContain("height:");
+    expect(sideRailSubSource).toContain("ef-side-rail-sub-panel-open");
+    expect(sideRailSubSource).toContain("ef-side-rail-sub-panel-close");
+    expect(sideRailSubSource).toContain(
+      "var(--reka-collapsible-content-height)",
+    );
+  });
+
+  it("收起菜单用可中断的 transition 进场，退场另留一个 Presence 探针动画", () => {
+    expect(sideRailSubSource).toContain("@starting-style");
+    expect(sideRailSubSource).toContain("ef-side-rail-sub-menu-presence");
+    expect(sideRailSubSource).not.toContain("ef-side-rail-sub-menu-fade-in");
+  });
+
+  it("初始展开在渲染期扫描插槽，不在 setup 里调用默认插槽", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      mount(Harness, { props: { current: "people" } });
+      const messages = warn.mock.calls.map((call) => String(call[0]));
+      expect(
+        messages.some((message) =>
+          message.includes('Slot "default" invoked outside of the render function'),
+        ),
+      ).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("触摸点按能打开收起菜单：pointerenter 不会先打开再被点击关掉", async () => {
+    const wrapper = mount(Harness, {
+      props: { collapsed: true },
+      attachTo: document.body,
+    });
+    const trigger = wrapper.get('button[aria-haspopup="menu"]');
+
+    trigger.element.dispatchEvent(pointerEvent("pointerenter", "touch"));
+    await nextTick();
+    expect(trigger.attributes("aria-expanded")).toBe("false");
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+
+    await trigger.trigger("click");
+    await flushPromises();
+    expect(trigger.attributes("aria-expanded")).toBe("true");
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+
+    wrapper.unmount();
+  });
+
+  it("悬停打开菜单后的 500ms 内点击不会立刻关掉", async () => {
+    const wrapper = mount(Harness, {
+      props: { collapsed: true },
+      attachTo: document.body,
+    });
+    const trigger = wrapper.get('button[aria-haspopup="menu"]');
+
+    trigger.element.dispatchEvent(pointerEvent("pointerenter", "mouse"));
+    await flushPromises();
+    expect(trigger.attributes("aria-expanded")).toBe("true");
+
+    await trigger.trigger("click");
+    await flushPromises();
+    expect(trigger.attributes("aria-expanded")).toBe("true");
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+
+    wrapper.unmount();
+  });
+
+  it("键盘：Enter 打开收起菜单并把焦点放到第一项，Esc 关闭后回到父项", async () => {
+    const wrapper = mount(Harness, {
+      props: { collapsed: true },
+      attachTo: document.body,
+    });
+    const trigger = wrapper.get('button[aria-haspopup="menu"]');
+    (trigger.element as HTMLElement).focus();
+
+    await trigger.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    const items = [
+      ...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ];
+    expect(items.length).toBe(3);
+    expect(document.activeElement).toBe(items[0]);
+
+    items[0]!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger.element);
+
+    wrapper.unmount();
+  });
+
+  it("收起菜单跟随触发处的 data-theme", async () => {
+    const host = document.createElement("div");
+    host.setAttribute("data-theme", "dark");
+    document.body.appendChild(host);
+
+    const wrapper = mount(Harness, {
+      props: { collapsed: true },
+      attachTo: host,
+    });
+    const trigger = wrapper.get('button[aria-haspopup="menu"]');
+    await trigger.trigger("click");
+    await flushPromises();
+
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu?.getAttribute("data-theme")).toBe("dark");
+
+    wrapper.unmount();
+    host.remove();
+  });
+
+  it("icon prop 可以代替 #icon 插槽；根节点承接 li 原生属性", () => {
+    const wrapper = mount(SideRail, {
+      props: { "aria-label": "主导航" },
+      slots: {
+        default: () =>
+          h(
+            SideRailSub,
+            { label: "档案", icon, id: "archive-sub", "data-test": "sub" },
+            {
+              default: () => [
+                h(SideRailSubItem, { href: "#people" }, () => "人员"),
+              ],
+            },
+          ),
+      },
+    });
+    const root = wrapper.get("li.ef-side-rail-sub");
+    expect(root.attributes("id")).toBe("archive-sub");
+    expect(root.attributes("data-test")).toBe("sub");
+    expect(wrapper.find(".ef-side-rail-sub__icon svg").exists()).toBe(true);
   });
 
   it("没有地址的栏目传 onClick，是按钮", async () => {

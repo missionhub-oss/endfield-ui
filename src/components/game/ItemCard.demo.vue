@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /*
  * ItemCard 演示：六档稀有度、三种底纹、库存、选择/禁用、链接、缺失图片、
- * 长名称窄卡、名称/数量插槽、路由链接、自定义纹理与关图，以及局部亮暗/反转主题。
+ * 长名称窄卡、名称/数量/角标插槽、图片与回退的函数式入口、路由链接、
+ * 自定义纹理与关图，以及局部亮暗/反转主题。
  */
 import { defineComponent, h, ref } from "vue";
 import ItemCard, { type ItemCardLinkProps } from "./ItemCard.vue";
+import type { ItemIconImageProps } from "./ItemIcon.vue";
 import {
   bottle,
   bottleContent,
@@ -49,6 +51,26 @@ function renderLink({ href, className, children, ...rest }: ItemCardLinkProps) {
 const selected = ref(true);
 const showImage = ref(false);
 const longName = "协议技术特制高级晶体棱柱组";
+
+/* 参考的函数式 props 在 Vue 里也保留同名入口；槽位仍优先 */
+const renderName = (name: string) => h("strong", { class: "render-name" }, name);
+const renderCount = (count: number) =>
+  h("span", { class: "render-count" }, count.toLocaleString("zh-CN"));
+
+/* 和参考的 renderImage 同形：每层都会调用，返回自己的 <img> */
+const renderImage = ({ src, alt, className, loading }: ItemIconImageProps) =>
+  h("img", {
+    src,
+    alt,
+    class: [className, "adapter-image"],
+    loading,
+    draggable: false,
+  });
+
+/* 函数式 fallback：只在缺图时挂上，和 fallback={null} / #fallback 插槽并列展示 */
+const propFallback = h("span", { class: "custom-fallback" }, "待补图");
+/* 函数式 badges：和 #badges 插槽同形，槽位存在时槽位优先 */
+const propBadge = h("span", { class: "badge" }, "限定");
 </script>
 
 <template>
@@ -69,20 +91,32 @@ const longName = "协议技术特制高级晶体棱柱组";
     </section>
 
     <section>
-      <h3>物品、武器与敌人底纹</h3>
-      <div class="row">
+      <h3>物品、武器与敌人底纹（亮/暗成对）</h3>
+      <div class="themes">
         <div
-          v-for="kind in (['item', 'weapon', 'enemy'] as const)"
-          :key="kind"
-          class="stack"
+          v-for="theme in (['light', 'dark'] as const)"
+          :key="theme"
+          class="theme"
+          :class="`theme--${theme}`"
+          :data-theme="theme"
         >
-          <ItemCard
-            :kind="kind"
-            :name="{ item: '物品背景', weapon: '武器背景', enemy: '敌人背景' }[kind]"
-            image-url=""
-            :rarity="0"
-          />
-          <span class="caption">{{ kind }}</span>
+          <span class="caption">{{ theme }}</span>
+          <div class="row">
+            <div
+              v-for="kind in (['item', 'weapon', 'enemy'] as const)"
+              :key="kind"
+              class="stack"
+            >
+              <ItemCard
+                :kind="kind"
+                :name="{ item: '物品背景', weapon: '武器背景', enemy: '敌人背景' }[kind]"
+                image-url=""
+                :rarity="0"
+                :fallback="null"
+              />
+              <span class="caption">{{ kind }}</span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -217,16 +251,72 @@ const longName = "协议技术特制高级晶体棱柱组";
     </section>
 
     <section>
+      <h3>自定义图片适配器与回退</h3>
+      <div class="row items-end">
+        <ItemCard
+          kind="item"
+          name="自定义图片"
+          :image-url="prism"
+          :rarity="4"
+        >
+          <template
+            #image="{ src, alt, className: imageClass, style: imageStyle, loading }"
+          >
+            <img
+              :src="src"
+              :alt="alt"
+              :class="imageClass"
+              :style="imageStyle"
+              :loading="loading"
+              class="adapter-image"
+              draggable="false"
+            />
+          </template>
+        </ItemCard>
+        <ItemCard
+          kind="item"
+          name="函数式图片"
+          :image-url="prism"
+          :rarity="4"
+          :render-image="renderImage"
+        />
+        <ItemCard
+          kind="item"
+          name="自定义回退"
+          image-url=""
+          :rarity="0"
+        >
+          <template #fallback>
+            <span class="custom-fallback">暂无图像</span>
+          </template>
+        </ItemCard>
+        <ItemCard
+          kind="item"
+          name="函数式回退"
+          image-url=""
+          :rarity="0"
+          :fallback="propFallback"
+        />
+        <ItemCard
+          kind="item"
+          name="不显示回退"
+          image-url=""
+          :rarity="0"
+          :fallback="null"
+        />
+      </div>
+    </section>
+
+    <section>
       <h3>80px 窄卡与长名称</h3>
       <div class="row">
-        <div class="narrow">
-          <ItemCard
-            kind="item"
-            :name="longName"
-            :image-url="prism"
-            :rarity="4"
-          />
-        </div>
+        <ItemCard
+          kind="item"
+          :name="longName"
+          :image-url="prism"
+          :rarity="4"
+          style="width: 80px"
+        />
       </div>
     </section>
 
@@ -253,6 +343,33 @@ const longName = "协议技术特制高级晶体棱柱组";
           :count="7"
           variant="inventory"
           :show-name="false"
+        />
+        <ItemCard
+          kind="item"
+          name="函数式渲染"
+          :image-url="goldTicket"
+          :rarity="4"
+          :count="12000"
+          variant="inventory"
+          :render-name="renderName"
+          :render-count="renderCount"
+        />
+        <ItemCard
+          kind="item"
+          name="函数式角标"
+          :image-url="crystalShell"
+          :rarity="2"
+          :badges="propBadge"
+        />
+        <!-- 原生 HTML 里布尔属性只能写字符串；这里验证 "false" 也会隐藏名称 -->
+        <ItemCard
+          kind="item"
+          name="字符串关闭名称"
+          :image-url="goldTicket"
+          :rarity="4"
+          :count="3"
+          variant="inventory"
+          show-name="false"
         />
       </div>
     </section>
@@ -306,6 +423,8 @@ h3 {
   text-transform: uppercase;
 }
 .row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
+/* 缺图/恢复那组要和按钮底对齐 */
+.items-end { align-items: flex-end; }
 .stack { display: grid; gap: 0.5rem; justify-items: center; }
 .caption { color: var(--ef-ink-secondary); font-size: var(--ef-text-xs); }
 .plain {
@@ -317,7 +436,18 @@ h3 {
   font-size: var(--ef-text-xs);
   cursor: pointer;
 }
-.narrow { width: 5rem; }
+/* #image 适配器接管每一层；这里给主图加一点风格，证明自定义渲染确实生效 */
+.adapter-image { filter: saturate(0.55); }
+.custom-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgb(255 255 255 / 70%);
+  font-size: var(--ef-text-xs);
+}
+.render-name { font-weight: 800; }
+.render-count { color: var(--ef-accent-ink); font-variant-numeric: tabular-nums; }
 /* 自定义背景/底边变量：右侧同款在 off 开关下应退回默认底色与 3px 色带 */
 .texture-sample {
   --ef-game-itemcard-bg-item: repeating-linear-gradient(

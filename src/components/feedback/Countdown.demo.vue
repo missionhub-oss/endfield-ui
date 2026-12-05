@@ -45,7 +45,8 @@ function restart() {
 
     <section>
       <h3>到期</h3>
-      <div class="stack">
+      <!-- 参考故事用 items-start：到期胶囊保持内容宽，不被 flex 列拉成整行 -->
+      <div class="stack stack--start">
         <Countdown
           :to="deadline"
           :urgent-within="3 * SECOND"
@@ -83,6 +84,8 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .stack { display: flex; flex-direction: column; gap: 1rem; }
+/* 只给到期段：胶囊按内容宽显示，其余段保持整行 */
+.stack--start { align-items: flex-start; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .readout {
   margin: 0;

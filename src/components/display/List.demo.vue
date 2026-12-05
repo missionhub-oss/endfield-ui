@@ -1,10 +1,16 @@
 <script setup lang="ts">
 /*
- * List 演示：静态行、可选中的行、链接与禁用、紧凑行高、完成态、深色行带。
+ * List 演示：静态行、可选中的行、链接与禁用、紧凑行高、完成态、深色行带，
+ * 以及 Panel / ScrollArea / Drawer 里的组合用法。
  */
 import { ref } from "vue";
+import Button from "../action/Button.vue";
+import Drawer from "../overlay/Drawer.vue";
 import List from "./List.vue";
 import ListRow from "./ListRow.vue";
+import Panel from "./Panel.vue";
+import PanelHeader from "./PanelHeader.vue";
+import ScrollArea from "./ScrollArea.vue";
 import Tag from "./Tag.vue";
 
 const samples = [
@@ -136,6 +142,40 @@ function selectBand(id: string) {
         </List>
       </div>
     </section>
+
+    <section>
+      <h3>组合：面板里的长列表（自己滚，不撑高面板）</h3>
+      <Panel class="combo-panel">
+        <PanelHeader extra="08">站点</PanelHeader>
+        <ScrollArea aria-label="站点列表" class="combo-scroll">
+          <List aria-label="站点列表">
+            <ListRow href="#N-01" end="N-01">北区仓储站</ListRow>
+            <ListRow href="#N-07" end="N-07">三号管廊中继</ListRow>
+            <ListRow href="#E-02" end="E-02">东线补给点</ListRow>
+            <ListRow href="#E-05" end="E-05">第三岩层营地</ListRow>
+            <ListRow href="#S-03" end="S-03">南口检修站</ListRow>
+            <ListRow href="#S-08" end="S-08">气象观测点</ListRow>
+            <ListRow href="#W-04" end="W-04">西线转运场</ListRow>
+            <ListRow href="#W-09" end="W-09">备用电源站</ListRow>
+          </List>
+        </ScrollArea>
+      </Panel>
+    </section>
+
+    <section>
+      <h3>组合：抽屉导航（单个 class 负外边距铺满）</h3>
+      <div class="row">
+        <Drawer side="left" size="sm" title="导航">
+          <template #trigger><Button variant="light">打开导航</Button></template>
+          <List class="list-bleed" aria-label="导航">
+            <ListRow href="#terminal" selected>终端</ListRow>
+            <ListRow href="#depot">仓库</ListRow>
+            <ListRow href="#survey">测绘</ListRow>
+            <ListRow href="#settings">设置</ListRow>
+          </List>
+        </Drawer>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -151,4 +191,10 @@ h3 {
 }
 .narrow { max-width: 28rem; }
 .narrow-box { width: 13rem; border: 1px dashed var(--ef-line-strong); }
+
+/* 组合演示：面板不限高，滚动交给内部 ScrollArea；画布演示抽屉正文的 1rem 内边距 */
+.combo-panel { max-width: 20rem; }
+.combo-scroll { max-height: 14rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.list-bleed { margin-inline: -1rem; }
 </style>

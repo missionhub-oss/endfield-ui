@@ -1,6 +1,40 @@
 <script lang="ts">
 /** 多行文本的两种画法：凹陷底 + 底边线，或四边描边。 */
 export type TextareaVariant = "sunken" | "outline";
+
+/*
+ * 公开自有 props。运行时只注册这些字段；原生 <textarea> 属性继续经 $attrs
+ * 落到里面的控件。不要写成 `interface TextareaOwnProps extends 导入的原生属性类型`：
+ * @vue/compiler-sfc 会把整段运行时 props 丢掉（见 src/props-contract.test.ts）。
+ */
+export interface TextareaOwnProps {
+  /** sunken 凹陷底 + 底边线（默认），outline 四边描边。 */
+  variant?: TextareaVariant;
+  /** 错误态：底边线变红，右侧不画图标（多行文本的图标会挤在角落）。 */
+  invalid?: boolean;
+  /** 右下角显示字数；有 maxLength 时显示成 “12 / 200”。 */
+  showCount?: boolean;
+  /** 初始行数，默认三行；最小高度仍按三行留。 */
+  rows?: number;
+  /** 最大字符数：既限制输入，也决定字数区怎么写。 */
+  maxLength?: number;
+  /** v-model 的值。 */
+  modelValue?: string | number;
+  /** 受控值：没有 v-model 时使用；后续变化会同步进输入区，和参考的 value 对齐。 */
+  value?: string | number;
+  /** 非受控初始值；没有 v-model / value 时用它起手，并作为表单 reset 的默认值。 */
+  defaultValue?: string | number;
+  /**
+   * 里面 <textarea> 的 id。普通 Vue 用法也可以直接写 `id`；
+   * 原生自定义元素上 `id` 是宿主自己的，内部控件用这个 prop 命名。
+   */
+  textareaId?: string;
+  /** 外部说明；和 Field 的 help / error 合并后写到 textarea 的 aria-describedby。 */
+  ariaDescribedby?: string;
+  disabled?: boolean;
+  required?: boolean;
+  readonly?: boolean;
+}
 </script>
 
 <script setup lang="ts">
@@ -13,60 +47,59 @@ export type TextareaVariant = "sunken" | "outline";
  *     <Textarea v-model="note" :max-length="200" show-count />
  *   </Field>
  *   <Textarea default-value="这条记录已归档。" variant="outline" readonly />
- *   <Textarea value="没有 v-model 时，原生 value 也作为初始内容。" />
+ *   <Textarea :value="draft" />           // 没有 v-model 时 value 是受控值，后续变化会同步
+ *   <Textarea id="note" ... />            // Vue：id 落到内部 textarea
+ *   <ef-textarea textarea-id="note" ...>  // 原生：宿主 id 自己留着
  *
  * class 给外框；style 与其余属性给里面的 <textarea>。
  * 字数默认不显示；showCount 打开后，有 maxLength 时写成 “12 / 200”。
+ * defaultValue 同时写成 DOM 默认值，带 <form> 的表单重置会回到它。
  */
-import { computed, ref, useAttrs, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  onUpdated,
+  ref,
+  useAttrs,
+  watch,
+} from "vue";
 import { useFieldControl } from "../../composables/useField";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    /** sunken 凹陷底 + 底边线（默认），outline 四边描边。 */
-    variant?: TextareaVariant;
-    /** 错误态：底边线变红，右侧不画图标（多行文本的图标会挤在角落）。 */
-    invalid?: boolean;
-    /** 右下角显示字数；有 maxLength 时显示成 “12 / 200”。 */
-    showCount?: boolean;
-    /** 初始行数，默认三行；最小高度仍按三行留。 */
-    rows?: number;
-    /** 最大字符数：既限制输入，也决定字数区怎么写。 */
-    maxLength?: number;
-    /** v-model 的值。 */
-    modelValue?: string;
-    /** 非受控初始值；没有 v-model / 原生 value 时用它起手。 */
-    defaultValue?: string;
-    id?: string;
-    disabled?: boolean;
-    required?: boolean;
-    readonly?: boolean;
-  }>(),
-  {
-    variant: "sunken",
-    showCount: false,
-    rows: 3,
-    readonly: false,
-    /* 保持 undefined，Field 的 required/disabled/invalid 才能传进来 */
-    disabled: undefined,
-    required: undefined,
-    invalid: undefined,
-  },
-);
+const props = withDefaults(defineProps<TextareaOwnProps>(), {
+  variant: "sunken",
+  showCount: false,
+  rows: 3,
+  readonly: false,
+  /* 保持 undefined，Field 的 required/disabled/invalid 才能传进来 */
+  disabled: undefined,
+  required: undefined,
+  invalid: undefined,
+});
 
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const attrs = useAttrs();
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
 
+/* isCE 只在原生自定义元素里为 true；宿主上的 id 属于宿主，不能复制给内部控件 */
+const isCustomElement = useIsCustomElement();
+
+/* 普通 Vue 用法里手写的 id 仍落到内部 textarea（和参考一致） */
+const nativeId = computed(() =>
+  isCustomElement ? undefined : typeof attrs.id === "string" ? attrs.id : undefined,
+);
+
 /*
  * 用 getter 把当前 props / attrs 交给 useFieldControl：它内部的 computed
  * 每次求值都会重新读这些 getter，disabled / invalid 等动态传入才会跟着变。
+ * textareaId / id 显式给出时优先于 Field 生成的 id（参考的 id prop 也是这个顺序）。
  */
 const control = useFieldControl({
   get id() {
-    return props.id;
+    return props.textareaId ?? nativeId.value;
   },
   get disabled() {
     return props.disabled;
@@ -78,7 +111,15 @@ const control = useFieldControl({
     return props.invalid;
   },
   get describedBy() {
-    return attrs["aria-describedby"] as string | undefined;
+    /*
+     * 原生自定义元素会把 attribute 名 camelize 成 ariadescribedby；
+     * 声明了 ariaDescribedby prop 后它从 props 进来，两个落点都读一遍兜底。
+     */
+    const direct =
+      props.ariaDescribedby ??
+      (attrs["aria-describedby"] as string | undefined) ??
+      (attrs.ariadescribedby as string | undefined);
+    return direct;
   },
 });
 
@@ -91,20 +132,26 @@ const maxLength = computed(() => {
   return Number.isFinite(parsed) ? parsed : undefined;
 });
 
-/* 没有 v-model 时：原生 value 优先于 defaultValue，只作为第一次渲染的内容 */
-const nativeValue =
-  attrs.value === undefined || attrs.value === null
-    ? undefined
-    : String(attrs.value);
+/* 初值优先级与参考一致：v-model > value > defaultValue；数字统一转成字符串 */
 const innerValue = ref(
-  props.modelValue ?? nativeValue ?? props.defaultValue ?? "",
+  String(props.modelValue ?? props.value ?? props.defaultValue ?? ""),
 );
 
 /* 父级 v-model 换值（含清空）时同步到本地，字数才会跟着变 */
 watch(
   () => props.modelValue,
   (next) => {
-    if (next !== undefined) innerValue.value = next;
+    if (next === undefined) return;
+    innerValue.value = String(next);
+  },
+);
+
+/* 受控 value（含原生 setAttribute('value')）后来变化也要同步，不能只读初值 */
+watch(
+  () => props.value,
+  (next) => {
+    if (next === undefined || props.modelValue !== undefined) return;
+    innerValue.value = String(next);
   },
 );
 
@@ -117,9 +164,82 @@ const value = computed({
   },
 });
 
-/* 外框拿 class；style 和其余属性原样给 textarea（和参考一致） */
+/*
+ * textarea 的 DOM 默认值来自它的文本内容，不是 attribute；v-model 只写当前值，
+ * 所以 defaultValue 要单独写到元素上，带 <form> 的重置才能回到预填内容。
+ */
+function applyDefaultValue() {
+  const el = textareaEl.value;
+  if (!el) return;
+  const next = String(props.defaultValue ?? "");
+  if (el.defaultValue === next) return;
+  el.defaultValue = next;
+  /* 有些实现写默认值时会顺带改当前值；当前内容以 innerValue 为准，写回去 */
+  el.value = innerValue.value;
+}
+
+let resetForm: HTMLFormElement | null = null;
+let resetTimer: ReturnType<typeof setTimeout> | undefined;
+
+function readAfterReset() {
+  const el = textareaEl.value;
+  if (!el || el.value === innerValue.value) return;
+  innerValue.value = el.value;
+  /* v-model 父级也要知道内容被表单重置了，否则它的值会停在重置前 */
+  emit("update:modelValue", el.value);
+}
+
+/*
+ * reset 事件派发时浏览器还没恢复默认值；先排一个微任务，
+ * 再用宏任务兜底（部分实现把恢复动作放在事件默认行为之后）。
+ */
+function syncAfterReset() {
+  queueMicrotask(readAfterReset);
+  clearTimeout(resetTimer);
+  resetTimer = setTimeout(readAfterReset, 0);
+}
+
+function syncFormResetListener() {
+  const form = textareaEl.value?.form ?? null;
+  if (form === resetForm) return;
+  resetForm?.removeEventListener("reset", syncAfterReset);
+  resetForm = form;
+  resetForm?.addEventListener("reset", syncAfterReset);
+}
+
+onMounted(() => {
+  applyDefaultValue();
+  /* 表单可能在挂载后才关联控件；挂载时按当时的结果挂一次监听 */
+  syncFormResetListener();
+});
+
+/* form 属性 / DOM 位置可能后来才变，更新时轻量核对一次；没变直接返回 */
+onUpdated(syncFormResetListener);
+
+onBeforeUnmount(() => {
+  resetForm?.removeEventListener("reset", syncAfterReset);
+  resetForm = null;
+  clearTimeout(resetTimer);
+  resetTimer = undefined;
+});
+
+/* defaultValue 后来变化时重写默认值；不传时清空，与参考的 defaultValue 语义一致 */
+watch(
+  () => props.defaultValue,
+  () => applyDefaultValue(),
+);
+
+/* 外框拿 class；id 由 :id 统一绑定，value / maxlength / aria-describedby 也各有显式落点 */
 const textareaAttrs = computed(() => {
-  const { class: _class, value: _value, ...rest } = attrs;
+  const {
+    class: _class,
+    id: _id,
+    value: _value,
+    maxlength: _maxlength,
+    "aria-describedby": _describedBy,
+    ariadescribedby: _describedByCamel,
+    ...rest
+  } = attrs;
   return rest;
 });
 
@@ -127,7 +247,7 @@ const length = computed(() => value.value.length);
 const hasCount = computed(() => props.showCount);
 
 /* 父组件拿到的 ref 对着里面的 textarea，可以 focus / select / 选中范围 */
-defineExpose({
+const exposedApi = {
   textarea: textareaEl,
   focus: (options?: FocusOptions) => textareaEl.value?.focus(options),
   blur: () => textareaEl.value?.blur(),
@@ -137,7 +257,61 @@ defineExpose({
     end: number,
     direction?: "forward" | "backward" | "none",
   ) => textareaEl.value?.setSelectionRange(start, end, direction),
-});
+};
+
+/*
+ * 参考的 ref 直接是 <textarea>。Vue 的 expose 不能交裸元素（命令要留着），
+ * 所以补一层只读转发：ref.value.scrollHeight / selectionStart / value 照常读，
+ * 元素方法绑定回元素本身，避免原生方法丢了 this。
+ */
+type TextareaExpose = typeof exposedApi &
+  Pick<
+    HTMLTextAreaElement,
+    | "value"
+    | "defaultValue"
+    | "textLength"
+    | "selectionStart"
+    | "selectionEnd"
+    | "selectionDirection"
+    | "scrollHeight"
+    | "scrollTop"
+    | "scrollWidth"
+    | "form"
+    | "validity"
+  >;
+
+const exposed = new Proxy(exposedApi, {
+  get(target, key, receiver) {
+    if (Reflect.has(target, key)) return Reflect.get(target, key, receiver);
+    const el = textareaEl.value;
+    if (!el || typeof key === "symbol") return undefined;
+    const next = Reflect.get(el, key);
+    return typeof next === "function" ? next.bind(el) : next;
+  },
+  /* ref.value.value = "…" 要真的改内容并同步 v-model，不能只落在包装对象上 */
+  set(target, key, next, receiver) {
+    if (Reflect.has(target, key) || key === "textarea" || typeof key === "symbol") {
+      return Reflect.set(target, key, next, receiver);
+    }
+    if (key === "value") {
+      value.value = String(next ?? "");
+      return true;
+    }
+    const el = textareaEl.value;
+    if (!el) return false;
+    Reflect.set(el, key, next);
+    return true;
+  },
+  /* Vue 的 exposeProxy 先用 `key in exposed` 判断，元素字段也要在 has 里认 */
+  has(target, key) {
+    if (Reflect.has(target, key)) return true;
+    const el = textareaEl.value;
+    if (!el || typeof key === "symbol") return false;
+    return key in el;
+  },
+}) as TextareaExpose;
+
+defineExpose(exposed);
 </script>
 
 <template>
@@ -192,7 +366,7 @@ defineExpose({
   min-width: 0;
   flex-direction: column;
   font-size: var(--ef-text-base);
-  line-height: 1.6;
+  line-height: var(--ef-text-base--line-height);
   color: var(--ef-ink);
   transition: color var(--ef-duration-fast) var(--ef-ease-standard),
     border-color var(--ef-duration-fast) var(--ef-ease-standard),
@@ -311,6 +485,7 @@ defineExpose({
   font-size: var(--ef-text-xs);
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   color: var(--ef-ink-secondary);
   pointer-events: none;
 }

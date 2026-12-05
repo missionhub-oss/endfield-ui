@@ -1,10 +1,23 @@
 <script lang="ts">
-/** 开关的两档尺寸由内容决定；双标签时轨道固定 32px 高。 */
-export type SwitchProps = {
+/*
+ * Switch 的公开类型。
+ *
+ * 自有 props 单独成层给 defineProps 读，运行时才会生成 props 声明；
+ * 公开类型再把普通 Vue 写法的 id 补回来（它不进运行时 props，继续走 $attrs）。
+ */
+/** 开关自己的 props；运行时只声明这些，其余原生属性继续走 $attrs。 */
+export interface SwitchOwnProps {
   /** 受控的开关状态。 */
   modelValue?: boolean;
   /** 非受控时的初始状态。 */
   defaultValue?: boolean;
+  /** 原生 input 的“默认选中”写法；等价于 defaultValue。 */
+  defaultChecked?: boolean;
+  /**
+   * 参考写法的选中值。没有 v-model 时作为起点（等同 defaultValue），
+   * 原生自定义元素上写 `checked` 也能从开启态开始。
+   */
+  checked?: boolean;
   /** 双标签开关：关闭时的值，写在轨道左半（如 “2D”）。 */
   offLabel?: string;
   /** 双标签开关：开启时的值，写在轨道右半（如 “3D”）。 */
@@ -12,10 +25,19 @@ export type SwitchProps = {
   disabled?: boolean;
   invalid?: boolean;
   required?: boolean;
-  id?: string;
+  /**
+   * 里面 <input> 的 id。普通 Vue 用法也可以直接写 `id`；
+   * 原生自定义元素上 `id` 是宿主自己的，内部 input 用这个 prop 命名。
+   */
+  inputId?: string;
   name?: string;
   /** 表单提交的值，默认 “on”。 */
   value?: string;
+}
+
+/** 公开类型：自有 props + 普通 Vue 写法的 id（落到内部 input）。 */
+export type SwitchProps = SwitchOwnProps & {
+  id?: string;
 };
 </script>
 
@@ -32,43 +54,113 @@ export type SwitchProps = {
 
  * 原生 <input type="checkbox" role="switch">。两个值都要显示时同时给
  * offLabel 与 onLabel，旋钮盖住当前那一个；#off-label / #on-label 只换内容。
+ * class 给整行，style 与其余属性给 input；`checked` / `default-checked` 是
+ * 原生写法，没传 v-model 时作为起点。原生自定义元素上内部 input 用 inputId 命名。
  */
-import { computed, useAttrs } from "vue";
+import { computed, ref, useAttrs } from "vue";
 import { useControllableState } from "../../composables/useControllableState";
 import { useFieldControl } from "../../composables/useField";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<SwitchProps>(), {
+const props = withDefaults(defineProps<SwitchOwnProps>(), {
   modelValue: undefined,
+  defaultValue: undefined,
+  defaultChecked: undefined,
+  checked: undefined,
   disabled: undefined,
   required: undefined,
   invalid: undefined,
 });
 const attrs = useAttrs();
 
+/* isCE 只在原生自定义元素里为 true；宿主上的 id 属于宿主，不能复制给内部 input */
+const isCustomElement = useIsCustomElement();
+
+/*
+ * 普通 Vue 用法里 id 落到内部 input；自定义元素上 id 是宿主自己的，
+ * 复制给内部 input 会出现重复 id，所以那边只认 inputId。
+ */
+const nativeId = computed(() => {
+  if (isCustomElement) return undefined;
+  return typeof attrs.id === "string" ? attrs.id : undefined;
+});
+
 const emit = defineEmits<{
   "update:modelValue": [checked: boolean];
   checkedChange: [checked: boolean];
 }>();
 
+/* 没有 v-model 时，原生 checked / default-checked 也能作为起点；起点固定，后续变化不追 */
+const initialChecked =
+  props.defaultValue ?? props.defaultChecked ?? props.checked ?? false;
+
 const [model, setModel] = useControllableState<boolean>({
   value: () => props.modelValue,
-  defaultValue: props.defaultValue ?? false,
+  defaultValue: initialChecked,
   onChange: (next) => emit("update:modelValue", next),
 });
 
+/*
+ * 用 getter 把当前 props / attrs 交给 useFieldControl：它内部的 computed
+ * 每次求值都会重新读这些 getter，挂载后切换 disabled / invalid / required
+ * 或换 id / aria-describedby 才会跟着变。
+ */
 const control = useFieldControl({
-  id: props.id,
-  disabled: props.disabled,
-  required: props.required,
-  invalid: props.invalid,
-  describedBy: attrs["aria-describedby"] as string | undefined,
+  get id() {
+    return props.inputId ?? nativeId.value;
+  },
+  get disabled() {
+    return props.disabled;
+  },
+  get required() {
+    return props.required;
+  },
+  get invalid() {
+    return props.invalid;
+  },
+  get describedBy() {
+    return attrs["aria-describedby"] as string | undefined;
+  },
 });
 
+/* class 给整行；style 和参考一致落到 input；checked 系列由组件自己合成 */
 const inputAttrs = computed(() => {
-  const { class: _class, style: _style, ...rest } = attrs;
+  const {
+    class: _class,
+    id: _id,
+    "aria-invalid": _invalid,
+    "aria-describedby": _describedBy,
+    ...rest
+  } = attrs;
   return rest;
+});
+
+/*
+ * 受控写 checked；非受控同时写原生 defaultChecked，表单 reset 才会回到初始状态。
+ * defaultChecked 必须先于 checked 落 DOM，否则首次渲染会被覆盖。
+ */
+const checkedAttrs = computed<{ defaultChecked?: boolean; checked: boolean }>(
+  () => ({
+    defaultChecked:
+      props.modelValue === undefined ? initialChecked : undefined,
+    checked: model.value,
+  }),
+);
+
+/* 绑定对象合并一次：模板里不能写两个无参数 v-bind */
+const bindings = computed(() => ({
+  ...inputAttrs.value,
+  ...checkedAttrs.value,
+}));
+
+/* 内部 input 暴露给父组件，可以 focus / 读写 checked */
+const inputRef = ref<HTMLInputElement | null>(null);
+defineExpose({
+  input: inputRef,
+  focus: () => inputRef.value?.focus(),
+  blur: () => inputRef.value?.blur(),
 });
 
 /* aria-invalid 只认布尔和两个拼写提示；其余字符串按未传处理 */
@@ -96,9 +188,15 @@ const dual = computed(
 );
 
 function onChange(event: Event) {
-  const next = (event.target as HTMLInputElement).checked;
+  const input = event.target as HTMLInputElement;
+  const next = input.checked;
   setModel(next);
   emit("checkedChange", next);
+  /*
+   * 受控时父级可能拒绝这次更新；浏览器已经把 DOM 切过去了，
+   * 这里立刻拉回当前 model，避免开关看起来变了而业务值没变。
+   */
+  if (props.modelValue !== undefined) input.checked = model.value;
 }
 </script>
 
@@ -109,7 +207,6 @@ function onChange(event: Event) {
       $attrs.class,
       { 'is-disabled': control.disabled.value, 'is-dual': dual },
     ]"
-    :style="$attrs.style"
   >
     <span class="ef-switch__control">
       <span
@@ -117,14 +214,14 @@ function onChange(event: Event) {
         :class="{ 'ef-switch__track--dual': dual }"
       >
         <input
-          v-bind="inputAttrs"
+          ref="inputRef"
+          v-bind="bindings"
           :id="control.id.value"
           type="checkbox"
           role="switch"
           class="ef-switch__input"
           :name="name"
           :value="value"
-          :checked="model"
           :disabled="control.disabled.value"
           :required="control.required.value"
           :aria-invalid="ariaInvalid"
@@ -171,7 +268,12 @@ function onChange(event: Event) {
   color: var(--ef-ink);
 }
 
-.ef-switch.is-disabled {
+/*
+ * 禁用来自 prop / Field，也可能来自祖先 <fieldset disabled>——后一种
+ * 组件拿不到上下文，只能看 input 自己的 :disabled 状态。
+ */
+.ef-switch.is-disabled,
+.ef-switch:has(.ef-switch__input:disabled) {
   cursor: not-allowed;
   color: var(--ef-ink-disabled);
 }
@@ -202,9 +304,11 @@ function onChange(event: Event) {
   font-size: var(--ef-text-xs);
   font-weight: 700;
   line-height: 1;
+  @include tabular;
 }
 
-/* 轨道本体就是 input，背景随状态换 */
+/* 轨道本体就是 input，背景随状态换。
+   参考的 input 没有 cursor-pointer；整行禁用时才换成 not-allowed。 */
 .ef-switch__input {
   position: absolute;
   inset: 0;
@@ -215,7 +319,6 @@ function onChange(event: Event) {
   border: 0;
   border-radius: 9999px;
   background: var(--ef-line-strong);
-  cursor: pointer;
   transition:
     background-color var(--ef-duration-fast) var(--ef-ease-standard),
     border-color var(--ef-duration-fast) var(--ef-ease-standard);
@@ -312,8 +415,10 @@ function onChange(event: Event) {
   color: var(--ef-ink);
 }
 
-/* 禁用时两个值一起变浅，盖过选中态 */
-.ef-switch.is-disabled .ef-switch__value {
+/* 禁用时两个值一起变浅，盖过选中态。
+   用 input 的 :disabled 兄弟选择器而不是根类：祖先 <fieldset disabled>
+   不会给组件上下文，但 input 自己会命中 :disabled，这条规则跟着生效。 */
+.ef-switch__input:disabled ~ .ef-switch__value {
   color: var(--ef-ink-disabled);
 }
 
@@ -401,8 +506,13 @@ function onChange(event: Event) {
   .ef-switch.is-disabled .ef-switch__input:checked ~ .ef-switch__value--on {
     color: Canvas;
   }
+  /* 祖先 <fieldset disabled> 的禁用态：input 自己 :disabled，两个值统一压成灰字 */
+  .ef-switch__input:disabled ~ .ef-switch__value {
+    color: GrayText;
+  }
 
-  .ef-switch.is-disabled {
+  .ef-switch.is-disabled,
+  .ef-switch:has(.ef-switch__input:disabled) {
     color: GrayText;
   }
 }

@@ -44,22 +44,37 @@ export type BadgeProps = BadgeOwnProps & Omit<HTMLAttributes, "children">;
 import { computed, useSlots } from "vue";
 
 const props = withDefaults(defineProps<BadgeOwnProps>(), {
+  /*
+   * 原生 <ef-badge max="9"> 传进来是字符串。Vue 的 Number 运行时类型在生产构建
+   * 会被剥离成 {}，浏览器上退回字典序比较（"12" > "9" 为假），所以运行时统一
+   * 用 toCount 归一，不能依赖声明里的 number 类型。
+   */
   max: 99,
   showZero: false,
   dot: false,
 });
 
+/** 数字或数字字符串都归一成 number；空值与非法值当成没传。 */
+function toCount(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 const slots = useSlots();
 const wrapped = computed(() => props.wrapped || !!slots.default);
+const countValue = computed(() => toCount(props.count));
+const maxValue = computed(() => toCount(props.max) ?? 99);
 const visible = computed(
   () =>
     props.dot ||
-    (props.count !== undefined && (props.count > 0 || props.showZero)),
+    (countValue.value !== undefined &&
+      (countValue.value > 0 || props.showZero)),
 );
 const text = computed(() =>
-  props.count !== undefined && props.count > props.max
-    ? `${props.max}+`
-    : props.count,
+  countValue.value !== undefined && countValue.value > maxValue.value
+    ? `${maxValue.value}+`
+    : countValue.value,
 );
 </script>
 

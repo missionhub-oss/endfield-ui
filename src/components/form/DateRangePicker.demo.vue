@@ -3,7 +3,7 @@
  * DateRangePicker 演示：两下选区、范围限制、尺寸与两种外框、状态、表单、同一天与换写法。
  * 文案与日期全部虚构。
  */
-import { computed, ref } from "vue";
+import { computed, h, ref } from "vue";
 import DateRangePicker from "./DateRangePicker.vue";
 import Field from "./Field.vue";
 import type { DateRange } from "./Calendar.vue";
@@ -38,6 +38,18 @@ function submit(event: Event) {
 
 const customFormat = (value: string) =>
   `${Number(value.slice(5, 7))} 月 ${Number(value.slice(8))} 日`;
+
+/* 提示与占位可以直接给标记：不必再开插槽 */
+const markedPlaceholder = h("span", null, [
+  "选",
+  h("em", { class: "mark" }, "起止"),
+  "日期",
+]);
+const markedHint = h("span", null, [
+  "先点",
+  h("strong", null, "起始日"),
+  "，再点结束日。",
+]);
 </script>
 
 <template>
@@ -133,6 +145,16 @@ const customFormat = (value: string) =>
         default-open
       />
     </section>
+
+    <section>
+      <h3>提示与占位可以直接给标记</h3>
+      <DateRangePicker
+        aria-label="带标记的提示"
+        :today="TODAY"
+        :placeholder="markedPlaceholder"
+        :hint="markedHint"
+      />
+    </section>
   </div>
 </template>
 
@@ -151,6 +173,7 @@ h3 {
 .stack--wide { max-width: 28rem; }
 .sunken { background: var(--ef-surface-sunken); padding: 1rem; }
 .status { font-family: var(--ef-font-tech); font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
+.mark { color: var(--ef-ink-secondary); font-style: normal; }
 .plain-button {
   justify-self: start;
   border: 1px solid var(--ef-line-strong);

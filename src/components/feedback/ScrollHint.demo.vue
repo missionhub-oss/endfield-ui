@@ -32,7 +32,7 @@ const stillScroller = ref<HTMLElement | null>(null);
         <div ref="shortScroller" class="frame__scroller">
           <div class="frame__hero">往下滚动试试</div>
           <div class="frame__body">
-            <p v-for="line in 6" :key="line">第 {{ line }} 段正文。</p>
+            <p v-for="line in 8" :key="line">第 {{ line }} 段正文。回到顶部后提示会重新出现。</p>
           </div>
         </div>
         <ScrollHint :target="shortScroller" variant="chevron" label="下滑" class="frame__hint" />
@@ -57,7 +57,7 @@ section { display: grid; gap: 0.75rem; }
 h3 {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
-  letter-spacing: 0.05em;
+  letter-spacing: var(--ef-tracking-label, 0.05em);
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
@@ -75,6 +75,8 @@ h3 {
   background: var(--ef-surface-sunken);
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
+  /* 对齐参考 text-xs 的 1.25 行高；字阶令牌缺行高时退回参考值 */
+  line-height: var(--ef-text-xs--line-height, 1.25);
   color: var(--ef-ink-tertiary);
 }
 .frame__body {
@@ -83,6 +85,8 @@ h3 {
   gap: 0.75rem;
   padding: 1rem;
   font-size: var(--ef-text-sm);
+  /* 对齐参考 text-sm 的 1.4 行高，否则正文比参考松、首屏多出滚动余量 */
+  line-height: var(--ef-text-sm--line-height, 1.4);
   color: var(--ef-ink-secondary);
 }
 .frame__body p { margin: 0; }

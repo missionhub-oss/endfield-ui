@@ -5,7 +5,7 @@
  */
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
-import { h } from "vue";
+import { defineCustomElement, h, nextTick } from "vue";
 import type { PanelProps } from "../../types/props";
 import Panel from "./Panel.vue";
 import PanelBody from "./PanelBody.vue";
@@ -14,6 +14,7 @@ import PanelRow from "./PanelRow.vue";
 import PanelRows from "./PanelRows.vue";
 /* css: false 时样式不进 DOM，默认描边契约直接锁在 SFC 上 */
 import source from "./Panel.vue?raw";
+import demoSource from "./Panel.demo.vue?raw";
 
 describe("Panel", () => {
   it("标题默认是 h3，level 可改", () => {
@@ -66,6 +67,45 @@ describe("Panel", () => {
     });
     expect(wrapper.classes()).not.toContain("ef-panel--bordered");
     expect(wrapper.attributes("data-bordered")).toBeUndefined();
+  });
+
+  it('原生属性形态 bordered="false" 同样去掉描边，裸属性仍是描边', () => {
+    // 自定义元素的 HTML 属性永远是字符串：Boolean 只能表达“有/无”，
+    // 所以 Panel 额外接受 "false"；空字符串与裸属性按 HTML 语义视为开启。
+    const off = mount(Panel, { props: { bordered: "false" } });
+    expect(off.classes()).not.toContain("ef-panel--bordered");
+    expect(off.attributes("data-bordered")).toBeUndefined();
+
+    const on = mount(Panel, { props: { bordered: "" } });
+    expect(on.classes()).toContain("ef-panel--bordered");
+    expect(on.attributes("data-bordered")).toBe("");
+  });
+
+  it('原生 <ef-panel bordered="false"> 走自定义元素属性桥也关闭描边', async () => {
+    const tag = "ef-panel-r3-probe";
+    if (!customElements.get(tag)) {
+      customElements.define(tag, defineCustomElement(Panel, { shadowRoot: false }));
+    }
+    const host = document.createElement(tag);
+    host.setAttribute("bordered", "false");
+    document.body.append(host);
+    await nextTick();
+    await nextTick();
+
+    const root = host.querySelector(".ef-panel");
+    expect(root).not.toBeNull();
+    expect(root!.classList.contains("ef-panel--bordered")).toBe(false);
+    expect(root!.hasAttribute("data-bordered")).toBe(false);
+    host.remove();
+  });
+
+  it("底色走 --ef-panel-bg，且默认规则不会被元素选择器压过", () => {
+    // 参考的 bg-surface-raised / text-ink 是普通 utility class（0,1,0）；
+    // 变量给分层 CSS / 样式表顺序留稳定的覆盖入口。
+    expect(source).toMatch(
+      /:global\(\.ef-panel\)\s*\{[^}]*background:\s*var\(--ef-panel-bg,\s*var\(--ef-surface-raised\)\)/,
+    );
+    expect(source).toMatch(/:global\(:where\(ef-panel\)\)\s*\{[^}]*display:\s*block/);
   });
 
   it("默认描边保留，且规则不会被后置的全局 reset 抹掉", () => {
@@ -125,5 +165,13 @@ describe("Panel", () => {
     expect(wrapper.find("dt").text()).toBe("生命值");
     expect(wrapper.findAll("dd")[0]!.text()).toBe("5,495");
     expect(wrapper.find("dt").element.closest("dl")).not.toBeNull();
+  });
+
+  it("演示的更多操作使用三块小方块，不再用 Menu 三横线", () => {
+    expect(demoSource).toContain('createIcon("MoreIcon"');
+    expect(demoSource).toContain(
+      "M4 10.5h3v3H4zM10.5 10.5h3v3h-3zM17 10.5h3v3h-3z",
+    );
+    expect(demoSource).not.toContain('from "../../icons/Menu"');
   });
 });

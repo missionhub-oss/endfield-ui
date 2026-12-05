@@ -1,3 +1,37 @@
+<script lang="ts">
+/*
+ * 公开类型：业务 props 之外，原生 div 属性（id、class、aria-*、data-*、事件）
+ * 也在类型里；运行时它们不经 props，继续作为 $attrs 落到根节点。
+ * 公开别名 LoaderProps 由 src/types/props.ts 从 $props 自动导出。
+ */
+import type { HTMLAttributes } from "vue";
+
+/* 组件自己的 props；原生属性不声明成 prop，避免被从 $attrs 里摘掉。 */
+type LoaderOwnProps = {
+  /** 真实进度，0 – 100。不知道就不传：显示不确定进度，不显示数字。 */
+  value?: number;
+  /** 进度下方的一行标语。富内容用 #tagline 插槽。 */
+  tagline?: string;
+  /**
+   * 置为 false 时遮罩向上滑出，结束后卸载。默认 true。
+   * 原生 HTML 的布尔属性只能表达“有/无”，默认 true 时写 open="false" 仍是真值，
+   * 所以这里同时接受字符串形式，把 "false" 当作关闭（同 Panel 的 bordered）。
+   */
+  open?: boolean | "" | "true" | "false";
+  /** 铺满视口并锁住页面（默认）；关掉则铺满所在的定位容器。原生属性写法同上。 */
+  fullscreen?: boolean | "" | "true" | "false";
+  /** 进度条的可访问名称。 */
+  label?: string;
+};
+
+/* 参考的原生 div 类型也接受任意 data-*；Vue 的 HTMLAttributes 默认不含它。 */
+type DataAttributes = {
+  [key: `data-${string}`]: unknown;
+};
+
+type LoaderNativeProps = Omit<HTMLAttributes, "children"> & DataAttributes;
+</script>
+
 <script setup lang="ts">
 /*
  * 加载页：近黑底、大号等宽百分比、一行标语、黄色进度条。只用于整页的首次加载。
@@ -6,35 +40,54 @@
  * 用法：
  *   <Loader :value="64" tagline="正在同步档案" />
  *   <Loader tagline="正在连接终端" />                 不传 value 就是不确定进度
- *   <Loader fullscreen={false} :value="40" />         铺满所在的定位容器，不锁页面
+ *   <Loader :fullscreen="false" :value="40" />        铺满所在的定位容器，不锁页面
  *
  * 与 SplashScreen 的分工：Loader 是“内容还没到”时盖住页面的一层，会滑出、卸载；
  * SplashScreen 是品牌启动画面，属于另一组组件，这里不做。
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch, watchEffect } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useAttrs, watch, watchEffect } from "vue";
+
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
-  defineProps<{
-    /** 真实进度，0 – 100。不知道就不传：显示不确定进度，不显示数字。 */
-    value?: number;
-    /** 进度下方的一行标语。 */
-    tagline?: string;
-    /** 置为 false 时遮罩向上滑出，结束后卸载。默认 true。 */
-    open?: boolean;
-    /** 铺满视口并锁住页面（默认）；关掉则铺满所在的定位容器。 */
-    fullscreen?: boolean;
-    /** 进度条的可访问名称。 */
-    label?: string;
-  }>(),
+  defineProps<LoaderOwnProps & /* @vue-ignore */ LoaderNativeProps>(),
   { open: true, fullscreen: true, label: "加载中" },
 );
+
+const attrs = useAttrs();
+
+/*
+ * Vue CE 的 _setAttr 会先 camelize 再透传，原生页面里的 data-testid /
+ * aria-describedby 到组件里变成 dataTestid / ariaDescribedby，直接落到根上
+ * 会写成错误属性名。这两族键还原成 kebab：camelize 可逆，Vue 入口传来的
+ * 已经是 kebab，正则不会命中。id 在宿主与根各一份属于 light DOM 入口的
+ * 通用限制，组件侧无法消掉。
+ */
+function restoreAttrName(key: string): string {
+  if (!/^(?:data|aria)[A-Z]/.test(key)) return key;
+  return key.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+}
+
+const rootAttrs = computed(() => {
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(attrs)) {
+    normalized[restoreAttrName(key)] = value;
+  }
+  return normalized;
+});
 
 const emit = defineEmits<{
   /** 滑出结束、已经卸载之后。 */
   exited: [];
 }>();
 
-const mounted = ref(props.open);
+/* 字符串 "false" 是原生标记里能表达“关闭”的唯一写法；Vue 侧 :open="false" 照旧生效 */
+const isOpen = computed(() => props.open !== false && props.open !== "false");
+const isFullscreen = computed(
+  () => props.fullscreen !== false && props.fullscreen !== "false",
+);
+
+const mounted = ref(isOpen.value);
 const root = ref<HTMLElement | null>(null);
 let cancelWait: (() => void) | undefined;
 
@@ -60,7 +113,7 @@ function afterMotion(node: Element | null, done: () => void): () => void {
 }
 
 watch(
-  () => props.open,
+  isOpen,
   async (open) => {
     if (open) {
       // 回头：撤掉等待，滑出去的过渡自己折回来
@@ -87,15 +140,21 @@ watch(
   { immediate: true },
 );
 
-/* 整页模式：加载期间锁住页面滚动，把焦点收进来；开始退出时就放开 */
+/*
+ * 整页模式：加载期间锁住页面滚动，把焦点收进来；开始退出时就放开。
+ * 服务端渲染没有 DOM：watchEffect 在 setup 里会立刻跑一次，必须先挡住
+ * document，否则 Nuxt / Vite SSR 的默认用法直接抛 ReferenceError
+ * （参考用 useEffect，服务端本来就不执行这段副作用）。
+ */
 watchEffect((onCleanup) => {
-  if (!props.fullscreen || !props.open) return;
+  if (typeof document === "undefined") return;
+  if (!isFullscreen.value || !isOpen.value) return;
   const page = document.documentElement;
   const previousOverflow = page.style.overflow;
   const previousFocus = document.activeElement;
   page.style.overflow = "hidden";
   void nextTick(() => {
-    if (props.open) root.value?.focus({ preventScroll: true });
+    if (isOpen.value) root.value?.focus({ preventScroll: true });
   });
   onCleanup(() => {
     page.style.overflow = previousOverflow;
@@ -112,7 +171,7 @@ const current = computed(() =>
 
 function onKeyDown(event: KeyboardEvent) {
   // 整页加载时焦点留在加载页上，不让 Tab 走到被盖住的内容里
-  if (props.fullscreen && props.open && event.key === "Tab") event.preventDefault();
+  if (isFullscreen.value && isOpen.value && event.key === "Tab") event.preventDefault();
 }
 
 onBeforeUnmount(() => {
@@ -125,10 +184,11 @@ onBeforeUnmount(() => {
     v-if="mounted"
     ref="root"
     tabindex="-1"
-    :data-state="open ? 'open' : 'closing'"
+    v-bind="rootAttrs"
+    :data-state="isOpen ? 'open' : 'closing'"
     :class="[
       'ef-loader',
-      { 'is-fullscreen': fullscreen, 'is-closing': !open },
+      { 'is-fullscreen': isFullscreen, 'is-closing': !isOpen },
     ]"
     @keydown="onKeyDown"
   >

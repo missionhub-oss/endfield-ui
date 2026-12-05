@@ -31,6 +31,8 @@ type SliderCommonProps = {
   /** 表单字段名：值随表单提交。 */
   name?: string;
   disabled?: boolean;
+  /** 文字方向；不传时跟随最近的 dir 祖先（也认 CSS 的 direction）。 */
+  dir?: "ltr" | "rtl";
   /** 不在 Field 里时必须给；模板里写 aria-label。 */
   ariaLabel?: string;
   ariaDescribedby?: string;
@@ -92,7 +94,7 @@ import {
   SliderTrack,
 } from "reka-ui";
 import { useControllableState } from "../../composables/useControllableState";
-import { useFieldContext, useFieldControl } from "../../composables/useField";
+import { useFieldContext } from "../../composables/useField";
 
 const props = withDefaults(defineProps<SliderProps>(), {
   min: 0,
@@ -112,9 +114,17 @@ const emit = defineEmits<{
 
 const fieldRef = useFieldContext();
 const field = computed(() => fieldRef?.value);
-const control = useFieldControl({
-  disabled: props.disabled,
-  describedBy: props.ariaDescribedby,
+
+/*
+ * 直接在本地合并字段状态：useFieldControl 在 setup 时把 props 快照进闭包，
+ * 运行期切 disabled / aria-describedby 不会更新。这里每次读当前 props。
+ */
+const disabled = computed(
+  () => props.disabled ?? field.value?.disabled ?? false,
+);
+const describedBy = computed(() => {
+  const list = [props.ariaDescribedby, field.value?.describedBy].filter(Boolean);
+  return list.join(" ") || undefined;
 });
 
 /* 形状跟着当前值走：受控值从 number 换成 [number, number] 时也切换 */
@@ -172,12 +182,15 @@ function onCommit(next: number[]) {
   emit("valueCommitted", toOutput(next));
 }
 
-const disabled = computed(() => control.disabled.value);
+/* 运行期改 min/max 也要先夹到当前范围；只影响显示，不额外 emit */
+const displayValues = computed(() =>
+  values.value.map(clampToRange).sort((a, b) => a - b),
+);
+
 const ariaLabel = computed(() => props.ariaLabel);
 const labelledBy = computed(() =>
   ariaLabel.value ? undefined : field.value?.labelId,
 );
-const describedBy = computed(() => control.describedBy.value);
 
 const thumbLabels = computed<readonly [string, string]>(
   () => props.thumbLabels ?? ["最小值", "最大值"],
@@ -193,6 +206,23 @@ const thumbIds = computed(() =>
 const rootEl = ref<HTMLElement | null>(null);
 const controlEl = ref<HTMLElement | null>(null);
 const trackEl = ref<HTMLElement | null>(null);
+
+/*
+ * 方向要和 reka 的定位用同一个值：reka 的 dir 默认 ltr，不传就会把拇指
+ * 写死在 left；祖先 dir=rtl 时必须显式传下去，逻辑过渡和指针才一致。
+ */
+const detectedDirection = ref<"ltr" | "rtl" | null>(null);
+const direction = computed<"ltr" | "rtl">(
+  () => props.dir ?? detectedDirection.value ?? "ltr",
+);
+
+function detectDirection() {
+  const element = trackEl.value ?? rootEl.value;
+  if (!element || typeof getComputedStyle === "undefined") return;
+  detectedDirection.value =
+    getComputedStyle(element).direction === "rtl" ? "rtl" : "ltr";
+}
+
 /* -1 表示没有正在操作的拇指；初始不该有谁压在谁上面 */
 const activeIndex = ref(-1);
 /* 上一次操作的拇指：active 清掉后仍保持一层，和参考的 last used 一致 */
@@ -210,7 +240,7 @@ const valueText = computed(() =>
 
 /* 区间拇指要带 start / end 上下文；单值只有传了 format 才写，和参考一致 */
 function thumbValueText(index: number) {
-  const formatted = formatter.value.format(values.value[index] ?? props.min);
+  const formatted = formatter.value.format(displayValues.value[index] ?? props.min);
   if (!isRange.value) return props.format ? formatted : undefined;
   return `${formatted} ${index === 0 ? "start" : "end"} range`;
 }
@@ -243,6 +273,14 @@ function markAlign(value: number) {
   return "is-middle";
 }
 
+/* 刻度用逻辑起点定位；两端标签的位移是物理方向，RTL 要翻过来 */
+function markTranslate(value: number) {
+  if (value <= props.min) return undefined;
+  const flip = direction.value === "rtl";
+  if (value >= props.max) return flip ? "100% 0" : "-100% 0";
+  return flip ? "50% 0" : "-50% 0";
+}
+
 /* ------------------------------------------------------------------ */
 /* 指针：轨道是唯一的坐标基准，抓住滑块时保留抓握偏移，区间不许穿过      */
 /* ------------------------------------------------------------------ */
@@ -254,6 +292,8 @@ type DragState = {
   index: number;
   offset: number;
   startValue: number;
+  /* 本次拖动是否真的改过值：拖回起点松手也要提交 */
+  moved: boolean;
   /* 本地已经应用的值：受控时 props 要等父组件回写，提交不能读旧的 values */
   latest: number[];
 };
@@ -261,8 +301,7 @@ type DragState = {
 let drag: DragState | null = null;
 
 function isRtl() {
-  const element = trackEl.value;
-  return element ? getComputedStyle(element).direction === "rtl" : false;
+  return direction.value === "rtl";
 }
 
 /* 值 → 轨道上的 x；RTL 从右往左 */
@@ -313,8 +352,8 @@ function snapValue(value: number) {
 /* 相邻滑块 + minSteps 就是当前这个滑块能走的上下界 */
 function boundsFor(index: number): [number, number] {
   const gap = (props.minStepsBetweenValues ?? 0) * props.step;
-  const previous = values.value[index - 1];
-  const next = values.value[index + 1];
+  const previous = displayValues.value[index - 1];
+  const next = displayValues.value[index + 1];
   return [
     previous === undefined ? props.min : previous + gap,
     next === undefined ? props.max : next - gap,
@@ -322,18 +361,20 @@ function boundsFor(index: number): [number, number] {
 }
 
 /* 返回真正应用的值：受控时 values 还是旧 props，调用方必须用这个提交 */
-function applyValue(index: number, raw: number): number[] | null {
-  const current = values.value[index];
+function applyValue(index: number, raw: number, snap = true): number[] | null {
+  const current = displayValues.value[index];
   if (current === undefined) return null;
 
   const [lower, upper] = boundsFor(index);
   // 间隔已经大过可用范围时不许动，避免把值推到另一头
   if (lower > upper) return null;
 
-  const next = Math.min(Math.max(snapValue(raw), lower), upper);
+  // Home / End 直接到 min / max，不吸附到前一个步长点
+  const wanted = snap ? snapValue(raw) : Number(raw.toFixed(decimalCount.value));
+  const next = Math.min(Math.max(wanted, lower), upper);
   if (next === current) return null;
 
-  const nextValues = [...values.value];
+  const nextValues = [...displayValues.value];
   nextValues[index] = next;
   setValues(nextValues);
   return nextValues;
@@ -343,14 +384,18 @@ function focusThumb(index: number) {
   const thumbs = controlEl.value?.querySelectorAll<HTMLElement>(
     '[role="slider"]',
   );
-  thumbs?.[index]?.focus();
+  // 点轨道聚焦拇指时不要滚动页面，也不要画指针焦点环
+  thumbs?.[index]?.focus({
+    preventScroll: true,
+    focusVisible: false,
+  } as FocusOptions);
 }
 
 function closestIndex(clientX: number, rect: DOMRect) {
   const target = xToValue(clientX, rect);
   let closest = 0;
   let distance = Infinity;
-  values.value.forEach((value, index) => {
+  displayValues.value.forEach((value, index) => {
     const next = Math.abs(value - target);
     // 距离相同取后一个：等值区间点轨道右侧时，动的应该是上限
     if (next <= distance) {
@@ -376,7 +421,8 @@ function endDrag() {
   } catch {
     // 指针已经释放或环境不支持指针捕获
   }
-  if (currentDrag.latest[currentDrag.index] !== currentDrag.startValue) {
+  // 拖出去又拖回起点也算一次交互：参考按“本次是否改过值”提交
+  if (currentDrag.moved) {
     emit("valueCommitted", toOutput(currentDrag.latest));
   }
 }
@@ -407,15 +453,19 @@ function onPointerDown(event: PointerEvent) {
      * 拇指顶在 max 时退到同值的更早一个：两个都到顶时，拖左要动下限，
      * 而不是让上限被自己的下界夹死。与参考的 pressedThumb 回退一致。
      */
-    while (index > 0 && values.value[index - 1] === props.max) index -= 1;
+    while (index > 0 && displayValues.value[index - 1] === props.max) index -= 1;
   } else {
     index = closestIndex(event.clientX, rect);
   }
-  if (!Number.isInteger(index) || index < 0 || index >= values.value.length) {
+  if (
+    !Number.isInteger(index) ||
+    index < 0 ||
+    index >= displayValues.value.length
+  ) {
     index = 0;
   }
 
-  const startValue = values.value[index] ?? props.min;
+  const startValue = displayValues.value[index] ?? props.min;
   // 抓住滑块边缘时记下指针和滑块中心的差，拖动中一直保留
   let offset = 0;
   if (onThumb) {
@@ -436,13 +486,17 @@ function onPointerDown(event: PointerEvent) {
     index,
     offset,
     startValue,
-    latest: [...values.value],
+    moved: false,
+    latest: [...displayValues.value],
   };
 
   // 点轨道：滑块中心立刻跟到指针
   if (!onThumb) {
     const applied = applyValue(index, xToValue(event.clientX, rect));
-    if (applied && drag) drag.latest = applied;
+    if (applied && drag) {
+      drag.latest = applied;
+      drag.moved = true;
+    }
   }
 
   try {
@@ -620,6 +674,7 @@ const MarkLabel: FunctionalComponent<{ content: VNodeChild }> = ({
         <SliderRoot
           as="div"
           class="ef-slider__root"
+          :dir="direction"
           :min="min"
           :max="max"
           :step="step"

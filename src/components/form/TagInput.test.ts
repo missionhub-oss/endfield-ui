@@ -3,8 +3,8 @@
  * 校验只在提交边界发生，测试也只看那一次的结果；样式断言直接读 SFC 源里的规则。
  */
 import { mount, enableAutoUnmount, flushPromises } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
-import { h, nextTick } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defineCustomElement, h, nextTick, ref } from "vue";
 import TagInput from "./TagInput.vue";
 import Field from "./Field.vue";
 import tagInputSource from "./TagInput.vue?raw";
@@ -308,5 +308,247 @@ describe("TagInput", () => {
     });
     const data = new FormData(wrapper.get("form").element as HTMLFormElement);
     expect(data.getAll("tags")).toEqual(["北岭", "管廊"]);
+  });
+
+  it("挂载后改 disabled / invalid / required / inputId / aria-describedby 都会同步", async () => {
+    const wrapper = mount(TagInput, {
+      props: {
+        defaultValue: [],
+        disabled: false,
+        invalid: false,
+        required: false,
+        inputId: "tags-a",
+      },
+      attrs: { "aria-label": "站点标签", "aria-describedby": "hint-a" },
+    });
+    const input = inputOf(wrapper);
+    const box = () => wrapper.get(".ef-tag-input");
+
+    expect(input.attributes("disabled")).toBeUndefined();
+    expect(input.attributes("aria-invalid")).toBeUndefined();
+    expect(input.attributes("required")).toBeUndefined();
+    expect(input.attributes("id")).toBe("tags-a");
+    expect(box().attributes("data-invalid")).toBeUndefined();
+    expect(wrapper.find(".ef-tag-input__invalid").exists()).toBe(false);
+
+    await wrapper.setProps({
+      disabled: true,
+      invalid: true,
+      required: true,
+      inputId: "tags-b",
+    });
+
+    expect(input.attributes("disabled")).toBeDefined();
+    expect(input.attributes("aria-invalid")).toBe("true");
+    expect(input.attributes("aria-required")).toBe("true");
+    expect(input.attributes("required")).toBeDefined();
+    expect(input.attributes("id")).toBe("tags-b");
+    expect(box().attributes("data-invalid")).toBe("");
+    expect(box().attributes("data-disabled")).toBe("");
+    expect(wrapper.find(".ef-tag-input__invalid").exists()).toBe(true);
+
+    await wrapper.setProps({
+      disabled: false,
+      invalid: false,
+      required: false,
+    });
+    expect(input.attributes("disabled")).toBeUndefined();
+    expect(input.attributes("aria-invalid")).toBeUndefined();
+    expect(input.attributes("required")).toBeUndefined();
+  });
+
+  it("挂载后换 aria-describedby 会跟着更新", async () => {
+    const hint = ref("hint-a");
+    const wrapper = mount({
+      setup: () => () =>
+        h(TagInput, {
+          "aria-label": "站点标签",
+          "aria-describedby": hint.value,
+        }),
+    });
+    const input = inputOf(wrapper);
+
+    expect(input.attributes("aria-describedby")).toContain("hint-a");
+    hint.value = "hint-b";
+    await nextTick();
+    expect(input.attributes("aria-describedby")).toContain("hint-b");
+    expect(input.attributes("aria-describedby")).not.toContain("hint-a");
+  });
+
+  it("放进 Field 后错误态在挂载后切换也会同步", async () => {
+    const wrapper = mount(Field, {
+      props: { label: "站点标签" },
+      slots: { default: () => h(TagInput, { defaultValue: [] }) },
+    });
+    const input = inputOf(wrapper);
+
+    expect(input.attributes("aria-invalid")).toBeUndefined();
+    await wrapper.setProps({ error: "至少一个标签。" });
+    await nextTick();
+    expect(input.attributes("aria-invalid")).toBe("true");
+    expect(wrapper.get(".ef-tag-input").attributes("data-invalid")).toBe("");
+  });
+
+  it("计数带 data-count；name 为空字符串也渲染隐藏字段", () => {
+    const wrapper = mount(TagInput, {
+      props: { name: "", defaultValue: ["北岭", "管廊"], max: 4 },
+      attrs: { "aria-label": "站点标签" },
+    });
+
+    expect(wrapper.get("[data-count]").text()).toBe("2 / 4");
+    const hidden = wrapper.findAll('input[type="hidden"]');
+    expect(hidden).toHaveLength(2);
+    expect(hidden.map((item) => item.attributes("name"))).toEqual(["", ""]);
+  });
+
+  it("readonly 小写别名与 readOnly 等价，挂载后切换都生效", async () => {
+    const wrapper = mount(TagInput, {
+      props: { defaultValue: ["北岭"], readonly: true },
+      attrs: { "aria-label": "只读" },
+    });
+    const input = inputOf(wrapper);
+
+    expect(input.attributes("readonly")).toBeDefined();
+    expect(wrapper.get(".ef-tag-input").attributes("data-readonly")).toBe("");
+    expect(wrapper.find('button[aria-label="移除北岭"]').exists()).toBe(false);
+
+    await wrapper.setProps({ readonly: false });
+    expect(input.attributes("readonly")).toBeUndefined();
+    expect(wrapper.find('button[aria-label="移除北岭"]').exists()).toBe(true);
+  });
+
+  it("disabled + readOnly：外框仍保留只读的透明底", () => {
+    const wrapper = mount(TagInput, {
+      props: { defaultValue: ["北岭"], disabled: true, readOnly: true },
+      attrs: { "aria-label": "禁用只读" },
+    });
+    const box = wrapper.get(".ef-tag-input");
+
+    expect(box.attributes("data-disabled")).toBe("");
+    expect(box.attributes("data-readonly")).toBe("");
+    // 只读规则给透明底；禁用规则只改边线与字色，不恢复底色
+    expect(
+      declaration(rule(".ef-tag-input[data-readonly]"), "background"),
+    ).toBe("transparent");
+    expect(
+      declaration(rule(".ef-tag-input[data-disabled]"), "background"),
+    ).toBe("");
+  });
+
+  it("class 落外框，style 与其余属性落内部 input", () => {
+    const wrapper = mount(TagInput, {
+      attrs: {
+        "aria-label": "站点标签",
+        class: "station-tags",
+        style: "width: 200px",
+        "data-test": "tags",
+      },
+    });
+    const box = wrapper.get(".ef-tag-input");
+    const input = inputOf(wrapper);
+
+    expect(box.classes()).toContain("station-tags");
+    expect(box.attributes("style")).toBeUndefined();
+    expect(input.attributes("style")).toContain("width: 200px");
+    expect(input.attributes("data-test")).toBe("tags");
+  });
+
+  it("forced-colors 只给 sunken 的聚焦线铺 Highlight，淡入用 ease-out", () => {
+    const media = tagInputSource.slice(
+      tagInputSource.lastIndexOf("@media (forced-colors: active)"),
+    );
+    expect(media).toContain(".ef-tag-input--sunken:focus-within::before");
+    expect(media).not.toMatch(/\.ef-tag-input:focus-within::before/);
+    expect(
+      declaration(rule(".ef-tag-input__chip.is-entering"), "animation"),
+    ).toContain("var(--ef-ease-exit)");
+  });
+
+  it("重复的小块在 400ms 内再次提交，不重新起算闪烁", async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = mount(TagInput, {
+        props: { defaultValue: ["北岭"] },
+        attrs: { "aria-label": "站点标签" },
+      });
+      const input = inputOf(wrapper);
+
+      await input.setValue("北岭");
+      await input.trigger("keydown", { key: "Enter" });
+      expect(wrapper.get("[data-tag]").attributes("data-flash")).toBe("");
+
+      vi.advanceTimersByTime(300);
+      await input.trigger("keydown", { key: "Enter" });
+      vi.advanceTimersByTime(150);
+      await nextTick();
+      // 第一次的 400ms 已经走完：没有被第二次重新起算
+      expect(wrapper.get("[data-tag]").attributes("data-flash")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ref 暴露内部 input；focus 把 preventScroll 原样传下去", () => {
+    const wrapper = mount(TagInput, {
+      attrs: { "aria-label": "站点标签" },
+    });
+    const input = inputOf(wrapper).element as HTMLInputElement;
+    const exposed = wrapper.vm as unknown as {
+      input: HTMLInputElement;
+      focus: (options?: FocusOptions) => void;
+    };
+    const spy = vi.spyOn(input, "focus");
+
+    expect(exposed.input).toBe(input);
+    exposed.focus({ preventScroll: true });
+    expect(spy).toHaveBeenCalledWith({ preventScroll: true });
+  });
+});
+
+/* 原生入口：自定义元素上 id 不复制给内部 input，readonly / disabled 跟着宿主走 */
+const TagInputElement = defineCustomElement(TagInput, { shadowRoot: false });
+if (!customElements.get("ef-tag-input-test")) {
+  customElements.define("ef-tag-input-test", TagInputElement);
+}
+
+describe("TagInput 原生入口", () => {
+  it("宿主 id 留在宿主；readonly 与挂载后的 disabled 生效", async () => {
+    const host = document.createElement("ef-tag-input-test") as HTMLElement & {
+      disabled?: boolean;
+    };
+    host.id = "station-tags";
+    host.setAttribute("input-id", "station-tags-input");
+    host.setAttribute("readonly", "");
+    document.body.appendChild(host);
+    await nextTick();
+    await flushPromises();
+
+    const input = host.querySelector<HTMLInputElement>(
+      "input.ef-tag-input__element",
+    );
+    expect(input).not.toBeNull();
+    expect(host.id).toBe("station-tags");
+    expect(input?.id).toBe("station-tags-input");
+    expect(input?.readOnly).toBe(true);
+    expect(host.querySelector(".ef-tag-input")?.getAttribute("data-readonly")).toBe(
+      "",
+    );
+
+    const focusSpy = vi.spyOn(input as HTMLInputElement, "focus");
+    (host as HTMLElement).focus({ preventScroll: true });
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+    expect((host as HTMLElement & { input?: HTMLInputElement }).input).toBe(
+      input,
+    );
+
+    host.disabled = true;
+    await nextTick();
+    await flushPromises();
+    expect(input?.disabled).toBe(true);
+    expect(host.querySelector(".ef-tag-input")?.getAttribute("data-disabled")).toBe(
+      "",
+    );
+
+    host.remove();
   });
 });

@@ -22,6 +22,12 @@ interface TableCellOwnProps extends /* @vue-ignore */ TableCellNativeProps {
   scope?: string;
   /** 跨列；TableRow 用它估算展开明细要占几列。 */
   colSpan?: number | string;
+  /** 长文字列折行；对应参考的 whitespace-normal。 */
+  wrap?: boolean;
+  /** 上下留白：默认 4px；roomy 24px（空状态这类整块内容），none 0。 */
+  padding?: "none" | "roomy";
+  /** 原生 data-* 钩子。 */
+  [key: `data-${string}`]: unknown;
 }
 </script>
 
@@ -29,11 +35,14 @@ interface TableCellOwnProps extends /* @vue-ignore */ TableCellNativeProps {
 /*
  * 单元格：`<td>`；rowHeader 时是 `<th scope="row">`。
  * numeric 右对齐、等宽；reveal 的行内操作只在悬停/键盘焦点进入这一行时显示。
+ * 长文字列用 wrap 折行，整块内容（空状态）用 padding="roomy" 加高；这两个
+ * prop 是 scoped 样式挡住普通工具类时的显式入口。
  *
  * 用法：
  *   <TableCell rowHeader>TR-2041</TableCell>
  *   <TableCell numeric>12</TableCell>
  *   <TableCell reveal align="end"><Button size="sm">查看</Button></TableCell>
+ *   <TableCell wrap padding="roomy">一段会折行的长说明</TableCell>
  */
 import { computed, inject } from "vue";
 import { TableContextKey } from "./Table.vue";
@@ -45,6 +54,8 @@ const props = withDefaults(defineProps<TableCellOwnProps>(), {
   reveal: false,
   scope: undefined,
   colSpan: undefined,
+  wrap: false,
+  padding: undefined,
 });
 
 const table = inject(TableContextKey);
@@ -71,6 +82,8 @@ const resolvedScope = computed(
         'ef-table__cell--numeric': numeric,
         'ef-table__cell--row-header': rowHeader,
         'ef-table__cell--sticky': sticky,
+        'ef-table__cell--wrap': wrap,
+        [`ef-table__cell--pad-${padding}`]: !!padding,
       },
     ]"
   >
@@ -82,14 +95,21 @@ const resolvedScope = computed(
 </template>
 
 <style scoped lang="scss">
-/* 默认不折行：放不下就横向滚动。要折行的长文字列自己加 class。 */
+/*
+ * 默认不折行：放不下就横向滚动。
+ * 折行单独放在零特异性的 :where 里：消费方的 .whitespace-normal（或 wrap prop）
+ * 能压过默认值，不必提高权重去压。
+ */
+:where(.ef-table__cell) {
+  white-space: nowrap;
+}
+
 .ef-table__cell {
   height: 2.75rem;
   padding-block: 0.25rem;
   padding-inline: 0.75rem;
   border-bottom: 1px solid var(--row-border, var(--ef-line));
-  white-space: nowrap;
-  text-align: start;
+  text-align: left;
 
   &:first-child {
     padding-left: 1rem;
@@ -101,6 +121,19 @@ const resolvedScope = computed(
   /* 最后一行的下面不画线 */
   tr:last-child > & {
     border-bottom: 0;
+  }
+
+  /* 参考的 whitespace-normal 逃生口：长文字列折行 */
+  &--wrap {
+    white-space: normal;
+  }
+
+  /* 参考的 py-1 / py-6：整块内容（空状态）需要更大的上下留白 */
+  &--pad-none {
+    padding-block: 0;
+  }
+  &--pad-roomy {
+    padding-block: 1.5rem;
   }
 
   &--sm {

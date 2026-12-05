@@ -59,6 +59,9 @@ function toggleStep() {
           <Stepper :default-value="12" />
         </Field>
         <Field label="只读">
+          <Stepper :default-value="12" read-only />
+        </Field>
+        <Field label="只读（原生小写）">
           <Stepper :default-value="12" readonly />
         </Field>
       </div>
@@ -78,7 +81,12 @@ function toggleStep() {
     <section>
       <h3>撑满宽度</h3>
       <div class="stretch">
-        <Stepper :default-value="128" aria-label="数量" class="stretch-control" />
+        <!-- 模拟参考故事的 class="flex w-full"；组件默认布局在 :where() 里，普通类就能盖住 -->
+        <Stepper :default-value="128" aria-label="数量" class="flex w-full" />
+      </div>
+      <div class="stretch">
+        <!-- 同样一个 .h-12 / .text-lg 就能改尺寸，不用和组件规则比特异性 -->
+        <Stepper :default-value="6" aria-label="放大数量" class="h-12 text-lg" />
       </div>
     </section>
   </div>
@@ -97,9 +105,12 @@ h3 {
 .column { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; }
 .row { display: flex; align-items: center; gap: 0.75rem; }
 .hint { color: var(--ef-ink-secondary); font-size: var(--ef-text-sm); }
-/* 和参考的 flex w-full 一样：外框从 inline-flex 切成块级 flex 并撑满 */
+/* 模拟使用方自己的布局工具类：组件默认规则在 :where() 里，任何类都盖得住 */
 .stretch { width: 16rem; }
-.stretch-control { display: flex; width: 100%; }
+.flex { display: flex; }
+.w-full { width: 100%; }
+.h-12 { height: 3rem; }
+.text-lg { font-size: var(--ef-text-lg); }
 .demo-action {
   border: 1px solid var(--ef-line-strong);
   background: transparent;

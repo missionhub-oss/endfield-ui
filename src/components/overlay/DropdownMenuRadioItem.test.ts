@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { h, ref, type VNode } from "vue";
 import Button from "../action/Button.vue";
 import DropdownMenu from "./DropdownMenu.vue";
@@ -27,6 +27,10 @@ function mountAttached(component: Parameters<typeof mount>[0], options: Paramete
 
 function radioItems() {
   return [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+}
+
+function menu() {
+  return document.querySelector<HTMLElement>(".ef-menu");
 }
 
 function radioItem(text: string) {
@@ -386,6 +390,101 @@ describe("DropdownMenuRadioItem", () => {
     expect(style).toMatch(
       /\.ef-menu-item\.is-current-strong\[data-disabled\]\s*\{\s*color:\s*var\(--ef-ink-disabled\);/,
     );
+  });
+
+  it("禁用项获焦后按空格与回车会阻止默认行为", async () => {
+    mountAttached(DropdownMenu, {
+      props: { open: true },
+      slots: {
+        trigger: () => h(Button, null, () => "菜单"),
+        default: () =>
+          h(DropdownMenuRadioGroup, { modelValue: "name" }, () => [
+            h(DropdownMenuRadioItem, { value: "count", disabled: true }, () => "按数量"),
+            h(DropdownMenuRadioItem, { value: "name" }, () => "按名称"),
+          ]),
+      },
+    });
+
+    await flushPromises();
+
+    const disabled = radioItem("按数量")!;
+    disabled.focus();
+    await flushPromises();
+
+    for (const key of [" ", "Enter"]) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+      });
+      disabled.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+  });
+
+  it("导航接管只 preventDefault，不吞掉祖先的 keydown", async () => {
+    mountAttached(DropdownMenu, {
+      props: { open: true },
+      slots: {
+        trigger: () => h(Button, null, () => "菜单"),
+        default: () =>
+          h(DropdownMenuRadioGroup, { modelValue: "count" }, () => [
+            h(DropdownMenuRadioItem, { value: "count" }, () => "按数量"),
+            h(DropdownMenuRadioItem, { value: "name", disabled: true }, () => "按名称"),
+          ]),
+      },
+    });
+
+    await flushPromises();
+
+    const items = radioItems();
+    const spy = vi.fn();
+    menu()?.addEventListener("keydown", spy);
+
+    items[0]?.focus();
+    items[0]?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    await flushPromises();
+
+    expect(document.activeElement).toBe(items[1]);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("行尾行高按参考 text-xs 的 1.25，不再继承 1.4", () => {
+    expect(style).toContain("line-height: 1.25");
+    expect(style).toMatch(
+      /\.ef-menu-item__end\s*\{[^}]*font-size:\s*var\(--ef-text-xs\);[^}]*line-height:\s*1\.25/,
+    );
+  });
+
+  it("公开属性面允许原生 aria-* / data-* 与 title", async () => {
+    mountAttached(DropdownMenu, {
+      props: { open: true },
+      slots: {
+        trigger: () => h(Button, null, () => "菜单"),
+        default: () =>
+          h(DropdownMenuRadioGroup, { modelValue: "count" }, () => [
+            h(
+              DropdownMenuRadioItem,
+              {
+                value: "count",
+                "aria-label": "按数量排序",
+                "data-testid": "sort-count",
+                title: "计数",
+              },
+              () => "按数量",
+            ),
+          ]),
+      },
+    });
+
+    await flushPromises();
+
+    const item = radioItem("按数量");
+    expect(item?.getAttribute("aria-label")).toBe("按数量排序");
+    expect(item?.getAttribute("data-testid")).toBe("sort-count");
+    expect(item?.getAttribute("title")).toBe("计数");
   });
 
   it("焦点环画在内侧，strong 当前项用 on-action 色并保留高对比左缘", () => {

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /*
  * ItemTooltipCard 演示：完整详情、六档稀有度、生产材料、无获取信息、
- * 240px 窄容器、空主图、路由适配、关闭装饰图片、富文本插槽与自定义详情入口。
+ * 240px 窄容器、空主图、路由适配、关闭装饰图片、富文本插槽、自定义详情入口、
+ * 字体覆盖、图片适配器、获取回退插槽。
  */
-import { h } from "vue";
+import { defineComponent, h } from "vue";
 import ItemTooltipCard, {
   type ItemTooltipItem,
   type ItemTooltipLinkProps,
@@ -76,9 +77,29 @@ function renderLink({
       "aria-label": ariaLabel,
       "data-router": "custom",
     },
-    children(),
+    children,
   );
 }
+
+/*
+ * linkAs 的适配组件示例：只收 href，内部映射成路由组件的 to。
+ * RouterLink 这种只认 to 的组件不该直接塞给 linkAs，先包一层最清楚。
+ */
+const DemoHrefLink = defineComponent({
+  name: "DemoHrefLink",
+  props: { href: { type: String, required: true } },
+  setup(linkProps, { slots }) {
+    return () =>
+      h(
+        "a",
+        {
+          href: linkProps.href,
+          "data-link-as": "adapter",
+        },
+        slots.default?.(),
+      );
+  },
+});
 </script>
 
 <template>
@@ -131,13 +152,68 @@ function renderLink({
         <div class="card card--small">
           <ItemTooltipCard :item="item" :render-link="renderLink" />
         </div>
+        <div class="card card--small">
+          <ItemTooltipCard :item="item" :link-as="DemoHrefLink" />
+        </div>
       </div>
     </section>
 
     <section>
       <h3>关闭装饰图片</h3>
-      <div class="card card--small" data-ef-game-images="off">
-        <ItemTooltipCard :item="item" />
+      <div class="row">
+        <div class="card card--small" data-ef-game-images="off">
+          <ItemTooltipCard :item="item" />
+        </div>
+        <div class="card card--small">
+          <ItemTooltipCard :item="item" data-ef-game-images="off" />
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3>字体覆盖与卡片类名/样式</h3>
+      <div class="row">
+        <div class="card card--small">
+          <ItemTooltipCard :item="item" font-family="Georgia, serif" />
+        </div>
+        <div class="card card--small">
+          <ItemTooltipCard
+            :item="item"
+            class-name="demo-class-name"
+            style="width: 100%"
+          />
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3>图片适配器与获取回退</h3>
+      <div class="row">
+        <div class="card card--small">
+          <ItemTooltipCard :item="item">
+            <template
+              #image="{ src, alt, className: imageClass, style: imageStyle, loading }"
+            >
+              <img
+                :src="src"
+                :alt="alt"
+                :class="imageClass"
+                :style="imageStyle"
+                :loading="loading"
+                draggable="false"
+              />
+            </template>
+          </ItemTooltipCard>
+        </div>
+        <div class="card card--small">
+          <ItemTooltipCard
+            :item="{ ...item, obtainWays: [{ id: 'none', name: '冒险探索获取' }] }"
+          >
+            <template #obtain-fallback="{ way }">
+              <span class="custom-fallback" :title="way.name" aria-hidden="true">?</span>
+            </template>
+          </ItemTooltipCard>
+        </div>
       </div>
     </section>
 
@@ -178,6 +254,19 @@ h3 {
   place-items: center;
   border: 2px solid currentColor;
   border-radius: 2px;
-  font-size: 1rem;
+  font-size: var(--ef-text-base);
+}
+.custom-fallback {
+  display: grid;
+  width: 1.25rem;
+  height: 1.25rem;
+  place-items: center;
+  color: var(--ef-game-item-tooltip-muted, #70716d);
+  font-size: var(--ef-text-xs);
+}
+.demo-class-name {
+  box-shadow:
+    0 0 0 2px var(--ef-special),
+    0 1.25rem 1.5625rem -0.3125rem rgb(0 0 0 / 10%);
 }
 </style>

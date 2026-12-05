@@ -79,7 +79,7 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.stack { display: grid; justify-items: start; gap: 1.25rem; }
+.stack { display: grid; justify-items: start; gap: 1.5rem; }
 .row { display: flex; align-items: center; gap: 1rem; }
 .control {
   display: grid;

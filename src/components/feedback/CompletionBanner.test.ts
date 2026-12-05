@@ -88,9 +88,13 @@ describe("CompletionBanner", () => {
     const word = wrapper.find(".ef-completion-banner__word");
     expect(word.text()).toBe("COMPLETED");
     expect(word.attributes("aria-hidden")).toBe("true");
+    /* 参考 GhostText 的公开钩子：data-variant 与 ghost-outline 类都要带上 */
+    expect(word.attributes("data-variant")).toBe("outline");
+    expect(word.classes()).toContain("ghost-outline");
 
     await wrapper.setProps({ word: "CLEAR" });
     expect(wrapper.find(".ef-completion-banner__word").text()).toBe("CLEAR");
+    expect(wrapper.find(".ef-completion-banner__word").attributes("data-variant")).toBe("outline");
 
     await wrapper.setProps({ word: null });
     expect(wrapper.find(".ef-completion-banner__word").exists()).toBe(false);

@@ -84,7 +84,7 @@ const sides = ["top", "right", "bottom", "left"] as const;
 
     <section>
       <h3>带链接的说明</h3>
-      <div class="row">
+      <div class="row row--tight">
         <span>本周配额 1,280 件</span>
         <Popover aria-label="配额怎么算" align="center">
           <template #trigger>
@@ -102,13 +102,19 @@ const sides = ["top", "right", "bottom", "left"] as const;
     <section>
       <h3>放在右边缘时改成右对齐</h3>
       <div class="row row--end">
-        <Popover title="对齐" description="面板的右边缘和触发按钮对齐。" align="end">
+        <Popover title="显示" description="只影响这一页，换一页还是默认的样子。" align="end">
           <template #trigger>
-            <Button variant="light">右对齐</Button>
+            <Button variant="light">显示设置</Button>
           </template>
-          <PopoverClose>
-            <Button size="sm">知道了</Button>
-          </PopoverClose>
+          <div class="controls">
+            <Switch v-model="thumbnails">缩略图</Switch>
+            <Switch v-model="compact">紧凑行距</Switch>
+          </div>
+          <ButtonGroup>
+            <PopoverClose>
+              <Button size="sm">完成</Button>
+            </PopoverClose>
+          </ButtonGroup>
         </Popover>
       </div>
     </section>
@@ -135,12 +141,11 @@ const sides = ["top", "right", "bottom", "left"] as const;
     <section>
       <h3>打开的样子</h3>
       <div class="row row--open">
-        <!-- 静态快照不该抢页面焦点；真实打开时焦点仍会进面板 -->
+        <!-- 参考的 Open 故事就是 defaultOpen：打开时焦点进面板，和真实打开一样 -->
         <Popover
           default-open
           title="显示"
           description="只影响这一页，换一页还是默认的样子。"
-          @open-auto-focus.prevent
         >
           <template #trigger>
             <Button variant="light">显示设置</Button>
@@ -172,6 +177,8 @@ h3 {
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .row--end { justify-content: flex-end; }
+/* 参考 Explain 故事的外层是 gap-2（8px），图标和文字比默认行距近 4px */
+.row--tight { gap: 0.5rem; }
 .row--wide { gap: 4rem 6rem; padding: 3rem 1rem; justify-content: center; }
 .row--open { min-height: 18rem; align-items: flex-start; }
 .controls { display: flex; flex-direction: column; }

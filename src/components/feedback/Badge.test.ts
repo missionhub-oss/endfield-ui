@@ -28,6 +28,21 @@ describe("Badge", () => {
     expect(wrapper.find(".ef-badge__count").text()).toBe("9+");
   });
 
+  it("原生属性传进来的字符串数字按数值比较，不按字典序", () => {
+    /* 生产构建会剥掉 Number 运行时类型，这里锁住“字符串也要正确比较” */
+    const wrapper = mount(Badge, {
+      props: { count: "12" as unknown as number, max: "9" as unknown as number },
+    });
+    expect(wrapper.find(".ef-badge__count").text()).toBe("9+");
+  });
+
+  it("非法 count 当没传，不渲染数字也不抛错", () => {
+    const wrapper = mount(Badge, {
+      props: { count: "abc" as unknown as number },
+    });
+    expect(wrapper.find(".ef-badge__count").exists()).toBe(false);
+  });
+
   it("dot 模式显示一个对读屏隐藏的菱形", () => {
     const wrapper = mount(Badge, { props: { dot: true } });
     const dot = wrapper.find(".ef-badge__dot");

@@ -4,14 +4,34 @@
  *
  * 面板里的选项要知道两件事：这个下拉是不是多选、面板用的是哪种画法。
  * 两个键都由 Select.vue 提供；单独用 SelectItem 时拿到的是默认值。
+ *
+ * 原生 div 属性（aria-*、data-*、事件等）用 @vue-ignore 标出来：只进类型，
+ * 不进运行时 props，继续经 $attrs 落到选项节点。运行时 props 单独放在
+ * SelectItemOwnProps 里，且不 extends 任何导入类型——编译器曾对
+ * “extends 导入类型的接口 + 自有字段”整份丢掉运行时声明（见 props-contract 测试）。
  */
-import type { ComputedRef, InjectionKey } from "vue";
+import type { ComputedRef, HTMLAttributes, InjectionKey } from "vue";
 import type { SelectPanelVariant } from "./Select.vue";
 
 export const SELECT_MULTIPLE_KEY: InjectionKey<ComputedRef<boolean>> =
   Symbol("ef-select-multiple");
 export const SELECT_PANEL_KEY: InjectionKey<ComputedRef<SelectPanelVariant>> =
   Symbol("ef-select-panel");
+
+/** 组件自己的 props；运行时只注册这些。 */
+type SelectItemOwnProps = {
+  /** 提交的值，也是和 items 对应的键。 */
+  value: string;
+  /** 这一项不可选。 */
+  disabled?: boolean;
+};
+
+/** defineProps 的完整类型面：自有 props + 原生 div 属性 + data-* 钩子。 */
+type SelectItemDefineProps = SelectItemOwnProps &
+  /* @vue-ignore */ Omit<HTMLAttributes, "value" | "id" | "style"> & {
+    /** 测试与埋点常用的原生 data-* 钩子；Vue 的 HTMLAttributes 不含它们。 */
+    [key: `data-${string}`]: unknown;
+  };
 </script>
 
 <script setup lang="ts">
@@ -25,45 +45,59 @@ export const SELECT_PANEL_KEY: InjectionKey<ComputedRef<SelectPanelVariant>> =
  *
  * 多选时行首出现一个小方格；单选时当前项整行浅底、左缘一条墨线。
  */
-import { computed, inject } from "vue";
+import { computed, inject, ref } from "vue";
 import { SelectItem as RekaSelectItem, SelectItemText } from "reka-ui";
 import { Check } from "../../icons/Check";
 
-withDefaults(
-  defineProps<{
-    /** 提交的值，也是和 items 对应的键。 */
-    value: string;
-    /** 这一项不可选。 */
-    disabled?: boolean;
-  }>(),
-  { disabled: false },
-);
+const props = withDefaults(defineProps<SelectItemDefineProps>(), {
+  disabled: false,
+});
 
 const multiple = inject(SELECT_MULTIPLE_KEY, computed(() => false));
 const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
+
+/* 禁用项没有 data-highlighted，指针经过的 5% 提亮自己补 */
+const hovered = ref(false);
 </script>
 
 <template>
+  <!--
+    as-child：选项根节点由我们画。Reka 对禁用项不输出 tabindex，
+    方向键 / Home / End 会直接跳过；这里统一给 -1，禁用项也能被键盘走到
+    并由读屏播报“不可用”，选择动作仍由 Reka 的 disabled 拦住。
+  -->
   <RekaSelectItem
     v-slot="{ selected }"
+    as-child
     :value="value"
     :disabled="disabled"
-    class="ef-select__item"
-    :class="{ 'is-multiple': multiple, 'is-strong': panel === 'strong' }"
   >
-    <!-- 多选不铺整行底色：哪些选了由行首的小方格说 -->
-    <span
-      v-if="multiple"
-      class="ef-select__check"
-      :data-checked="selected ? '' : undefined"
-      aria-hidden="true"
+    <div
+      :data-selected="selected ? '' : undefined"
+      :data-hover="hovered ? '' : undefined"
+      tabindex="-1"
+      class="ef-select__item"
+      :class="{ 'is-multiple': multiple, 'is-strong': panel === 'strong' }"
+      @pointerenter="hovered = true"
+      @pointerleave="hovered = false"
     >
-      <span class="ef-select__check-box">
-        <Check v-if="selected" :size="10" :stroke-width="4" />
+      <!-- 多选不铺整行底色：哪些选了由行首的小方格说 -->
+      <span
+        v-if="multiple"
+        class="ef-select__check"
+        :data-checked="selected ? '' : undefined"
+        aria-hidden="true"
+      >
+        <span class="ef-select__check-box">
+          <Check v-if="selected" :size="10" :stroke-width="4" />
+        </span>
       </span>
-    </span>
 
-    <SelectItemText class="ef-select__item-text"><slot /></SelectItemText>
+      <!-- 参考的 ItemText 是 div：允许块级内容，消费方的 div 选择器也能命中 -->
+      <SelectItemText as="div" class="ef-select__item-text">
+        <slot />
+      </SelectItemText>
+    </div>
   </RekaSelectItem>
 </template>
 
@@ -88,8 +122,10 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
     color: var(--ef-ink-disabled);
   }
 
-  /* 指针经过或键盘走到：5% 墨底；多选的已选项也要保留这个反馈 */
-  &[data-highlighted] {
+  /* 指针经过或键盘走到：5% 墨底；多选的已选项也要保留这个反馈。
+     禁用项 Reka 不会给 data-highlighted，指针经过由 data-hover 补上 */
+  &[data-highlighted],
+  &[data-hover] {
     background: color-mix(in srgb, var(--ef-ink) 5%, transparent);
   }
 
@@ -189,6 +225,11 @@ const panel = inject(SELECT_PANEL_KEY, computed(() => "plain" as const));
   .ef-select__item:not(.is-multiple)[data-state="checked"] {
   background: var(--ef-action);
   color: var(--ef-on-action);
+
+  /* 当前值本身不可用时文字要变灰：黄底保留，但不再像能选的一项 */
+  &[data-disabled] {
+    color: var(--ef-ink-disabled);
+  }
 
   &::before {
     display: none;

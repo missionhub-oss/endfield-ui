@@ -115,7 +115,13 @@ const playing = computed(() => props.animate && inView.value);
     ]"
   >
     <!-- 描边词贴右下角、向左淡出，不从标题和说明后面穿过；容器窄到放不下时去掉 -->
-    <span v-if="word !== null" class="ef-completion-banner__word" aria-hidden="true">
+    <!-- data-variant / ghost-outline 是参考 GhostText 的公开钩子，消费方按变体做主题覆盖 -->
+    <span
+      v-if="word !== null"
+      class="ef-completion-banner__word ghost-outline"
+      data-variant="outline"
+      aria-hidden="true"
+    >
       <slot name="word">{{ word }}</slot>
     </span>
 
@@ -174,14 +180,19 @@ const playing = computed(() => props.animate && inView.value);
   display: none;
   font-family: var(--ef-font-display);
   font-size: var(--ef-text-5xl);
-  font-variation-settings: "wdth" 125;
+  /* 宽度轴跟随主题令牌，和其他镂空字一起变窄变宽；令牌缺省时才用参考值 */
+  font-variation-settings: var(
+    --ef-font-display--font-variation-settings,
+    "wdth" 125
+  );
   font-weight: 800;
   line-height: 1;
   white-space: nowrap;
   text-transform: uppercase;
   color: transparent;
-  /* 描边比默认的重一些，在这块底上才看得出来 */
-  -webkit-text-stroke: 1.5px color-mix(in srgb, var(--ef-ink) 28%, transparent);
+  /* 描边比默认的重一些，在这块底上才看得出来；--ghost-ink 供主题接管 */
+  -webkit-text-stroke: 1.5px
+    var(--ghost-ink, color-mix(in srgb, var(--ef-ink) 28%, transparent));
   mask-image: linear-gradient(to left, black 45%, transparent);
   pointer-events: none;
   user-select: none;
@@ -248,11 +259,5 @@ const playing = computed(() => props.animate && inView.value);
 /* 装饰不参与强制颜色与打印 */
 @media (forced-colors: active), print {
   .ef-completion-banner__word { display: none; }
-}
-
-@media (forced-colors: active) {
-  .ef-completion-banner__title { color: CanvasText; }
-  .ef-completion-banner__description { color: GrayText; }
-  .ef-completion-banner__text { border-left-color: CanvasText; }
 }
 </style>

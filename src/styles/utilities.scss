@@ -9,6 +9,27 @@
  * 取值依据见 docs/design-tokens.md。这些类是全局的，名字与设计规范保持一致。
  */
 
+/* --- 工具类：只给读屏的文字 ----------------------------------------- */
+/* 与 _mixins.scss 的 sr-only 同一份数值；组件内用 mixin，使用方用类。 */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* 数字等宽：表格、计时、读数并排时不跳 */
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
 /* --- 斜纹 --------------------------------------------------------- */
 
 .hatch {

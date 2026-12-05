@@ -1,3 +1,48 @@
+<script lang="ts">
+/*
+ * 公开类型：业务 props 之外，原生 div / fieldset 属性（id、class、aria-*、
+ * data-*、事件）也在类型里；运行时它们不进 props，继续经 $attrs 落到根节点。
+ * 公开别名 FieldProps 由 src/types/props.ts 从 $props 自动导出。
+ *
+ * 按 Input / Loader 的两层写法：defineProps 里只放本地自有字段 + 被
+ * @vue-ignore 标记的原生属性面。不要写成 `interface X extends 导入类型`
+ * 再补自有字段——@vue/compiler-sfc 会因此整段丢掉运行时 props。
+ */
+import type { HTMLAttributes, PropType, VNodeChild } from "vue";
+
+/* 组件自己的 props；原生属性不声明成 prop，避免被从 $attrs 里摘掉。 */
+type FieldOwnProps = {
+  /** 标签，在控件上方。不要用占位文字代替它。 */
+  label: VNodeChild;
+  /** 帮助文字，在控件下方。 */
+  help?: VNodeChild;
+  /** 错误说明：写“哪里不对、怎么改”。有值即为错误态。 */
+  error?: VNodeChild;
+  /** 必填：标签后加一个小菱形，并交给里面的控件。 */
+  required?: boolean;
+  /** 禁用：标签变浅，并交给里面的控件。 */
+  disabled?: boolean;
+  /** 里面是一组控件时打开：渲染成 fieldset + legend。 */
+  group?: boolean;
+  /** 单个控件的 id，缺省自动生成。 */
+  controlId?: string;
+};
+
+/* 参考的原生根元素也接受任意 data-*；Vue 的 HTMLAttributes 默认不含它。 */
+type DataAttributes = {
+  [key: `data-${string}`]: unknown;
+};
+
+type FieldNativeProps = Omit<HTMLAttributes, "children"> & DataAttributes;
+
+/*
+ * defineProps 的单一入口：写成别名，而不是“interface 继承导入类型再补自有字段”。
+ * 后者会让 @vue/compiler-sfc 丢掉整份运行时 props；单一别名还能被
+ * src/props-contract.test.ts 的护栏识别，防止以后被改回去。
+ */
+type FieldDefineProps = FieldOwnProps & /* @vue-ignore */ FieldNativeProps;
+</script>
+
 <script setup lang="ts">
 /*
  * 表单字段：标签在上、控件在中、帮助与错误文字在下，三者自动关联。
@@ -12,6 +57,8 @@
  *     <Checkbox>站内信</Checkbox>
  *   </Field>
  *
+ *   <Field label="联络频段" id="freq" data-testid="freq">原生属性落到根节点</Field>
+ *
  * 错误说明有值时自动进入错误态，并把 aria-invalid 传给里面的控件。
  * label / help / error 可以放字符串，也可以放任意节点（强调、链接、Kbd）。
  */
@@ -25,29 +72,12 @@ import {
   shallowRef,
   useId,
   watch,
-  type PropType,
-  type VNodeChild,
 } from "vue";
 import { StatusDanger } from "../../icons/StatusDanger";
 import { FIELD_KEY, type FieldContext } from "../../composables/useField";
 
 const props = withDefaults(
-  defineProps<{
-    /** 标签，在控件上方。不要用占位文字代替它。 */
-    label: VNodeChild;
-    /** 帮助文字，在控件下方。 */
-    help?: VNodeChild;
-    /** 错误说明：写“哪里不对、怎么改”。有值即为错误态。 */
-    error?: VNodeChild;
-    /** 必填：标签后加一个小菱形，并交给里面的控件。 */
-    required?: boolean;
-    /** 禁用：标签变浅，并交给里面的控件。 */
-    disabled?: boolean;
-    /** 里面是一组控件时打开：渲染成 fieldset + legend。 */
-    group?: boolean;
-    /** 单个控件的 id，缺省自动生成。 */
-    controlId?: string;
-  }>(),
+  defineProps<FieldDefineProps>(),
   { required: false, disabled: false, group: false },
 );
 
@@ -307,7 +337,12 @@ provide(FIELD_KEY, context);
   }
 }
 
-.ef-field__error-inner { min-height: 0; overflow: hidden; }
+/*
+ * 错误说明里可能有链接、行内代码这类宽节点：只裁纵向，横向和焦点环照旧可见
+ * （参考的 collapseInner 是 overflow-y-clip）。min-width: 0 让它在 flex / grid
+ * 列里能收窄，不被内容撑开。
+ */
+.ef-field__error-inner { min-height: 0; min-width: 0; overflow-y: clip; }
 
 .ef-field__error {
   display: flex;
@@ -332,9 +367,4 @@ provide(FIELD_KEY, context);
 
 .ef-field[data-disabled] .ef-field__required { background: var(--ef-ink-disabled); }
 
-@media (forced-colors: active) {
-  .ef-field__label,
-  .ef-field__help { color: CanvasText; }
-  .ef-field__help { color: GrayText; }
-}
 </style>

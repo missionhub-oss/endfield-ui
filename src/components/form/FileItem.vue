@@ -379,6 +379,5 @@ const progressText = computed(() => props.progressLabel ?? `${props.name}的上�
 @media (forced-colors: active) {
   .ef-file-item__error { color: CanvasText; }
   .ef-file-item__done { color: CanvasText; }
-  .ef-file-item__remove:hover:not(:disabled) { outline: 1px solid ButtonText; }
 }
 </style>

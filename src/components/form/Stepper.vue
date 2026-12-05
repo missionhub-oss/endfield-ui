@@ -1,8 +1,33 @@
 <script lang="ts">
+/*
+ * Stepper 的公开类型。
+ *
+ * 自有 props 单独成层给 defineProps 读，运行时才会生成 props 声明；
+ * 公开类型再并上原生 <input> 属性面，方便 TSX / h() 和二次封装。
+ */
+import type { InputHTMLAttributes } from "vue";
+
 /** 32 / 40 / 56px 高，和输入框同三档。 */
 export type StepperSize = "sm" | "md" | "lg";
 
-export type StepperProps = {
+/* 组件接管了这些原生属性，类型里去掉，避免两套语义打架。 */
+type StepperNativeProps = Omit<
+  InputHTMLAttributes,
+  | "type"
+  | "size"
+  | "value"
+  | "defaultValue"
+  | "min"
+  | "max"
+  | "step"
+  | "onChange"
+  | "readonly"
+> & {
+  /** 原生 data-* 属性。 */
+  [key: `data-${string}`]: unknown;
+};
+
+export interface StepperOwnProps {
   /** 受控的当前值。 */
   modelValue?: number;
   /** 非受控时的初始值，缺省取 min，没有 min 则为 0。 */
@@ -17,12 +42,22 @@ export type StepperProps = {
   /** 两端按钮的可访问名称。 */
   decrementLabel?: string;
   incrementLabel?: string;
-  id?: string;
+  /**
+   * 里面 <input> 的 id。普通 Vue 用法也可以直接写 `id`；
+   * 原生自定义元素上 `id` 是宿主自己的，内部 input 用这个 prop 命名。
+   */
+  inputId?: string;
   disabled?: boolean;
   required?: boolean;
+  /** 只读；参考同名写法。 */
+  readOnly?: boolean;
+  /** 原生 HTML 的小写写法；与 readOnly 等价。 */
   readonly?: boolean;
   name?: string;
-};
+}
+
+/** 公开类型：自有 props + 原生 input 属性。 */
+export type StepperProps = StepperOwnProps & StepperNativeProps;
 </script>
 
 <script setup lang="ts">
@@ -35,9 +70,10 @@ export type StepperProps = {
  *   <Field label="浓度" help="每一步 0.1，范围 0 – 2。">
  *     <Stepper v-model="dose" :step="0.1" :min="0" :max="2" />
  *   </Field>
- *   <Stepper v-model="qty" size="lg" readonly />
+ *   <Stepper v-model="qty" size="lg" read-only />
  *
  * class 给外框，其余属性（含 style）与 v-model 给中间的 <input>。
+ * readOnly 与原生小写 readonly 等价；原生自定义元素上内部 input 用 inputId 命名。
  * 组件实例通过 expose 暴露内部 input，方便 focus / select / setSelectionRange。
  */
 import { computed, onBeforeUnmount, ref, useAttrs } from "vue";
@@ -45,15 +81,18 @@ import { Minus } from "../../icons/Minus";
 import { Plus } from "../../icons/Plus";
 import { useControllableState } from "../../composables/useControllableState";
 import { useFieldControl } from "../../composables/useField";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<StepperProps>(), {
+const props = withDefaults(defineProps<StepperOwnProps>(), {
   step: 1,
   size: "md",
   decrementLabel: "减少",
   incrementLabel: "增加",
-  readonly: false,
+  /* 两个只读写法都不设默认：默认值会把参考的 readOnly 当成没传 */
+  readOnly: undefined,
+  readonly: undefined,
   disabled: undefined,
   required: undefined,
   invalid: undefined,
@@ -65,17 +104,53 @@ const emit = defineEmits<{
 }>();
 
 const attrs = useAttrs();
-const control = useFieldControl({
-  id: props.id,
-  disabled: props.disabled,
-  required: props.required,
-  invalid: props.invalid,
-  describedBy: attrs["aria-describedby"] as string | undefined,
+
+/* isCE 只在原生自定义元素里为 true；宿主上的 id 属于宿主，不能复制给内部 input */
+const isCustomElement = useIsCustomElement();
+
+/*
+ * 普通 Vue 用法里 id 落到内部 input（和参考一致）；自定义元素上 id 是宿主自己的，
+ * 复制给内部 input 会出现重复 id，所以那边只认 inputId。
+ */
+const nativeId = computed(() => {
+  if (isCustomElement) return undefined;
+  return typeof attrs.id === "string" ? attrs.id : undefined;
 });
 
-/* 只把 class 留给外框；style 和参考一致，随其余属性落到 input */
+/* readOnly 对齐参考，readonly 是原生 HTML 写法；两个都认，任一为真即只读 */
+const isReadOnly = computed(() => Boolean(props.readOnly || props.readonly));
+
+/*
+ * 用 getter 把当前 props / attrs 交给 useFieldControl：它内部的 computed
+ * 每次求值都会重新读这些 getter，挂载后切换 disabled / invalid / required
+ * 或换 aria-describedby 才会跟着变。
+ */
+const control = useFieldControl({
+  get id() {
+    return props.inputId ?? nativeId.value;
+  },
+  get disabled() {
+    return props.disabled;
+  },
+  get required() {
+    return props.required;
+  },
+  get invalid() {
+    return props.invalid;
+  },
+  get describedBy() {
+    return attrs["aria-describedby"] as string | undefined;
+  },
+});
+
+/* 只把 class 留给外框；id / aria-describedby 已单独接管，避免重复绑定 */
 const inputAttrs = computed(() => {
-  const { class: _class, ...rest } = attrs;
+  const {
+    class: _class,
+    id: _id,
+    "aria-describedby": _describedBy,
+    ...rest
+  } = attrs;
   return rest;
 });
 
@@ -126,7 +201,7 @@ defineExpose({ input: inputRef });
 
 const atMin = computed(() => props.min !== undefined && value.value <= props.min);
 const atMax = computed(() => props.max !== undefined && value.value >= props.max);
-const locked = computed(() => control.disabled.value || props.readonly);
+const locked = computed(() => control.disabled.value || isReadOnly.value);
 
 /** 加减一段；值真的变了才返回 true，按住连续加减靠它在到头时停表 */
 function stepBy(delta: number) {
@@ -240,7 +315,7 @@ onBeforeUnmount(release);
       {
         'is-invalid': control.invalid.value,
         'is-disabled': control.disabled.value,
-        'is-readonly': readonly,
+        'is-readonly': isReadOnly,
       },
       $attrs.class,
     ]"
@@ -276,7 +351,7 @@ onBeforeUnmount(release);
       :value="displayValue"
       :disabled="control.disabled.value"
       :required="control.required.value"
-      :readonly="readonly"
+      :readonly="isReadOnly"
       :aria-valuenow="value"
       :aria-valuemin="min"
       :aria-valuemax="max"
@@ -307,28 +382,32 @@ onBeforeUnmount(release);
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-/* 三段紧贴；焦点环画在整个外框上 */
-.ef-stepper {
+/* 三段紧贴。根布局与尺寸放进 :where()，特异性归 0：
+   使用方一个 .flex / .h-12 / .text-lg 就能像参考的 tailwind-merge 一样盖掉内建值。 */
+:where(.ef-stepper) {
   display: inline-flex;
   align-items: stretch;
+}
+/* 焦点环留在常规特异性：使用方的布局类不该把可访问性标记盖掉 */
+.ef-stepper {
   @include focus-ring-within;
 }
 /* 高度、按钮宽、数字格宽一起换；行高跟参考的 text-sm / text-base / text-lg 档位一致 */
-.ef-stepper--sm {
+:where(.ef-stepper--sm) {
   --ef-stepper-button: 2rem;
   --ef-stepper-field: 3rem;
   height: 2rem;
   font-size: var(--ef-text-sm);
   line-height: 1.4;
 }
-.ef-stepper--md {
+:where(.ef-stepper--md) {
   --ef-stepper-button: 2.5rem;
   --ef-stepper-field: 3.5rem;
   height: 2.5rem;
   font-size: var(--ef-text-base);
   line-height: 1.6;
 }
-.ef-stepper--lg {
+:where(.ef-stepper--lg) {
   --ef-stepper-button: 3.5rem;
   --ef-stepper-field: 5rem;
   height: 3.5rem;

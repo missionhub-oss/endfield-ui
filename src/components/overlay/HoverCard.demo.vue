@@ -21,6 +21,24 @@ const stations = [
 const batches = (load: number) => `${Math.round(load / 10)} 批`;
 
 const sides = ["top", "bottom", "left", "right"] as const;
+
+/*
+ * 人物卡头像用仓库里的原创几何剪影，和 Avatar 演示同一套画法；
+ * 不引用任何官方立绘，只在本文件内生成 data URL。
+ */
+const portraitColors = ["#2a84b4", "#904ef0", "#06a2a2", "#fcba00", "#de0909"];
+
+function portrait(seed: number) {
+  const bg = portraitColors[seed % portraitColors.length]!;
+  const fg = seed % 2 === 0 ? "#f2f2f2" : "#191919";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
+    <rect width="80" height="80" fill="${bg}"/>
+    <circle cx="40" cy="31" r="14" fill="${fg}"/>
+    <path d="M12 80c2-19 13-28 28-28s26 9 28 28z" fill="${fg}"/>
+    <path d="M0 64l80-24v12L0 76z" fill="${bg}" opacity=".5"/>
+  </svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
 </script>
 
 <template>
@@ -96,7 +114,7 @@ const sides = ["top", "bottom", "left", "right"] as const;
             <a href="#crew-ye" class="link">叶舟</a>
           </template>
           <div class="person">
-            <Avatar name="叶舟" size="lg" alt="" />
+            <Avatar name="叶舟" :src="portrait(2)" size="lg" alt="" />
             <div class="person__meta">
               <span class="person__name">叶舟</span>
               <span class="muted">测绘员 · 第七勘探队</span>
@@ -198,7 +216,8 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.prose { max-width: 42rem; line-height: 1.8; margin: 0; }
+/* 参考正文是 max-w-prose / leading-relaxed：65ch 行宽、1.625 行高 */
+.prose { max-width: 65ch; line-height: 1.625; margin: 0; }
 .link {
   color: var(--ef-ink);
   text-decoration: underline;
@@ -213,6 +232,8 @@ h3 {
 .list { width: 16rem; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--ef-line); }
 .list li {
   display: flex;
+  /* 参考的 items-center：右侧小字与左侧链接同一行垂直居中 */
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
   border-bottom: 1px solid var(--ef-line);
@@ -226,7 +247,8 @@ h3 {
 .person__name { font-size: var(--ef-text-base); font-weight: 700; }
 .muted { color: var(--ef-ink-secondary); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 2rem; }
-.row--wide { justify-content: center; gap: 4rem; padding: 3rem 1rem; }
+/* 参考是 gap-10 py-24：40px 间距、96px 上下留白 */
+.row--wide { justify-content: center; gap: 2.5rem; padding: 6rem 1rem; }
 .dark-block { background: var(--ef-surface); color: var(--ef-ink); padding: 1.5rem; }
 .narrow { width: 14rem; border: 1px dashed var(--ef-line-strong); padding: 0.75rem; }
 .narrow p { margin: 0; line-height: 1.8; }

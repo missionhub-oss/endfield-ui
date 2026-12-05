@@ -8,18 +8,57 @@ import DialogClose from "./DialogClose.vue";
 import Button from "../action/Button.vue";
 import Input from "../form/Input.vue";
 import Field from "../form/Field.vue";
+import Select from "../form/Select.vue";
+import Textarea from "../form/Textarea.vue";
 
 const sizes = ["sm", "md", "lg"] as const;
-const noteRef = ref<HTMLTextAreaElement | null>(null);
+const noteRef = ref<InstanceType<typeof Textarea> | null>(null);
 const returnRef = ref<HTMLButtonElement | null>(null);
 
+/* Textarea 通过暴露的 textarea 交回内部控件；初始焦点直接落到它身上 */
 function focusNote() {
-  return noteRef.value;
+  return noteRef.value?.textarea ?? null;
 }
 
 function focusReturn() {
   return returnRef.value;
 }
+
+/* 表单弹窗：受控打开，保存先执行自己的逻辑再关，只有取消直接包 DialogClose */
+const formOpen = ref(false);
+const siteName = ref("北区仓储站");
+const siteDraft = ref(siteName.value);
+const siteStatus = ref("");
+const regions = [
+  { value: "valley", label: "四号谷地" },
+  { value: "ridge", label: "北岭" },
+  { value: "basin", label: "盐湖盆地" },
+];
+const region = ref("ridge");
+const formNote = ref("");
+
+function onFormOpen(next: boolean) {
+  if (next) siteDraft.value = siteName.value;
+  formOpen.value = next;
+}
+
+function saveSite() {
+  siteName.value = siteDraft.value.trim() || siteName.value;
+  siteStatus.value = `已保存：${siteName.value} · ${region.value}`;
+  formOpen.value = false;
+}
+
+/* 焦点落点示例同样走受控打开，保存不直接关窗 */
+const focusOpen = ref(false);
+const handoverName = ref("北区仓储站");
+const handoverNote = ref("");
+const handoverSaved = ref("");
+
+function saveHandover() {
+  handoverSaved.value = handoverNote.value.trim() || "（空备注）";
+  focusOpen.value = false;
+}
+
 const rows = Array.from({ length: 24 }, (_, index) => ({
   label: `第 ${index + 1} 批`,
   value: (index * 37 + 120) % 900,
@@ -87,21 +126,30 @@ const rows = Array.from({ length: 24 }, (_, index) => ({
     <section>
       <h3>填几个字段</h3>
       <div class="row">
-        <Dialog title="重命名站点">
+        <Dialog
+          :open="formOpen"
+          title="重命名站点"
+          description="保存后弹窗才关，取消直接关。"
+          @update:open="onFormOpen"
+        >
           <template #trigger><Button variant="light">重命名</Button></template>
           <div class="stack">
             <Field label="名称" required>
-              <Input model-value="北区仓储站" />
+              <Input v-model="siteDraft" />
+            </Field>
+            <Field label="所属地区" help="弹窗里的下拉，面板要盖在弹窗上面">
+              <Select v-model="region" :items="regions" />
             </Field>
             <Field label="备注" help="只有本站的管理员能看到">
-              <textarea class="textarea" rows="3" />
+              <Textarea v-model="formNote" :max-length="200" show-count />
             </Field>
           </div>
           <template #footer>
             <DialogClose><Button variant="light">取消</Button></DialogClose>
-            <DialogClose><Button>保存</Button></DialogClose>
+            <Button @click="saveSite">保存</Button>
           </template>
         </Dialog>
+        <span class="status">{{ siteStatus || `当前：${siteName}` }}</span>
       </div>
     </section>
 
@@ -109,28 +157,31 @@ const rows = Array.from({ length: 24 }, (_, index) => ({
       <h3>自定义焦点落点</h3>
       <div class="row">
         <Dialog
+          :open="focusOpen"
           title="填写交接备注"
           description="打开时直接落在备注；关闭后焦点回到外面的按钮。"
           :initial-focus="focusNote"
           :final-focus="focusReturn"
+          @update:open="(next) => (focusOpen = next)"
         >
           <template #trigger><Button variant="light">填写备注</Button></template>
           <div class="stack">
             <Field label="名称">
-              <Input model-value="北区仓储站" />
+              <Input v-model="handoverName" />
             </Field>
             <Field label="备注">
-              <textarea ref="noteRef" class="textarea" rows="3" />
+              <Textarea ref="noteRef" v-model="handoverNote" :max-length="200" show-count />
             </Field>
           </div>
           <template #footer>
             <DialogClose><Button variant="light">取消</Button></DialogClose>
-            <DialogClose><Button>保存</Button></DialogClose>
+            <Button @click="saveHandover">保存</Button>
           </template>
         </Dialog>
         <button ref="returnRef" class="return-target" type="button">
           关闭后回到这里
         </button>
+        <span v-if="handoverSaved" class="status">已保存备注：{{ handoverSaved }}</span>
       </div>
     </section>
 
@@ -195,6 +246,7 @@ h3 {
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .stack { display: grid; gap: 1.25rem; }
+.status { color: var(--ef-ink-secondary); font-size: var(--ef-text-sm); }
 .rows { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .rows li {
   display: flex;
@@ -202,14 +254,6 @@ h3 {
   gap: 1rem;
   border-bottom: 1px solid var(--ef-line);
   padding-block: 0.5rem;
-}
-.textarea {
-  width: 100%;
-  border: 1px solid var(--ef-line);
-  background: var(--ef-surface-sunken);
-  color: var(--ef-ink);
-  padding: 0.5rem 0.75rem;
-  font: inherit;
 }
 .return-target {
   border: 1px dashed var(--ef-line);

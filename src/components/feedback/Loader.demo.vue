@@ -53,7 +53,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
     <section>
       <h3>窄容器</h3>
       <div class="frame frame--narrow">
-        <Loader :value="40" tagline="正在校验" :fullscreen="false" />
+        <Loader :value="64" tagline="正在同步档案" :fullscreen="false" />
       </div>
     </section>
 
@@ -98,7 +98,7 @@ h3 {
   overflow: hidden;
   border: 1px solid var(--ef-line);
 }
-.frame--narrow { width: 14rem; }
+.frame--narrow { width: 14rem; height: 16rem; }
 .frame__content {
   display: flex;
   height: 100%;

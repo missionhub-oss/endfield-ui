@@ -13,6 +13,15 @@ import DropdownMenuRadioItem from "./DropdownMenuRadioItem.vue";
 const sort = ref("count");
 const language = ref("zh");
 const unavailable = ref("ja");
+
+/* default-open 只在挂载时生效；每次点按钮重新挂一次 */
+const strongRun = ref(0);
+const strongMounted = ref(false);
+
+function openStrong() {
+  strongRun.value += 1;
+  strongMounted.value = true;
+}
 </script>
 
 <template>
@@ -66,6 +75,50 @@ const unavailable = ref("ja");
         </DropdownMenuRadioGroup>
       </DropdownMenu>
       <p class="note">禁用当前项保留黄底和左缘条，文字压成禁用灰。</p>
+    </section>
+
+    <section>
+      <h3>整组禁用与未选初始值</h3>
+      <DropdownMenu>
+        <template #trigger>
+          <Button variant="light" size="sm">整组禁用</Button>
+        </template>
+        <DropdownMenuRadioGroup label="不可用" disabled>
+          <DropdownMenuRadioItem value="a">选项 A</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="b">选项 B</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenu>
+      <p class="note">
+        组根带 aria-disabled / data-disabled，每个选项同样不可选；不给初始值时一项都不选。
+      </p>
+    </section>
+
+    <section>
+      <h3>closeOnClick=false：选完保留菜单</h3>
+      <DropdownMenu>
+        <template #trigger>
+          <Button variant="light" size="sm">不关闭</Button>
+        </template>
+        <DropdownMenuRadioGroup v-model="sort">
+          <DropdownMenuRadioItem value="count" :close-on-click="false">按数量</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="name" :close-on-click="false">按名称</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenu>
+    </section>
+
+    <section>
+      <h3>默认打开的 strong 单选组</h3>
+      <Button variant="light" size="sm" @click="openStrong">打开</Button>
+      <DropdownMenu v-if="strongMounted" :key="strongRun" default-open variant="strong" align="end">
+        <template #trigger>
+          <Button variant="light" size="sm">语言</Button>
+        </template>
+        <DropdownMenuRadioGroup v-model="language">
+          <DropdownMenuRadioItem value="zh">简体中文</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="en">English</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="ja">日本語</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenu>
     </section>
   </div>
 </template>

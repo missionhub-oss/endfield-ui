@@ -90,6 +90,9 @@ import Switch from "../form/Switch.vue";
               延误超过两小时会自动上报给值班调度。你也可以在批次的右键菜单里手动标记。
             </p>
           </AccordionItem>
+          <AccordionItem value="archive" title="归档之后去哪里找">
+            <p>到站满三十天的批次进档案，按站点和月份分开存放。</p>
+          </AccordionItem>
         </Accordion>
       </div>
     </section>
@@ -119,6 +122,11 @@ import Switch from "../form/Switch.vue";
           <AccordionItem value="route" title="批次发出之后还能改派吗">
             <p>
               能。在调度台里选中批次，再选新的目的站；已经过了中转站的批次要先召回。
+            </p>
+          </AccordionItem>
+          <AccordionItem value="delay" title="延误的批次怎么处理">
+            <p>
+              延误超过两小时会自动上报给值班调度。你也可以在批次的右键菜单里手动标记。
             </p>
           </AccordionItem>
           <AccordionItem value="archive" title="归档之后去哪里找">
@@ -188,10 +196,10 @@ p {
 .card {
   max-width: 36rem;
 }
-/* 面板自己有边线：去掉最上面那条，最下面那条和面板的边线叠在一起 */
+/* 面板自己有边线：用组件变量去掉最上面那条，最下面那条和面板的边线叠在一起 */
 .inside-panel {
   margin-bottom: -1px;
-  border-top: 0;
+  --ef-accordion-border-top: 0;
 }
 .settings {
   display: flex;

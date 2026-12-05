@@ -170,6 +170,16 @@ function select(value: string) {
   // 值没变就不通知：单项 + loop 点翻页钮时不该重复 emit
   if (value === current.value) return;
   setCurrent(value);
+  // 受控父级可能拒绝新值：下一帧把 radio 的勾选拨回当前状态，DOM 和 data-current 不再分离
+  void nextTick(() => {
+    const scroller = scrollerRef.value;
+    if (!scroller) return;
+    scroller
+      .querySelectorAll<HTMLInputElement>("input[type='radio']")
+      .forEach((input) => {
+        input.checked = input.value === current.value;
+      });
+  });
 }
 
 function step(delta: 1 | -1) {
@@ -240,6 +250,8 @@ provide(avatarSwitcherKey, {
       type="button"
       class="ef-avatar-switcher__nav"
       tabindex="-1"
+      data-variant="floating"
+      data-size="sm"
       :aria-label="previousLabel"
       :disabled="previousDisabled"
       @click="step(-1)"
@@ -256,6 +268,8 @@ provide(avatarSwitcherKey, {
       type="button"
       class="ef-avatar-switcher__nav"
       tabindex="-1"
+      data-variant="floating"
+      data-size="sm"
       :aria-label="nextLabel"
       :disabled="nextDisabled"
       @click="step(1)"
@@ -297,8 +311,7 @@ provide(avatarSwitcherKey, {
   background: var(--ef-neutral-50);
   color: var(--ef-neutral-900);
   box-shadow: var(--ef-shadow-sm);
-  cursor: pointer;
-  /* 和 IconButton 一样 200ms 过渡，悬停/按下不跳变 */
+  /* 和 IconButton 一样不写 cursor：启用态沿用全局 button 的默认光标，200ms 过渡悬停/按下不跳变 */
   transition:
     background-color var(--ef-duration-fast) var(--ef-ease-standard),
     border-color var(--ef-duration-fast) var(--ef-ease-standard),
@@ -346,7 +359,8 @@ provide(avatarSwitcherKey, {
 .ef-avatar-switcher__scroller {
   position: relative;
   display: flex;
-  flex: 1 1 0;
+  /* 0% 在自动高度的纵向 flex 里按内容撑开；0 会解析成 0px，把滚动区压成只留内边距的 24px */
+  flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
   gap: 1rem;

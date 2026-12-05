@@ -40,7 +40,8 @@ import PlayMark from "./PlayMark.vue";
         <PlayMark class="mark--danger" />
       </div>
       <p class="hint">
-        默认样式在零特异性的 :where 里，普通 class 就能改宽高、底色和圆角。
+        默认样式在 @layer components 和零特异性的 :where 里，普通 class 就能改宽高、底色和圆角；盒子放大时用
+        <code>--ef-play-mark-icon-size</code> 让三角一起变大。
       </p>
     </section>
   </div>
@@ -48,7 +49,8 @@ import PlayMark from "./PlayMark.vue";
 
 <style scoped>
 .demo { display: grid; gap: 2rem; }
-section { display: grid; gap: 0.75rem; }
+/* 和参考的 Mark 故事一致：外层 gap-4 = 16px */
+section { display: grid; gap: 1rem; }
 h3 {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
@@ -80,8 +82,14 @@ h3 {
     linear-gradient(150deg, var(--ef-neutral-950), var(--ef-neutral-800));
 }
 .cover__mark { position: absolute; bottom: 0.75rem; left: 0.75rem; }
-.mark--wide { width: 3.5rem; height: 3.5rem; border-radius: var(--ef-radius-sm); }
+.mark--wide {
+  width: 3.5rem;
+  height: 3.5rem;
+  /* 盒子放大时三角跟着放大：改的是同一个自定义属性 */
+  --ef-play-mark-icon-size: 1.75rem;
+  border-radius: var(--ef-radius-sm);
+}
 .mark--danger { background: var(--ef-danger); color: var(--ef-on-control); }
-.hint { max-width: 32rem; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
+.hint { max-width: 24rem; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
 code { font-family: var(--ef-font-tech); }
 </style>

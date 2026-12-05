@@ -1,11 +1,20 @@
 <script setup lang="ts">
 /*
- * ScrollArea 演示：纵向、限高、横向、双向、窄容器、配合回到顶部、交出滚动元素。
- * 内容全是普通 HTML；需要图片的地方用 CSS 网格与渐变占位。
+ * ScrollArea 演示：纵向、限高、横向、双向、面板里的长列表、窄容器、配合回到顶部、
+ * 交出滚动元素。外框几何按参考故事逐块给：只有需要边框/内边距的场景才加。
+ * 组合用本库自己的组件，不画假标签、假时间线。
  */
 import { ref } from "vue";
 import ScrollArea from "./ScrollArea.vue";
 import BackToTop from "../navigation/BackToTop.vue";
+import List from "./List.vue";
+import ListRow from "./ListRow.vue";
+import Panel from "./Panel.vue";
+import PanelHeader from "./PanelHeader.vue";
+import Tag from "./Tag.vue";
+import Texture from "../motif/Texture.vue";
+import Timeline from "./Timeline.vue";
+import TimelineItem from "./TimelineItem.vue";
 
 const entries = [
   "三号管廊北段复测完成",
@@ -35,7 +44,7 @@ const stations = [
   ["S-08", "气象观测点"],
   ["W-04", "西线转运场"],
   ["W-09", "备用电源站"],
-];
+] as const;
 
 const viewport = ref<HTMLDivElement | null>(null);
 
@@ -54,7 +63,7 @@ function onBackTopViewport(element: HTMLDivElement | null) {
   <div class="demo">
     <section>
       <h3>纵向</h3>
-      <ScrollArea aria-label="值守日志" class="box box--vertical">
+      <ScrollArea aria-label="值守日志" class="area area--vertical">
         <ol class="log">
           <li v-for="(entry, index) in entries" :key="entry" class="log__row">
             <span class="log__time">
@@ -69,14 +78,14 @@ function onBackTopViewport(element: HTMLDivElement | null) {
     <section>
       <h3>高度上限：内容短就跟着矮</h3>
       <div class="row row--start">
-        <ScrollArea aria-label="今天的日志" class="box box--auto">
+        <ScrollArea aria-label="今天的日志" class="area area--max-height">
           <ol class="log">
             <li v-for="entry in entries.slice(0, 3)" :key="entry" class="log__row">
               <span class="log__text">{{ entry }}</span>
             </li>
           </ol>
         </ScrollArea>
-        <ScrollArea aria-label="本周的日志" class="box box--auto">
+        <ScrollArea aria-label="本周的日志" class="area area--max-height">
           <ol class="log">
             <li v-for="entry in entries" :key="entry" class="log__row">
               <span class="log__text">{{ entry }}</span>
@@ -88,10 +97,10 @@ function onBackTopViewport(element: HTMLDivElement | null) {
 
     <section>
       <h3>横向</h3>
-      <ScrollArea aria-label="站点" orientation="horizontal" class="box box--horizontal">
+      <ScrollArea aria-label="站点" orientation="horizontal" class="area area--horizontal">
         <ul class="stations">
           <li v-for="[code, name] in stations" :key="code" class="station">
-            <span class="station__code">{{ code }}</span>
+            <Tag size="sm" numeric>{{ code }}</Tag>
             <span class="station__name">{{ name }}</span>
           </li>
         </ul>
@@ -100,8 +109,9 @@ function onBackTopViewport(element: HTMLDivElement | null) {
 
     <section>
       <h3>两个方向</h3>
-      <ScrollArea aria-label="测绘图" orientation="both" class="box box--both">
+      <ScrollArea aria-label="测绘图" orientation="both" class="area area--both">
         <div class="map">
+          <Texture variant="grid" />
           <span
             v-for="([code], index) in stations"
             :key="code"
@@ -118,9 +128,31 @@ function onBackTopViewport(element: HTMLDivElement | null) {
     </section>
 
     <section>
+      <h3>面板里的长列表</h3>
+      <Panel class="panel">
+        <PanelHeader>
+          站点
+          <template #extra><span class="tech">08</span></template>
+        </PanelHeader>
+        <ScrollArea aria-label="站点" class="area area--in-panel">
+          <List aria-label="站点">
+            <ListRow
+              v-for="[code, name] in stations"
+              :key="code"
+              :href="`#${code}`"
+              :end="code"
+            >
+              {{ name }}
+            </ListRow>
+          </List>
+        </ScrollArea>
+      </Panel>
+    </section>
+
+    <section>
       <h3>窄容器</h3>
       <div class="narrow">
-        <ScrollArea aria-label="值守日志" class="box box--narrow">
+        <ScrollArea aria-label="值守日志" class="area area--narrow">
           <ol class="log">
             <li v-for="entry in entries" :key="entry" class="log__row">
               <span class="log__text">{{ entry }}</span>
@@ -134,21 +166,25 @@ function onBackTopViewport(element: HTMLDivElement | null) {
       <h3>配合回到顶部</h3>
       <div class="backtop">
         <ScrollArea
-          aria-label="本周的日志"
-          class="box box--backtop"
+          aria-label="日程"
+          class="area area--backtop"
           :viewport-ref="onBackTopViewport"
         >
-          <ol class="log">
-            <li v-for="entry in entries" :key="entry" class="log__row">
-              <span class="log__text">{{ entry }}</span>
-            </li>
-          </ol>
+          <Timeline aria-label="日程">
+            <TimelineItem
+              v-for="(entry, index) in entries.slice(0, 10)"
+              :key="entry"
+              :date="`10.${String(index + 2).padStart(2, '0')}`"
+              :title="entry"
+              :status="index < 3 ? 'past' : index === 3 ? 'current' : 'upcoming'"
+            />
+          </Timeline>
         </ScrollArea>
         <BackToTop
           :target="backTopViewport"
-          :threshold="120"
+          :threshold="80"
           size="sm"
-          aria-label="回到这一栏的顶部"
+          aria-label="回到日程顶部"
           class="backtop__button"
         />
       </div>
@@ -157,8 +193,8 @@ function onBackTopViewport(element: HTMLDivElement | null) {
     <section>
       <h3>交出真正在滚的元素</h3>
       <ScrollArea
-        aria-label="日程"
-        class="box box--timeline"
+        aria-label="巡检记录"
+        class="area area--ref"
         :viewport-ref="onViewport"
       >
         <ol class="log">
@@ -188,17 +224,34 @@ h3 {
 .row { display: flex; flex-wrap: wrap; gap: 2rem; }
 .row--start { align-items: flex-start; }
 
-.box { border: 1px solid var(--ef-line); padding-inline: 0.75rem; }
-.box--vertical { block-size: 14rem; inline-size: 18rem; }
-.box--auto { max-block-size: 12rem; inline-size: 16rem; }
-.box--horizontal { max-inline-size: 36rem; }
-.box--both { block-size: 16rem; max-inline-size: 36rem; }
-.box--narrow { block-size: 10rem; }
-.box--timeline { block-size: 16rem; inline-size: 18rem; }
-.box--backtop { block-size: 12rem; inline-size: 18rem; }
+/* 各块按参考故事给几何，不再套统一的边框与内边距 */
+.area--vertical { block-size: 14rem; inline-size: 18rem; }
+.area--max-height {
+  max-block-size: 12rem;
+  inline-size: 16rem;
+  border: 1px solid var(--ef-line);
+  padding-inline: 0.75rem;
+}
+.area--horizontal { max-inline-size: 36rem; }
+.area--both {
+  block-size: 16rem;
+  max-inline-size: 36rem;
+  border: 1px solid var(--ef-line);
+}
+.area--in-panel { max-block-size: 14rem; }
+.area--narrow { block-size: 10rem; }
+.area--backtop {
+  block-size: 16rem;
+  border: 1px solid var(--ef-line);
+  padding-inline: 0.75rem;
+  padding-block: 0.5rem;
+}
+.area--ref { block-size: 14rem; inline-size: 18rem; }
+
+.panel { max-inline-size: 24rem; }
 
 .backtop { position: relative; inline-size: 18rem; }
-.backtop__button { position: absolute; right: 0.75rem; bottom: 0.75rem; }
+.backtop__button { position: absolute; right: 1.25rem; bottom: 0.75rem; }
 
 .narrow {
   inline-size: 14rem;
@@ -235,15 +288,6 @@ h3 {
   border: 1px solid var(--ef-line);
   background: var(--ef-surface-raised);
 }
-.station__code {
-  align-self: flex-start;
-  padding: 0.125rem 0.375rem;
-  border-radius: var(--ef-radius-xs);
-  background: var(--ef-surface-sunken);
-  font-family: var(--ef-font-tech);
-  font-size: var(--ef-text-xs);
-  font-weight: 700;
-}
 .station__name { font-size: var(--ef-text-sm); font-weight: 500; }
 
 .map {
@@ -251,16 +295,17 @@ h3 {
   inline-size: 56rem;
   block-size: 32rem;
   background-color: var(--ef-surface-sunken);
-  background-image:
-    linear-gradient(var(--ef-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--ef-line) 1px, transparent 1px);
-  background-size: 72px 72px;
 }
 .map__pin {
   position: absolute;
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
   color: var(--ef-ink-secondary);
+}
+
+.tech {
+  font-family: var(--ef-font-tech);
+  font-variant-numeric: tabular-nums;
 }
 
 .readout {

@@ -22,6 +22,7 @@ import { Upload } from "../../icons/Upload";
 
 const railCollapsed = ref(false);
 const current = ref("people");
+const routePage = ref("/archive/people");
 
 /*
  * 演示用的路由链接：真实项目里换成 vue-router 的 RouterLink。
@@ -32,6 +33,18 @@ const DemoLink = defineComponent({
   props: { href: { type: String, default: "#" } },
   setup(props, { slots }) {
     return () => h("a", { href: props.href }, slots.default?.());
+  },
+});
+
+/*
+ * 路由组件形态：地址由它自己的 to 算出来，不依赖显式 href。
+ * SideRailSubItem 的 as 分支必须把 href 留空，才不会盖掉这个地址。
+ */
+const DemoRouteLink = defineComponent({
+  name: "DemoRouteLink",
+  props: { to: { type: String, required: true } },
+  setup(props, { slots }) {
+    return () => h("a", { href: `#${props.to}` }, slots.default?.());
   },
 });
 </script>
@@ -63,7 +76,11 @@ const DemoLink = defineComponent({
               <template #icon><Crosshair /></template>
               总览
             </SideRailItem>
-            <SideRailItem href="#dispatch" current>
+            <SideRailItem
+              href="#dispatch"
+              :current="current === 'dispatch'"
+              @click="current = 'dispatch'"
+            >
               <template #icon><CalendarIcon /></template>
               调度
             </SideRailItem>
@@ -78,10 +95,22 @@ const DemoLink = defineComponent({
                 <template #icon><Lock /></template>
                 档案
               </SideRailItem>
-              <SideRailSub label="资料" default-open>
-                <template #icon><StatusInfo /></template>
-                <SideRailSubItem href="#people">人员</SideRailSubItem>
-                <SideRailSubItem href="#stations" end="26">站点</SideRailSubItem>
+              <SideRailSub label="资料" :icon="StatusInfo" default-open>
+                <SideRailSubItem
+                  href="#people"
+                  :current="current === 'people'"
+                  @click="current = 'people'"
+                >
+                  人员
+                </SideRailSubItem>
+                <SideRailSubItem
+                  href="#stations"
+                  :current="current === 'stations'"
+                  end="26"
+                  @click="current = 'stations'"
+                >
+                  站点
+                </SideRailSubItem>
                 <SideRailSubItem href="#routes" disabled>线路</SideRailSubItem>
               </SideRailSub>
             </SideRailGroup>
@@ -130,8 +159,21 @@ const DemoLink = defineComponent({
               </SideRailItem>
               <SideRailSub label="资料">
                 <template #icon><StatusInfo /></template>
-                <SideRailSubItem :current="current === 'people'" href="#people">人员</SideRailSubItem>
-                <SideRailSubItem :current="current === 'stations'" href="#stations" end="26">站点</SideRailSubItem>
+                <SideRailSubItem
+                  :current="current === 'people'"
+                  href="#people"
+                  @click="current = 'people'"
+                >
+                  人员
+                </SideRailSubItem>
+                <SideRailSubItem
+                  :current="current === 'stations'"
+                  href="#stations"
+                  @click="current = 'stations'"
+                >
+                  站点
+                  <template #end>26</template>
+                </SideRailSubItem>
                 <SideRailSubItem href="#routes" disabled>线路</SideRailSubItem>
               </SideRailSub>
             </SideRailGroup>
@@ -147,7 +189,11 @@ const DemoLink = defineComponent({
               <template #icon><Crosshair /></template>
               总览
             </SideRailItem>
-            <SideRailItem href="#dispatch" current>
+            <SideRailItem
+              href="#dispatch"
+              :current="current === 'dispatch'"
+              @click="current = 'dispatch'"
+            >
               <template #icon><CalendarIcon /></template>
               调度
             </SideRailItem>
@@ -198,14 +244,36 @@ const DemoLink = defineComponent({
             档案
           </SideRailItem>
 
+          <!-- 只给 to、不给 href：地址由路由组件自己算，side rail 不能把它盖成空 -->
+          <SideRailSub label="档案" default-open>
+            <template #icon><Lock /></template>
+            <SideRailSubItem
+              :as="DemoRouteLink"
+              to="/archive/people"
+              :current="routePage === '/archive/people'"
+              @click="routePage = '/archive/people'"
+            >
+              人员
+            </SideRailSubItem>
+            <SideRailSubItem
+              :as="DemoRouteLink"
+              to="/archive/stations"
+              :current="routePage === '/archive/stations'"
+              @click="routePage = '/archive/stations'"
+            >
+              站点
+              <template #end>26</template>
+            </SideRailSubItem>
+          </SideRailSub>
+
           <template #action>
             <NavAction :as="DemoLink" href="#/console">前往控制台</NavAction>
           </template>
         </SideRail>
       </div>
       <p class="hint">
-        SideRailItem 和 NavAction 的 as 换成路由库的链接组件，href 交给它，
-        其余属性照常落到根节点。
+        SideRailItem 和 NavAction 的 as 换成路由库的链接组件，href 交给它；
+        SideRailSubItem 只写 to 就好，href 由路由组件自己算，指针和右键菜单里都有真实地址。
       </p>
     </section>
 

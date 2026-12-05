@@ -75,7 +75,6 @@ const descriptionId = useId();
 /* 参考用真值判断：空字符串的标题/说明不渲染，也不参与命名 */
 const hasTitle = computed(() => !!props.title || !!slots.title);
 const hasDescription = computed(() => !!props.description || !!slots.description);
-const header = computed(() => hasTitle.value || hasDescription.value);
 
 const describedBy = computed(() =>
   hasDescription.value ? { "aria-describedby": descriptionId } : {},
@@ -120,16 +119,64 @@ watch(
 const triggerRef = ref<ComponentPublicInstance | null>(null);
 const anchor = computed(() => elementOf(triggerRef.value));
 const { theme, choice, sync } = useOverlayScope(anchor);
+
+/*
+ * 关闭时 triggerRef 可能已被清空（组件实例在面板卸载过程中先失效），
+ * 所以打开时把当时的触发元素记下来，关闭回焦用这份快照。
+ */
+let lastTrigger: HTMLElement | null = null;
+watch(anchor, (element) => {
+  if (element) lastTrigger = element;
+}, { immediate: true, flush: "post" });
+
+/* Tab 主动离开时，焦点已交给页面控件，关闭阶段不要再拉回触发按钮 */
+let releasedFocus = false;
+
+/*
+ * 关闭回焦。
+ *
+ * Reka 的 FocusScope 在卸载时会把自己记录的“打开前焦点”还回去；真实浏览器里
+ * 那个元素就是触发按钮，但脚本打开（测试、程序化调用）时它可能是 body。
+ * 这里接住 closeAutoFocus 并阻止默认，由我们自己决定落点，行为才稳定。
+ *
+ * Tab 主动离开时焦点已经在页面控件上，不再拉回触发按钮。
+ */
 watch(open, (next) => {
-  if (next) {
-    sync();
+  if (!next) return;
+  /* 每次打开都复位让位标记，避免上一条用例的 Tab 离开影响到这一次关闭 */
+  releasedFocus = false;
+  sync();
+});
+
+function onCloseAutoFocus(event: Event) {
+  event.preventDefault();
+  if (releasedFocus) {
+    releasedFocus = false;
     return;
   }
-  /* 关掉后焦点回到触发钮；面板退场期间还在 DOM 里，先把它交出去 */
-  const active = document.activeElement;
-  if (!active || active === document.body || contentRef.value?.contains(active)) {
-    anchor.value?.focus();
+  (anchor.value ?? lastTrigger)?.focus({ preventScroll: true });
+}
+
+/*
+ * 触发处的主题就是 <html> 上的全站主题时不抄：面板挂在 body 下本来就继承它，
+ * 抄成固定值反而会在浮层开着时切换全站主题后停在旧色上。
+ * inverse 是相对的，到了 body 下会反错，仍要抄。
+ */
+const scopeTheme = computed(() => {
+  const themed = anchor.value?.closest<HTMLElement>("[data-theme]") ?? null;
+  if (!themed) return undefined;
+  if (
+    themed === themed.ownerDocument.documentElement &&
+    themed.getAttribute("data-theme") !== "inverse"
+  ) {
+    return undefined;
   }
+  return theme.value;
+});
+const scopeChoice = computed(() => {
+  const chosen = anchor.value?.closest<HTMLElement>("[data-choice]") ?? null;
+  if (!chosen || chosen === chosen.ownerDocument.documentElement) return undefined;
+  return choice.value;
 });
 
 /* 面板里能按 Tab 到达的元素；和 Reka 一样排掉禁用、隐藏和 inert */
@@ -171,42 +218,59 @@ function tabStops(root: ParentNode): HTMLElement[] {
 }
 
 /*
- * 面板不是模态，但键盘焦点在它打开期间留在里面：Tab 从末项绕回首项，Shift+Tab
- * 从首项绕到末项。面板 Teleport 到 body 末尾，放给浏览器会落到页面另一头，
- * 所以边界由这里接管；剩下交给原生 Tab 顺序。
+ * 参考是非模态：焦点移入但不锁住，Tab 走到边界就离开面板并关闭。
+ * Reka 的 FocusScope 无条件把 Tab 圈在面板里，这里在捕获阶段先接住边界的那一次，
+ * 把焦点接到触发按钮前后的页面控件；先移动焦点再关闭，卸载时才不会被拉回触发钮。
  */
-function cycleTab(event: KeyboardEvent) {
+function releaseTab(event: KeyboardEvent) {
   if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
   const panel = contentRef.value;
   const active = document.activeElement;
   if (!panel || !(active instanceof HTMLElement)) return;
+
   const stops = tabStops(panel);
-
-  if (!stops.length) {
-    /* 除了面板本身没有可聚焦项：别让 Tab 把它带出去 */
-    if (active !== panel) return;
-    event.preventDefault();
-    event.stopPropagation();
-    panel.focus();
-    return;
+  /* 面板本身有焦点（里面没有可聚焦项）时直接离开；否则只在首末项接管 */
+  if (active !== panel) {
+    const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
+    if (!edge || active !== edge) return;
   }
-
-  const first = stops[0];
-  const last = stops[stops.length - 1];
-  let target: HTMLElement | undefined;
-  if (active === panel) {
-    target = event.shiftKey ? last : first;
-  } else if (event.shiftKey && active === first) {
-    target = last;
-  } else if (!event.shiftKey && active === last) {
-    target = first;
-  }
-  if (!target) return;
 
   event.preventDefault();
   event.stopPropagation();
-  target.focus();
+  /*
+   * 按文档顺序取落点：往前是触发按钮之后的第一个页面控件（面板被 Teleport
+   * 到 body 末尾，因此不能靠面板邻居推断）；往回按参考收回触发按钮。
+   */
+  const trigger = anchor.value;
+  let target: HTMLElement | undefined;
+  if (event.shiftKey) {
+    target = trigger ?? undefined;
+  } else if (trigger) {
+    target = [...document.querySelectorAll<HTMLElement>(TABBABLE)].find(
+      (element) =>
+        element !== trigger &&
+        element.tabIndex >= 0 &&
+        !panel.contains(element) &&
+        !element.closest("[inert]") &&
+        !element.hasAttribute("data-reka-focus-guard") &&
+        Boolean(trigger.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING),
+    );
+  }
+  /* 焦点已经由这里交出去，关闭阶段不要再拉回触发按钮 */
+  releasedFocus = true;
+  (target ?? trigger)?.focus({ preventScroll: true });
+  setOpen(false);
 }
+
+/* 打开时把焦点送进面板；没有可聚焦项时落在面板本身，和参考一致 */
+function onOpenAutoFocus(event: Event) {
+  const panel = contentRef.value;
+  if (!panel) return;
+  event.preventDefault();
+  (tabStops(panel)[0] ?? panel).focus({ preventScroll: true });
+}
+
+/* 关闭时的回焦交给 Reka：非模态实现会按“焦点是否已离开面板”决定要不要拉回触发按钮 */
 </script>
 
 <template>
@@ -216,6 +280,7 @@ function cycleTab(event: KeyboardEvent) {
     </PopoverTrigger>
 
     <PopoverPortal>
+      <!-- 参考的 Positioner 默认绝对定位：长内容能撑高页面，底部靠页面滚动看到 -->
       <PopoverContent
         :ref="content"
         v-bind="{ ...$attrs, ...describedBy }"
@@ -224,11 +289,18 @@ function cycleTab(event: KeyboardEvent) {
         :align="align"
         :side-offset="4"
         :collision-padding="5"
-        :data-theme="theme"
-        :data-choice="choice"
-        @keydown.capture="cycleTab"
+        position-strategy="absolute"
+        :data-theme="scopeTheme"
+        :data-choice="scopeChoice"
+        @open-auto-focus="onOpenAutoFocus"
+        @close-auto-focus="onCloseAutoFocus"
+        @keydown.capture="releaseTab"
       >
-        <div v-if="header" class="ef-popover__head">
+        <!--
+          容器常驻：原生自定义元素升级时插槽可能晚到，用 v-if="$slots.x" 包住布局会整段不渲染。
+          只有内容节点按标题 / 说明的有无出现，空容器由下面的 :empty 收掉。
+        -->
+        <div class="ef-popover__head">
           <h2 v-if="hasTitle" :id="titleId" class="ef-popover__title">
             <slot name="title">{{ title }}</slot>
           </h2>
@@ -247,18 +319,15 @@ function cycleTab(event: KeyboardEvent) {
  * 面板根是 Teleport 出来的，拿不到本组件的 scoped 标记，所有外壳规则走 :global。
  * 每个选择器都整条写进 :global()：Vue 只给 :global 的顶层声明去掉作用域标记，
  * 嵌套在里面的 & 规则仍会被加上 data-v，Teleport 之后就不命中。
- * 类名写两遍是为了压过 src/styles/_overlay-roots.scss 里的同名规则。
+ *
+ * 只有和 src/styles/_overlay-roots.scss 撞车的属性（高度上限、滚动、进出场动画）
+ * 写成两个类，压过共享壳；其余保持单个类，消费方后加载的普通 class 才能覆盖。
  */
-:global(.ef-popover.ef-popover) {
-  /* 参考面板没有高度上限：长内容交给视口，不出现面板内部滚动 */
-  min-width: 10rem;
-  max-height: none;
-  overflow: visible;
-  overscroll-behavior: auto;
-
+:global(.ef-popover) {
   --ef-popover-shift-x: 0px;
   --ef-popover-shift-y: 0px;
 
+  min-width: 10rem;
   opacity: 1;
   translate: 0 0;
   transition:
@@ -266,19 +335,26 @@ function cycleTab(event: KeyboardEvent) {
     translate var(--ef-duration-base) var(--ef-ease-exit);
 }
 
-:global(.ef-popover.ef-popover[data-side="top"]) {
+/* 参考面板没有高度上限：长内容把页面撑高，由页面滚动，不出现面板内部滚动 */
+:global(.ef-popover.ef-popover) {
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+:global(.ef-popover[data-side="top"]) {
   --ef-popover-shift-y: 4px;
 }
 
-:global(.ef-popover.ef-popover[data-side="bottom"]) {
+:global(.ef-popover[data-side="bottom"]) {
   --ef-popover-shift-y: -4px;
 }
 
-:global(.ef-popover.ef-popover[data-side="left"]) {
+:global(.ef-popover[data-side="left"]) {
   --ef-popover-shift-x: 4px;
 }
 
-:global(.ef-popover.ef-popover[data-side="right"]) {
+:global(.ef-popover[data-side="right"]) {
   --ef-popover-shift-x: -4px;
 }
 
@@ -303,14 +379,14 @@ function cycleTab(event: KeyboardEvent) {
   transition: scale var(--ef-duration-base) var(--ef-ease-exit);
 }
 
-:global(.ef-popover.ef-popover[data-state="closed"]::before) {
+:global(.ef-popover[data-state="closed"]::before) {
   scale: 1 1;
   animation: none;
 }
 
 /* 元素挂上时的起点：淡入 + 从触发处那一侧挪 4px；强调条同时从 0 伸出来 */
 @starting-style {
-  :global(.ef-popover.ef-popover) {
+  :global(.ef-popover) {
     opacity: 0;
     translate: var(--ef-popover-shift-x) var(--ef-popover-shift-y);
   }
@@ -324,6 +400,14 @@ function cycleTab(event: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+/*
+ * 标题 / 说明容器一直渲染，空位用 :empty 收掉：原生自定义元素升级时插槽
+ * 可能还没解析完，用 v-if="$slots.x" 判断会在那一刻整段不渲染。
+ */
+.ef-popover__head:empty {
+  display: none;
 }
 
 .ef-popover__title {
@@ -361,7 +445,7 @@ function cycleTab(event: KeyboardEvent) {
 
 /* 减少动态效果时直接开关，也避免 Presence 等 200ms 才卸载 */
 @media (prefers-reduced-motion: reduce) {
-  :global(.ef-popover.ef-popover),
+  :global(.ef-popover),
   :global(.ef-popover.ef-popover[data-state="open"]),
   :global(.ef-popover.ef-popover[data-state="closed"]),
   :global(.ef-popover.ef-popover::before),

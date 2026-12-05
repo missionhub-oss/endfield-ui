@@ -10,7 +10,7 @@ import ListRow from "./ListRow.vue";
 
 <template>
   <div class="demo">
-    <section>
+    <section class="sizes">
       <h3>尺寸与宽键</h3>
       <div class="row">
         <Kbd>F</Kbd>
@@ -65,6 +65,8 @@ import ListRow from "./ListRow.vue";
 <style scoped>
 .demo { display: grid; gap: 2rem; }
 section { display: grid; gap: 0.75rem; }
+/* 参考 Sizes 故事两排之间是 gap-4（1rem），比其余段落的标题间距大一档 */
+.sizes { gap: 1rem; }
 h3 {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);
@@ -78,6 +80,8 @@ h3 {
   align-items: center;
   gap: 0.375rem;
   font-size: var(--ef-text-sm);
+  /* 参考 text-sm 自带 1.4 行高；不写会继承站点 1.5，组合键行高比键帽多 1px */
+  line-height: var(--ef-text-sm--line-height);
   color: var(--ef-ink-secondary);
 }
 .hint { margin-left: 0.375rem; }

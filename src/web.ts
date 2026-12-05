@@ -22,6 +22,8 @@ import { defineCustomElement } from "vue";
 import * as components from "./components";
 import * as game from "./game/index";
 import { isVueComponent } from "./lib/component";
+import { installFieldBridge, registerFieldTag } from "./web-field";
+import { withHostBridge, installHostStyles, registrationOrder } from "./web-host";
 
 /** 组件名 -> 自定义元素名：Button -> ef-button，TableRow -> ef-table-row。 */
 export function toElementName(name: string, prefix = "ef"): string {
@@ -39,25 +41,41 @@ export function defineEndfieldElements(prefix = "ef"): string[] {
   /* 索引里还有 helper / 常量；只把真正的组件注册成自定义元素 */
   const all: Record<string, unknown> = { ...components, ...game };
 
+  /* Light DOM 下 Field 的 provide 跨不过 app 边界；先让 DOM 桥认得这个前缀 */
+  registerFieldTag(toElementName("Field", prefix));
+  /* 宿主盒规则只插一份；元素选择器特异性最低，使用方 class 永远盖得住 */
+  installHostStyles(prefix);
+
   /*
    * 每个自定义元素是独立的 Vue app，useId 会从 v-0 重新计数。
    * 给每个 app 一个唯一前缀，原生页面里多组 Field/Input 才不会撞 id。
    */
   let instance = 0;
 
-  for (const [name, component] of Object.entries(all)) {
-    if (!isVueComponent(component)) continue;
+  /*
+   * 注册顺序必须父先子后：customElements.define 会立刻升级页面里已有的
+   * 同名元素，子元素先升级就拿不到父级 provide。
+   */
+  const entries = registrationOrder(
+    Object.entries(all)
+      .filter(([, component]) => isVueComponent(component))
+      .map(([name, component]) => ({ name, component })),
+  );
+
+  for (const { name, component } of entries) {
     const elementName = toElementName(name, prefix);
     if (customElements.get(elementName)) continue;
     customElements.define(
       elementName,
-      defineCustomElement(component as never, {
-        shadowRoot: false,
-        configureApp(app) {
-          /* 每个元素实例一个前缀，而不是每个组件类一个 */
-          app.config.idPrefix = `ef-${++instance}`;
-        },
-      }),
+      withHostBridge(
+        defineCustomElement(component as never, {
+          shadowRoot: false,
+          configureApp(app) {
+            /* 每个元素实例一个前缀，而不是每个组件类一个 */
+            app.config.idPrefix = `ef-${++instance}`;
+          },
+        }),
+      ),
     );
     registered.push(elementName);
   }
@@ -73,6 +91,9 @@ export function defineEndfieldElements(prefix = "ef"): string[] {
  * 需要更完整的插槽/响应式时，直接用 Vue 入口。
  */
 export { mount } from "./web-mount";
+
+/* 原生入口加载时挂上宿主链 Field 桥；Vue 入口不会走到这里 */
+installFieldBridge();
 
 defineEndfieldElements();
 

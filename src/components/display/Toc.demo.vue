@@ -82,7 +82,7 @@ const pageChapters = ref(chapterRows.value.slice(0, 4));
     <section>
       <h3>不带小标</h3>
       <div class="split">
-        <div ref="dayScroller" class="scroller scroller--short" tabindex="0" role="region" aria-label="十二天">
+        <div ref="dayScroller" class="scroller" tabindex="0" role="region" aria-label="十二天">
           <section v-for="(day, index) in days" :key="day.id" class="chapter">
             <h4 :id="day.id">{{ day.title }}</h4>
             <p>{{ filler }}</p>
@@ -111,7 +111,7 @@ const pageChapters = ref(chapterRows.value.slice(0, 4));
     <section>
       <h3>目录自己能滚</h3>
       <div class="split">
-        <div ref="dayScroller2" class="scroller scroller--short" tabindex="0" role="region" aria-label="十二天（第二份）">
+        <div ref="dayScroller2" class="scroller" tabindex="0" role="region" aria-label="十二天（第二份）">
           <section v-for="day in days" :key="`${day.id}-b`" class="chapter">
             <h4 :id="`${day.id}-b`">{{ day.title }}</h4>
             <p>{{ filler }}</p>
@@ -177,7 +177,6 @@ p { color: var(--ef-ink-secondary); }
   padding: 1rem;
   border: 1px solid var(--ef-line);
 }
-.scroller--short { block-size: 12rem; }
 .chapter { display: flex; flex-direction: column; gap: 0.75rem; }
 .toc--main { inline-size: 10rem; flex-shrink: 0; }
 .toc--long { inline-size: 11rem; }
@@ -221,6 +220,12 @@ p { color: var(--ef-ink-secondary); }
   top: 5rem;
   inline-size: 10rem;
   flex-shrink: 0;
+}
+
+/* 窄屏放不下这一列：和参考 story 的 @container md 断点一样上下堆叠 */
+@media (max-width: 28rem) {
+  .split { flex-direction: column; }
+  .scroller { flex: none; inline-size: 100%; }
 }
 
 /* 窄屏放不下这一列：和参考 story 一样收起来 */

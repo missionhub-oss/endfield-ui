@@ -35,7 +35,7 @@ export type HoverCardProps = {
 </script>
 
 <script setup lang="ts">
-import { computed, ref, useId, useSlots, watch, type ComponentPublicInstance } from "vue";
+import { computed, ref, useSlots, watch, type ComponentPublicInstance } from "vue";
 import {
   HoverCardContent,
   HoverCardPortal,
@@ -66,9 +66,10 @@ const [open, setOpen] = useControllableState({
   onChange: (next) => emit("update:open", next),
 });
 
-const titleId = useId();
-const descriptionId = useId();
-/* 参考按真值判断：空串不占一行，也不留下 4px 的标题间距 */
+/*
+ * 参考不把标题/说明关联给读屏，卡片本身也不是 dialog：
+ * 这里不生成 aria-labelledby / aria-describedby 用的 id，避免死 id。
+ */
 const hasTitle = computed(() => !!props.title || !!slots.title);
 const hasDescription = computed(() => !!props.description || !!slots.description);
 const header = computed(() => hasTitle.value || hasDescription.value);
@@ -127,10 +128,10 @@ const scopeChoice = computed(() => {
         :data-choice="scopeChoice"
       >
         <div v-if="header" class="ef-hover-card__head">
-          <p v-if="hasTitle" :id="titleId" class="ef-hover-card__title">
+          <p v-if="hasTitle" class="ef-hover-card__title">
             <slot name="title">{{ title }}</slot>
           </p>
-          <p v-if="hasDescription" :id="descriptionId" class="ef-hover-card__description">
+          <p v-if="hasDescription" class="ef-hover-card__description">
             <slot name="description">{{ description }}</slot>
           </p>
         </div>
@@ -141,37 +142,16 @@ const scopeChoice = computed(() => {
 </template>
 
 <style scoped lang="scss">
-@use "./overlay-shared" as *;
-
-.ef-hover-card {
-  @include popover-panel;
-
-  --ef-hover-shift-x: 0px;
-  --ef-hover-shift-y: 0px;
-
-  &[data-side="top"] {
-    --ef-hover-shift-y: 4px;
-  }
-
-  &[data-side="bottom"] {
-    --ef-hover-shift-y: -4px;
-  }
-
-  &[data-side="left"] {
-    --ef-hover-shift-x: 4px;
-  }
-
-  &[data-side="right"] {
-    --ef-hover-shift-x: -4px;
-  }
-}
-
 /*
- * Reka 把定位容器放在外层，面板根节点在里层；scoped 的 data-v 落在 wrapper 上，
- * 这里用 :global 只针对 .ef-hover-card 自己补正，选择器多一个类提高特异性，
- * 盖住共享的浮层外壳，不影响别的组件。
+ * 面板根是 Teleport 出来的，Vue 的 scoped 标记落在 Reka 的定位容器上，
+ * 不会落在真正的 .ef-hover-card 元素上。所以面板外壳一律走 :global；
+ * 标题/说明在面板内部渲染，仍带 data-v，继续用普通 scoped 规则。
+ *
+ * 类名写两遍是为了压过 src/styles/_overlay-roots.scss 里的同名外壳规则。
  */
 :global(.ef-hover-card.ef-hover-card) {
+  /* 参考的 popoverPanel 组合了 menuPanel 的 min-w-40：短内容也至少 160px */
+  min-width: 10rem;
   max-height: none;
   overflow: visible;
   overscroll-behavior: auto;

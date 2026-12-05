@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /*
- * ToastProvider 演示：底部与正中、四种语气、带操作、富文本、自定义操作、一直留着、关闭。
- * 同一个演示页里放两个 Provider，是为了对比两种位置；实际应用只包一个。
+ * ToastProvider 演示：底部与正中（按钮切换）、四种语气、带操作、富文本、自定义操作、一直留着、关闭。
+ * 轻提示占满整个视口，一屏只挂一个 Provider；切换位置用上面的按钮，不要并排开两份。
  */
 import { defineComponent, h, ref } from "vue";
 import Button from "../action/Button.vue";
 import ButtonGroup from "../action/ButtonGroup.vue";
-import ToastProvider, { useToast } from "./ToastProvider.vue";
+import ToastProvider, { useToast, type ToastPlacement } from "./ToastProvider.vue";
+
+/* 演示页只挂一个 Provider，用按钮在两种位置之间切换 */
+const placement = ref<ToastPlacement>("bottom");
 
 /* useToast 必须在 Provider 里面调用，所以按钮组单独做成一个子组件 */
 const DemoActions = defineComponent({
@@ -138,20 +141,31 @@ const DemoActions = defineComponent({
 <template>
   <div class="demo">
     <section>
-      <h3>底部居中（默认）</h3>
+      <h3>位置切换：底部居中 / 视口正中</h3>
       <p class="hint">
         一次只显示一条；新的替换旧的。带操作时多停一会儿并出现关闭图标，指针或焦点在里面时不计时。
-        提示可以往下或往右划走。按 F6 把焦点移进通知区域，再 Tab 到提示本身或关闭按钮，按 Esc 关掉。
+        提示可以往下或往右划走，划出去再回退会当没划。按 F6 把焦点移进通知区域，
+        再 Tab 到提示本身或关闭按钮，按 Esc 关掉；从区域里 Tab 出去会回到进来之前的位置。
       </p>
-      <ToastProvider>
-        <DemoActions />
-      </ToastProvider>
-    </section>
-
-    <section>
-      <h3>视口正中（官网的做法）</h3>
+      <ButtonGroup align="start">
+        <Button
+          variant="light"
+          :disabled="placement === 'bottom'"
+          @click="placement = 'bottom'"
+        >
+          底部居中
+        </Button>
+        <Button
+          variant="light"
+          :disabled="placement === 'center'"
+          @click="placement = 'center'"
+        >
+          视口正中
+        </Button>
+      </ButtonGroup>
       <p class="hint">正中只有透明度，没有从下面升上来的位移。</p>
-      <ToastProvider placement="center">
+      <!-- 一屏只挂一个 Provider：位置由上面的按钮切换 -->
+      <ToastProvider :placement="placement">
         <DemoActions />
       </ToastProvider>
     </section>

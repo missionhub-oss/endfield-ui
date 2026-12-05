@@ -11,6 +11,9 @@ const mail = ref(true);
 const im = ref(false);
 const phone = ref(false);
 
+/* 动态状态：勾选这一行，下面两行立刻跟着变禁用 / 报错 */
+const lockDynamic = ref(false);
+
 const groupValues = computed(() => [mail.value, im.value, phone.value]);
 const all = computed(() => groupValues.value.every(Boolean));
 const some = computed(() => groupValues.value.some(Boolean));
@@ -27,6 +30,8 @@ function setAll(next: boolean | undefined) {
   <div class="demo">
     <Checkbox v-model="one">已勾选</Checkbox>
     <Checkbox v-model="two">未勾选</Checkbox>
+    <Checkbox default-checked>defaultChecked 初始勾选（非受控）</Checkbox>
+    <Checkbox checked>checked 兼容写法（原生入口用）</Checkbox>
     <Checkbox indeterminate>半选（部分子项）</Checkbox>
     <Checkbox indeterminate disabled>半选且禁用</Checkbox>
     <Checkbox disabled>禁用且未选</Checkbox>
@@ -48,6 +53,21 @@ function setAll(next: boolean | undefined) {
     >
       全选（联动上组）
     </Checkbox>
+
+    <div class="group">
+      <Checkbox v-model="lockDynamic">锁定下面两行（动态 disabled / invalid）</Checkbox>
+      <Checkbox :disabled="lockDynamic">动态禁用：状态跟随上一行</Checkbox>
+      <Checkbox :invalid="lockDynamic" :model-value="false">
+        动态错误：状态跟随上一行
+      </Checkbox>
+    </div>
+
+    <div class="group">
+      <Checkbox input-id="demo-news" aria-describedby="demo-news-help">
+        id 与说明直接落在 input
+      </Checkbox>
+      <p id="demo-news-help" class="hint">这段说明来自外部 aria-describedby。</p>
+    </div>
 
     <div class="narrow">
       <Checkbox>
@@ -77,4 +97,5 @@ function setAll(next: boolean | undefined) {
 .group { display: flex; flex-direction: column; align-items: flex-start; }
 .narrow { width: 16rem; }
 .bare { display: flex; gap: 0.5rem; }
+.hint { margin: 0; font-size: var(--ef-text-sm); line-height: 1.4; color: var(--ef-ink-secondary); }
 </style>

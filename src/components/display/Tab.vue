@@ -1,3 +1,27 @@
+<script lang="ts">
+/*
+ * 公开类型：自有 props + 原生 <button> 的属性面，方便 TSX / h() 使用。
+ * 运行时只注册自有 props；原生属性不进 props，继续经 $attrs 落到 <button>。
+ * value / disabled 由页签自己接管，从原生属性里去掉。
+ */
+import type { ButtonHTMLAttributes } from "vue";
+
+type TabNativeProps = Omit<ButtonHTMLAttributes, "value" | "disabled"> & {
+  /** 原生 data-* 属性。 */
+  [key: `data-${string}`]: unknown;
+};
+
+export type TabOwnProps = {
+  /** 这个页签的值；TabPanel 用同一个值配对。 */
+  value: string;
+  /** 禁用的页签仍可被读屏读到，但不参与点击与键盘激活。 */
+  disabled?: boolean;
+};
+
+/** 公开类型：自有 props + 原生 button 属性，包含 data-* 索引。 */
+export type TabProps = TabOwnProps & TabNativeProps;
+</script>
+
 <script setup lang="ts">
 /*
  * 一个页签。
@@ -6,10 +30,11 @@
  *   <Tab value="news">新闻</Tab>
  *   <Tab value="sealed" disabled>封存</Tab>
  *
- * 必须放在 Tabs 里。选中只发生在 click：指针点击、Enter / Space 都汇到同一个
- * 处理函数，使用方在 @click 里 preventDefault 可以取消。键盘焦点、tabindex 和
- * ARIA 关联直接写在原生 button 上。三种变体的结构不同：block 多一个右侧箭头，
- * capsule 多一层文字，wedge 直接把文字放在斜切底上。
+ * 必须放在 Tabs 里。选中只发生在 click：指针点击、Enter 在 keydown、Space 在 keyup
+ * 都汇到同一条 click 路径（和原生 button 的激活时机一致），使用方在 @click 里
+ * preventDefault 可以取消。键盘焦点、tabindex 和 ARIA 关联直接写在原生 button 上。
+ * 三种变体的结构不同：block 多一个右侧箭头，capsule 多一层文字，wedge 直接把文字
+ * 放在斜切底上。DOM 上只输出参考也有的 data-selected，不额外写 data-state 等钩子。
  */
 import { computed } from "vue";
 import { TriangleRight } from "../../icons/TriangleRight";
@@ -17,14 +42,11 @@ import { useTabsContext } from "./Tabs.vue";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    /** 这个页签的值；TabPanel 用同一个值配对。 */
-    value: string;
-    disabled?: boolean;
-  }>(),
-  { disabled: false },
-);
+/*
+ * 运行时只用这个本地类型：不 extends 任何导入类型，编译器才能生成 props 声明。
+ * 原生 button 的属性面放在上面的 TabProps 里，只参与类型。
+ */
+const props = withDefaults(defineProps<TabOwnProps>(), { disabled: false });
 
 const { value: current, variant, size, select, idFor } = useTabsContext("Tab");
 const selected = computed(() => current.value === props.value);
@@ -38,19 +60,21 @@ function handleClick(event: MouseEvent) {
 }
 
 /*
- * 原生 button 在真实浏览器里会为 Enter / Space 补发 click。这里显式补一次，
- * 让 jsdom 与真实浏览器走同一条 click 路径，使用方的 @click.prevent 对键盘
- * 也生效；preventDefault 同时拦住浏览器自己会补发的第二次 click。
+ * 和原生 button 同一套时序：Enter 在 keydown 激活，Space 在 keyup 激活。
+ * 只补浏览器原生会发的 click，preventDefault 拦住它自己补发的第二次 click，
+ * 使用方的 @click.prevent 对键盘也生效。Space 的 keydown 不拦截——按住不放
+ * 只会走到这里就结束，松开才切换；页面级 keydown 监听也不会看到 defaultPrevented。
  */
 function handleKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || props.disabled) return;
-  if (
-    event.key !== "Enter" &&
-    event.key !== " " &&
-    event.key !== "Spacebar"
-  ) {
-    return;
-  }
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  (event.currentTarget as HTMLElement).click();
+}
+
+function handleKeyup(event: KeyboardEvent) {
+  if (event.defaultPrevented || props.disabled) return;
+  if (event.key !== " " && event.key !== "Spacebar") return;
   event.preventDefault();
   (event.currentTarget as HTMLElement).click();
 }
@@ -64,9 +88,11 @@ const classes = computed(() => [
 
 <template>
   <!--
-    原生 button 自己管焦点和 Enter / Space；role、aria-selected、aria-controls、
-    tabindex 由这里给，页签值里的特殊字符已经换掉。$attrs 在前，使用方的 click
-    监听器先于下面的内部处理执行，preventDefault 才能取消选中。
+    原生 button 自己管焦点和 Enter / Space 的默认激活；role、aria-selected、
+    aria-controls、tabindex 由这里给，页签值里的特殊字符已经换掉。$attrs 在前，
+    使用方的 click 监听器先于下面的内部处理执行，preventDefault 才能取消选中。
+    data-selected 是参考也有的选中钩子，不再额外输出 data-state / data-disabled /
+    data-orientation，避免使用方按通用 data-* 选择器同时命中页签和面板。
   -->
   <button
     v-bind="$attrs"
@@ -78,12 +104,10 @@ const classes = computed(() => [
     :tabindex="selected ? 0 : -1"
     :disabled="disabled"
     :data-selected="selected ? '' : undefined"
-    :data-state="selected ? 'active' : 'inactive'"
-    :data-disabled="disabled ? '' : undefined"
-    data-orientation="horizontal"
     :class="classes"
     @click="handleClick"
     @keydown="handleKeydown"
+    @keyup="handleKeyup"
   >
     <!-- 胶囊：文字单独一层，压在页签栏滑动的墨底之上 -->
     <span v-if="variant === 'capsule'" class="ef-tab__capsule-label">
@@ -111,7 +135,6 @@ const classes = computed(() => [
 @use "../../styles/mixins" as *;
 
 .ef-tab {
-  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -120,8 +143,6 @@ const classes = computed(() => [
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
   color: var(--ef-ink);
   background: transparent;
   transition:
@@ -130,7 +151,11 @@ const classes = computed(() => [
     border-color var(--ef-duration-fast) var(--ef-ease-standard);
 }
 
-.ef-tab:disabled {
+/*
+ * 参考先判选中、再判禁用：选中且禁用的页签保留选中外观，指针也是默认箭头。
+ * 只有未选中的禁用项才换成禁止指针和禁用灰。
+ */
+.ef-tab:disabled:not([data-selected]) {
   cursor: not-allowed;
   color: var(--ef-ink-disabled);
 }
@@ -138,6 +163,8 @@ const classes = computed(() => [
 /* --- block 格子 ---------------------------------------------------- */
 
 .ef-tab--block {
+  /* 分隔线和箭头块都是绝对定位，页签自身要做它们的包含块 */
+  position: relative;
   @include focus-ring-inset;
 }
 
@@ -225,6 +252,10 @@ const classes = computed(() => [
 
 /* --- capsule 胶囊 -------------------------------------------------- */
 
+/*
+ * 胶囊页签自身不定位：墨底由页签栏的 ::after 画，文字层自己 relative。
+ * 参考的 capsuleBase 没有定位类，浏览器检查也断言页签是 static。
+ */
 .ef-tab--capsule {
   @include focus-ring;
   border: 1px solid var(--ef-line-strong);
@@ -271,6 +302,8 @@ const classes = computed(() => [
 
 .ef-tab--wedge {
   @include focus-ring-inset;
+  /* 斜切底画在绝对定位的 ::before 上；页签自身做包含块 */
+  position: relative;
   isolation: isolate;
 }
 
@@ -320,23 +353,12 @@ const classes = computed(() => [
   outline-offset: -4px;
 }
 
-/* 高对比模式：底色的差别被系统抹掉，选中的格子与楔形改用系统的“选中”色 */
+/*
+ * 高对比模式：胶囊与楔形的底色会被系统整块换掉，改用系统的“选中”色。
+ * 格子式不动：文字让位和箭头块在高对比模式下本来就看得出来，参考也没有为
+ * block 写任何 forced-colors 覆盖。
+ */
 @media (forced-colors: active) {
-  .ef-tab--block::before {
-    background: ButtonText;
-  }
-
-  .ef-tab--block[data-selected] {
-    forced-color-adjust: none;
-    color: HighlightText;
-    background: Highlight;
-  }
-
-  .ef-tab--block[data-selected] .ef-tab__arrow {
-    color: HighlightText;
-    background: Highlight;
-  }
-
   .ef-tab--capsule {
     border-color: ButtonText;
   }

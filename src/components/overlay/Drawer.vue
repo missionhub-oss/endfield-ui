@@ -79,6 +79,9 @@ const props = withDefaults(defineProps<DrawerProps>(), {
   size: "md",
   accent: false,
   closeLabel: "关闭",
+  /* 联合类型里有 boolean，Vue 会把缺省值转成 false；显式写回“省略即 true” */
+  initialFocus: undefined,
+  finalFocus: undefined,
   open: undefined,
 });
 
@@ -282,12 +285,14 @@ function onOpenAutoFocus(event: Event) {
     transition: none;
   }
 
+  /* 进场用起始样式、退场写终值，开关中途反向时从当前透明度接着走 */
   &[data-state="open"] {
-    animation: ef-drawer-fade-in var(--ef-duration-fast) var(--ef-ease-standard);
+    animation: ef-drawer-backdrop-hold-in var(--ef-duration-fast) linear;
   }
 
   &[data-state="closed"] {
-    animation: ef-drawer-fade-out var(--ef-duration-fast) var(--ef-ease-standard);
+    opacity: 0;
+    animation: ef-drawer-backdrop-hold-out var(--ef-duration-fast) linear both;
   }
 }
 
@@ -346,29 +351,46 @@ function onOpenAutoFocus(event: Event) {
     border-top: 4px solid var(--ef-action);
   }
 
-  /* 进场：整块从屏幕外滑进来 300ms；退场朝来的方向滑走 */
-  &[data-side="right"][data-state="open"] {
-    animation: ef-drawer-in-right var(--ef-duration-base) var(--ef-ease-exit);
+  /* 进场：整块从屏幕外滑进来 300ms；退场朝来的方向滑走。
+     用过渡而不是关键帧：开关到一半反向时从当前位移接着走，不跳回起点。
+     Presence 只按 animationend 卸载，所以开关各挂一段看不见的计时动画。 */
+  &[data-state="open"] {
+    animation: ef-drawer-panel-hold-in var(--ef-duration-base) linear;
+  }
+
+  &[data-state="closed"] {
+    animation: ef-drawer-panel-hold-out var(--ef-duration-base) linear both;
   }
 
   &[data-side="right"][data-state="closed"] {
-    animation: ef-drawer-out-right var(--ef-duration-base) var(--ef-ease-exit);
-  }
-
-  &[data-side="left"][data-state="open"] {
-    animation: ef-drawer-in-left var(--ef-duration-base) var(--ef-ease-exit);
+    translate: 100% 0;
   }
 
   &[data-side="left"][data-state="closed"] {
-    animation: ef-drawer-out-left var(--ef-duration-base) var(--ef-ease-exit);
-  }
-
-  &[data-side="bottom"][data-state="open"] {
-    animation: ef-drawer-in-bottom var(--ef-duration-base) var(--ef-ease-exit);
+    translate: -100% 0;
   }
 
   &[data-side="bottom"][data-state="closed"] {
-    animation: ef-drawer-out-bottom var(--ef-duration-base) var(--ef-ease-exit);
+    translate: 0 100%;
+  }
+}
+
+/* 进场起点只写在 starting-style：刚挂上时整块在屏幕外，随后过渡回原位 */
+@starting-style {
+  .ef-drawer[data-side="right"][data-state="open"] {
+    translate: 100% 0;
+  }
+
+  .ef-drawer[data-side="left"][data-state="open"] {
+    translate: -100% 0;
+  }
+
+  .ef-drawer[data-side="bottom"][data-state="open"] {
+    translate: 0 100%;
+  }
+
+  .ef-drawer__backdrop[data-state="open"] {
+    opacity: 0;
   }
 }
 
@@ -445,51 +467,32 @@ function onOpenAutoFocus(event: Event) {
   }
 }
 
-@keyframes ef-drawer-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes ef-drawer-fade-out {
+/* 只给 Presence 计时的空动画；外观全部由过渡和起始样式驱动 */
+@keyframes ef-drawer-panel-hold-in {
+  from,
   to {
-    opacity: 0;
+    outline-color: transparent;
   }
 }
 
-@keyframes ef-drawer-in-right {
-  from {
-    translate: 100% 0;
-  }
-}
-
-@keyframes ef-drawer-out-right {
+@keyframes ef-drawer-panel-hold-out {
+  from,
   to {
-    translate: 100% 0;
+    outline-color: transparent;
   }
 }
 
-@keyframes ef-drawer-in-left {
-  from {
-    translate: -100% 0;
-  }
-}
-
-@keyframes ef-drawer-out-left {
+@keyframes ef-drawer-backdrop-hold-in {
+  from,
   to {
-    translate: -100% 0;
+    outline-color: transparent;
   }
 }
 
-@keyframes ef-drawer-in-bottom {
-  from {
-    translate: 0 100%;
-  }
-}
-
-@keyframes ef-drawer-out-bottom {
+@keyframes ef-drawer-backdrop-hold-out {
+  from,
   to {
-    translate: 0 100%;
+    outline-color: transparent;
   }
 }
 </style>

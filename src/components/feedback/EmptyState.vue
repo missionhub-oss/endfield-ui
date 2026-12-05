@@ -1,8 +1,38 @@
 <script lang="ts">
-import type { Component } from "vue";
+/*
+ * 属性面：根是普通 div，接受全部 div 属性（id、role、aria-*、data-*、事件监听器）。
+ * title 换成组件自己的标题文案，所以从原生属性里摘掉。
+ * @vue-ignore 只影响运行时：这些属性不注册成 props，继续作为 attrs 落到根节点。
+ */
+import type { Component, HTMLAttributes } from "vue";
 
 /* 标题层级：默认三级，跟着所在版块选。 */
 export type EmptyStateLevel = 2 | 3 | 4 | 5 | 6;
+
+interface EmptyStateProps
+  extends /* @vue-ignore */ Omit<HTMLAttributes, "title"> {
+  /** 一句话说明现状：“暂无记录”。 */
+  title?: string;
+  /** 一句话说明原因或下一步。 */
+  description?: string;
+  /** 图形：不传用默认，传 null 去掉；#icon 插槽优先。 */
+  icon?: Component | null | "null";
+  /**
+   * 虚线描边，默认有。
+   * 原生 HTML 的布尔属性只能表达“有/无”，写 bordered="false" 仍然为真，
+   * 所以这里同时接受字符串形式，把 "false" 当作关闭。
+   */
+  bordered?: boolean | "" | "true" | "false";
+  /** 标题层级，默认 3（<h3>）。 */
+  level?: EmptyStateLevel;
+  /**
+   * 挂上时淡入一次，不“啪”地一下出现。默认开启。
+   * 与 bordered 同理，接受原生属性里的 "false"。
+   */
+  animate?: boolean | "" | "true" | "false";
+  /** 主题覆盖和测试常用的原生 data-* 钩子。 */
+  [key: `data-${string}`]: unknown;
+}
 </script>
 
 <script setup lang="ts">
@@ -25,23 +55,11 @@ export type EmptyStateLevel = 2 | 3 | 4 | 5 | 6;
  */
 import { computed, getCurrentInstance } from "vue";
 
-const props = withDefaults(
-  defineProps<{
-    /** 一句话说明现状：“暂无记录”。 */
-    title?: string;
-    /** 一句话说明原因或下一步。 */
-    description?: string;
-    /** 图形：不传用默认，传 null 去掉；#icon 插槽优先。 */
-    icon?: Component | null;
-    /** 虚线描边，默认有。 */
-    bordered?: boolean;
-    /** 标题层级，默认 3（<h3>）。 */
-    level?: EmptyStateLevel;
-    /** 挂上时淡入一次，不“啪”地一下出现。默认开启。 */
-    animate?: boolean;
-  }>(),
-  { bordered: true, level: 3, animate: true },
-);
+const props = withDefaults(defineProps<EmptyStateProps>(), {
+  bordered: true,
+  level: 3,
+  animate: true,
+});
 
 const heading = computed(() => `h${props.level}` as const);
 
@@ -53,27 +71,47 @@ const heading = computed(() => `h${props.level}` as const);
 const isCustomElement = Boolean(
   (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
 );
-/* icon 不传走默认图形，传 null 去掉；#icon 插槽在模板里补 */
-const showGraphic = computed(() => props.icon !== null);
+/* icon 不传走默认图形，传 null 去掉；#icon 插槽在模板里补。
+   原生属性只能给字符串，icon="null" 与 JS 的 :icon="null" 同等处理。 */
+const graphic = computed(() =>
+  props.icon === "null" ? null : props.icon,
+);
+const showGraphic = computed(() => graphic.value !== null);
+
+/*
+ * pill 式布尔：原生 HTML 写 bordered="false" 时 Vue 的 Boolean 转换只认空串，
+ * 字符串 "false" 会原样留在 prop 里并被视为真值，所以这里再归一化一次。
+ */
+const hasBorder = computed(
+  () => props.bordered !== false && props.bordered !== "false",
+);
+const hasAnimation = computed(
+  () => props.animate !== false && props.animate !== "false",
+);
 </script>
 
 <template>
   <div
     :class="[
       'ef-empty-state',
-      { 'ef-empty-state--bordered': bordered, 'is-animated': animate },
+      {
+        'ef-empty-state--bordered': hasBorder,
+        'is-animated': hasAnimation,
+      },
     ]"
   >
     <!-- 取景角 + 准星：图鉴用它表示“未获得”，空状态沿用这个符号 -->
+    <!-- 原生自定义元素里 $slots 是空的，icon=null 时也要留出口给 #icon；
+         没内容时容器为空，交给下面的 :empty 收掉 -->
     <div
-      v-if="showGraphic || $slots.icon"
+      v-if="showGraphic || $slots.icon || isCustomElement"
       aria-hidden="true"
       class="ef-empty-state__graphic"
     >
       <slot name="icon">
-        <component :is="icon" v-if="icon" />
+        <component :is="graphic" v-if="graphic" />
         <svg
-          v-else-if="icon === undefined"
+          v-else-if="graphic === undefined"
           width="56"
           height="56"
           viewBox="0 0 48 48"
@@ -158,7 +196,8 @@ const showGraphic = computed(() => props.icon !== null);
 @media (forced-colors: active) {
   .ef-empty-state--bordered { border-color: CanvasText; }
   .ef-empty-state__graphic,
-  .ef-empty-state__title { color: CanvasText; }
-  .ef-empty-state__description { color: GrayText; }
+  .ef-empty-state__title,
+  /* 说明是正文：参考没有降低它的颜色，压成次要色会被读成禁用 */
+  .ef-empty-state__description { color: CanvasText; }
 }
 </style>

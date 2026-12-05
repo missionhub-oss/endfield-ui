@@ -9,14 +9,21 @@
  *   </DropdownMenuItem>
  *   <DropdownMenuItem end="L">锁定</DropdownMenuItem>
  *   <DropdownMenuItem href="#detail" :close-on-click="false">查看详情</DropdownMenuItem>
- *   <DropdownMenuItem tone="danger">销毁</DropdownMenuItem>
+ *   <DropdownMenuItem tone="danger">删除</DropdownMenuItem>
+ *   <DropdownMenuItem data-testid="copy" aria-label="复制">复制</DropdownMenuItem>
  *
  * 危险项放在最后并和其他项隔开。禁用项留在方向键序列里，读屏能读到它但激活不了；
  * href / as 的链接项没有禁用态——参考实现里链接照常可点。
+ *
+ * 参考的 Props 是自有字段 + 原生 div 属性面（style 除外），这里的类型面照抄：
+ * 原生属性只进类型、继续经 $attrs 落到根节点，不注册成运行时 props。
  */
+import type { Component, HTMLAttributes } from "vue";
+
 export type DropdownMenuItemTone = "neutral" | "danger";
 
-export type DropdownMenuItemProps = {
+/** 自有字段。运行时只注册这一份，见下面 defineProps。 */
+export interface DropdownMenuItemOwnProps {
   /** danger 用于删除一类的操作：文字变红，放在最后并和其他项隔开 */
   tone?: DropdownMenuItemTone;
   /** 行尾的补充：快捷键、计数。也可以用 #end 插槽 */
@@ -31,7 +38,24 @@ export type DropdownMenuItemProps = {
   rel?: string;
   /** 用这个元素代替 <a>（路由库的链接组件）。传了就按链接处理 */
   as?: string | Component;
-};
+}
+
+/*
+ * 参考允许 onClick / aria-* / data-* / title 等原生属性。@vue-ignore 让它们
+ * 只进类型：运行时 props 仍由 OwnProps 注册，属性照旧经 $attrs 落到根节点。
+ */
+interface DropdownMenuItemNativeProps
+  extends /* @vue-ignore */ Omit<
+    HTMLAttributes,
+    keyof DropdownMenuItemOwnProps | "id" | "style"
+  > {
+  /** 主题和测试常用的原生 data-* 钩子。 */
+  [key: `data-${string}`]: unknown;
+}
+
+/** 公开类型：自有字段 + 原生 div 属性，方便 TSX / h() 使用。 */
+export type DropdownMenuItemProps =
+  DropdownMenuItemOwnProps & DropdownMenuItemNativeProps;
 </script>
 
 <script setup lang="ts">
@@ -40,13 +64,12 @@ import {
   getCurrentInstance,
   useAttrs,
   useSlots,
-  type Component,
 } from "vue";
 import { DropdownMenuItem as RekaDropdownMenuItem } from "reka-ui";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<DropdownMenuItemProps>(), {
+const props = withDefaults(defineProps<DropdownMenuItemOwnProps>(), {
   tone: "neutral",
   disabled: false,
   closeOnClick: undefined,
@@ -92,11 +115,12 @@ function onSelect(event: Event) {
 /*
  * 禁用时连使用方绑在项上的 @click 也不发。点击监听不交给 Reka，改由这里转交，
  * 这样禁用判断一定在用户处理函数之前。
+ * 禁用点击只 preventDefault、不 stopPropagation：参考里事件仍会冒泡，
+ * 祖先上的点击委托 / 埋点照常收到这一下。
  */
 function handleClick(event: MouseEvent) {
   if (itemDisabled.value) {
     event.preventDefault();
-    event.stopPropagation();
     return;
   }
 
@@ -115,11 +139,21 @@ function attrsWithoutClick(source: Record<string, unknown>) {
 
 /*
  * Reka 的方向键候选排除了 [data-disabled]，参考却要求禁用项也走得到（读屏要读到它）。
- * 只在 Reka 会跳过禁用项的那一步接管：下一项是禁用的，或当前项自己就是禁用的。
+ * 只在 Reka 会跳过禁用项的那一步接管：下一项是禁用的，或当前项自己就是禁用的；
+ * Home/End 也在这里补齐——子菜单 / 右键菜单没有父级接管。
  * 其余情况仍交给 Reka，循环/子菜单收边这些规则不用在这里重写。
+ * 面板根已经接管过（defaultPrevented）就不再动，避免二次导航和重复停传播。
  */
 function onNavKeydown(event: KeyboardEvent) {
-  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if (
+    event.key !== "ArrowDown" &&
+    event.key !== "ArrowUp" &&
+    event.key !== "Home" &&
+    event.key !== "End"
+  ) {
+    return;
+  }
+  if (event.defaultPrevented) return;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
 
   const current = event.currentTarget as HTMLElement;
@@ -133,12 +167,28 @@ function onNavKeydown(event: KeyboardEvent) {
   const index = items.indexOf(current);
   if (index === -1) return;
 
-  const next = items[index + (event.key === "ArrowDown" ? 1 : -1)];
-  const currentDisabled = current.hasAttribute("data-disabled");
-  if (!next || (!next.hasAttribute("data-disabled") && !currentDisabled)) return;
+  let next: HTMLElement | undefined;
+  const homeEnd = event.key === "Home" || event.key === "End";
+  if (event.key === "Home") next = items[0];
+  else if (event.key === "End") next = items.at(-1);
+  else {
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    next = items[(index + step + items.length) % items.length];
+  }
+  if (!next) return;
 
+  const currentDisabled = current.hasAttribute("data-disabled");
+  const nextDisabled = next.hasAttribute("data-disabled");
+  /* 普通相邻移动不接管；只有 Reka 会跳过禁用项、或 Home/End 才自己走 */
+  if (!homeEnd && !currentDisabled && !nextDisabled) return;
+
+  /*
+   * Home/End 必须吞掉 Reka 的默认处理：它按过滤后的候选找首末项，
+   * 禁用项在端点时会把焦点送到错误的行。已经停在端点上就只吞键、不移动。
+   */
   event.preventDefault();
-  event.stopPropagation();
+  if (next === current) return;
+
   next.focus();
   next.scrollIntoView?.({ block: "nearest" });
 }
@@ -176,16 +226,18 @@ function onNavKeydown(event: KeyboardEvent) {
 <style scoped lang="scss">
 @use "./overlay-shared" as *;
 
-/*
- * 危险色写在 mixin 前面：禁用项的 [data-disabled] 和它同优先级，
- * 放在后面才能像参考一样把危险红压回禁用灰。
- */
-.ef-menu-item[data-tone="danger"] {
-  color: var(--ef-danger);
+/* 基础排版用零特异性的 :where 包住，使用方传的 class 能像参考的 className 一样覆盖 */
+:where(.ef-menu-item) {
+  @include menu-item;
 }
 
-.ef-menu-item {
-  @include menu-item;
+/*
+ * 危险色放在基础排版之后：`[data-tone]` 留在 :where 里，同为 0 特异性时后写者胜，
+ * 使用方传 text-* 也能盖过它。mixin 里的 [data-disabled] 带属性选择器，
+ * 特异性更高，仍能把危险红压回禁用灰。
+ */
+:where(.ef-menu-item[data-tone="danger"]) {
+  color: var(--ef-danger);
 }
 
 .ef-menu-item__icon {
@@ -218,6 +270,7 @@ function onNavKeydown(event: KeyboardEvent) {
   margin-left: 1rem;
   color: var(--ef-ink-secondary);
   font-size: var(--ef-text-xs);
+  line-height: 1.25; /* 参考 text-xs 的行高；不继承面板的 1.4，快捷键/计数基线才对得上 */
 
   &:empty {
     display: none;

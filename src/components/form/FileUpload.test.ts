@@ -2,11 +2,12 @@
  * FileUpload 的行为测试：真输入框、选择、拖放、校验、去重、移除、受控与 Field 集成。
  */
 import { mount, type VueWrapper } from "@vue/test-utils";
-import { defineComponent, nextTick, ref } from "vue";
+import { defineComponent, defineCustomElement, nextTick, ref } from "vue";
 import { describe, expect, it } from "vitest";
 import Field from "./Field.vue";
 import FileUpload from "./FileUpload.vue";
 import type { FileUploadLabels } from "./FileUpload.vue";
+import { withHostBridge } from "../../web-host";
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -285,5 +286,156 @@ describe("FileUpload", () => {
 
     await drop(wrapper, [exe]);
     expect(wrapper.find("[data-rejections]").text()).toContain("1 not added：工具.exe wrong type");
+  });
+
+  it("aria-label / aria-describedby 只落到输入框，根上不再留一份", () => {
+    const wrapper = mount(FileUpload, {
+      props: { "aria-label": "交接附件", "aria-describedby": "hint" },
+    });
+    const input = wrapper.find('input[type="file"]');
+    expect(input.attributes("aria-label")).toBe("交接附件");
+    expect(input.attributes("aria-describedby")).toBe("hint");
+
+    // 根 div 重复带一份会让读屏把整组读成有名字的容器
+    expect(wrapper.attributes("aria-label")).toBeUndefined();
+    expect(wrapper.attributes("aria-describedby")).toBeUndefined();
+    expect(wrapper.attributes("ariadescribedby")).toBeUndefined();
+  });
+
+  it("只放空白 #description 插槽：不给那一行留 21px", async () => {
+    const wrapper = mount(FileUpload, {
+      props: { "aria-label": "交接附件" },
+      slots: { description: " \n " },
+    });
+    await nextTick();
+    expect(wrapper.find(".ef-file-upload__description").classes()).toContain("is-blank");
+  });
+
+  it("拖入时取景角带 data-brackets 钩子（参考的选择器）", async () => {
+    const wrapper = mountUpload();
+    expect(wrapper.find("[data-brackets]").exists()).toBe(false);
+    await wrapper.find("[data-dropzone]").trigger("dragenter", transfer([pdf]));
+    const brackets = wrapper.find("[data-brackets]");
+    expect(brackets.exists()).toBe(true);
+    expect(brackets.attributes("aria-hidden")).toBe("true");
+  });
+
+  it("移除一行后焦点落到下一行的移除钮", async () => {
+    // 焦点要落在文档里才读得到：挂到 body 上，测试结束再拆
+    const host = document.createElement("div");
+    document.body.append(host);
+    const attached = mount(FileUpload, {
+      props: { multiple: true, defaultValue: [pdf, png] },
+      attrs: { "aria-label": "交接附件" },
+      attachTo: host,
+    });
+    await nextTick();
+
+    await attached
+      .find('.ef-file-item__remove[aria-label="移除交接单.pdf"]')
+      .trigger("click");
+
+    const rows = attached.findAll(".ef-file-upload__row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.find(".ef-file-item__name").text()).toBe("现场.png");
+
+    // jsdom 没有动画：收起当场完成，焦点交给下一行（此时是唯一剩下的那一行）
+    await nextTick();
+    await nextTick();
+    const remove = attached.find(".ef-file-item__remove");
+    expect(document.activeElement).toBe(remove.element);
+    attached.unmount();
+    host.remove();
+  });
+
+  it("退场中：行带 data-leaving、inert，画的是最后一次的内容", async () => {
+    /*
+     * jsdom 没有动画，行会当场收掉。这里造一个永远不结束的动画：
+     * 行留在 DOM 里，才能检查“走的那一行”的属性和内容冻结。
+     */
+    const original = HTMLElement.prototype.getAnimations;
+    HTMLElement.prototype.getAnimations = function () {
+      return [
+        {
+          effect: { getComputedTiming: () => ({ iterations: 1 }) },
+          finished: new Promise(() => {}),
+        } as unknown as Animation,
+      ];
+    };
+
+    try {
+      const wrapper = mountUpload({ multiple: true, defaultValue: [pdf, png] });
+      await wrapper
+        .find('.ef-file-item__remove[aria-label="移除交接单.pdf"]')
+        .trigger("click");
+      await nextTick();
+      await nextTick();
+
+      const leaving = wrapper.find("[data-leaving]");
+      expect(leaving.exists()).toBe(true);
+      expect(leaving.attributes("inert")).toBeDefined();
+      expect(leaving.attributes("aria-hidden")).toBe("true");
+      // 使用方那边已经删了这个文件：行里仍是最后一次画的内容，不跳成空白
+      expect(leaving.find(".ef-file-item__name").text()).toBe("交接单.pdf");
+    } finally {
+      HTMLElement.prototype.getAnimations = original;
+    }
+  });
+
+  it("新加进来的行带淡入类；一开始就在的不带", async () => {
+    const wrapper = mountUpload({ multiple: true, defaultValue: [pdf] });
+    expect(wrapper.find(".ef-file-upload__row").classes()).not.toContain("is-entering");
+
+    await drop(wrapper, [png]);
+    const rows = wrapper.findAll(".ef-file-upload__row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.classes()).not.toContain("is-entering");
+    expect(rows[1]!.classes()).toContain("is-entering");
+  });
+
+  it("原生自定义元素：aria-label / aria-describedby 也进到 input", async () => {
+    if (typeof customElements === "undefined") return;
+    const tag = "ef-file-upload-test";
+    if (!customElements.get(tag)) {
+      customElements.define(
+        tag,
+        withHostBridge(defineCustomElement(FileUpload, { shadowRoot: false })),
+      );
+    }
+    const element = document.createElement(tag);
+    element.setAttribute("aria-label", "交接附件");
+    element.setAttribute("aria-describedby", "hint");
+    document.body.append(element);
+    await nextTick();
+    await nextTick();
+
+    const input = element.querySelector('input[type="file"]');
+    expect(input?.getAttribute("aria-label")).toBe("交接附件");
+    expect(input?.getAttribute("aria-describedby")).toBe("hint");
+    // 根上不再重复一份，也不会有 camelize 后剩下的非法属性
+    expect(element.querySelector(".ef-file-upload")?.hasAttribute("aria-label")).toBe(false);
+    expect(element.hasAttribute("ariadescribedby")).toBe(false);
+    element.remove();
+  });
+
+  it("原生自定义元素上 host 的 id 不复制给 input，inputId 可以显式命名", async () => {
+    if (typeof customElements === "undefined") return;
+    const tag = "ef-file-upload-id-test";
+    if (!customElements.get(tag)) {
+      customElements.define(
+        tag,
+        withHostBridge(defineCustomElement(FileUpload, { shadowRoot: false })),
+      );
+    }
+    const element = document.createElement(tag);
+    element.setAttribute("id", "host-id");
+    element.setAttribute("input-id", "input-id");
+    document.body.append(element);
+    await nextTick();
+    await nextTick();
+
+    expect(element.querySelector('input[type="file"]')?.id).toBe("input-id");
+    expect(element.querySelectorAll("#input-id")).toHaveLength(1);
+    element.remove();
   });
 });

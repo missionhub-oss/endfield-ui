@@ -33,8 +33,8 @@ function toggle(category: string, on: boolean) {
         <div class="control" role="radiogroup" aria-label="尺寸">
           尺寸
           <span class="choices">
-            <label><input v-model="size" type="radio" value="md" /> md</label>
-            <label><input v-model="size" type="radio" value="sm" /> sm</label>
+            <label><input v-model="size" name="filter-chip-size" type="radio" value="md" /> md</label>
+            <label><input v-model="size" name="filter-chip-size" type="radio" value="sm" /> sm</label>
           </span>
         </div>
       </div>
@@ -55,7 +55,7 @@ function toggle(category: string, on: boolean) {
       <p class="readout">// 已选 {{ selected.length }} 项</p>
     </section>
 
-    <section>
+    <section class="states">
       <h3>尺寸与状态</h3>
       <div
         v-for="chipSize in (['md', 'sm'] as const)"
@@ -82,6 +82,8 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+/* 参考 States 的外层是 gap-4（16px）：两档尺寸之间比默认节距宽 4px */
+.states { gap: 1rem; }
 .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem; }
 .control {
   display: flex;

@@ -8,8 +8,12 @@
 import type { HTMLAttributes } from "vue";
 
 interface PanelProps extends /* @vue-ignore */ HTMLAttributes {
-  /** 1px 描边，默认有。关掉后只靠底色差分层。 */
-  bordered?: boolean;
+  /**
+   * 1px 描边，默认有。关掉后只靠底色差分层。
+   * 原生 HTML 的布尔属性只能表达“有/无”，写 bordered="false" 仍然为真，
+   * 所以这里同时接受字符串形式，把 "false" 当作关闭。
+   */
+  bordered?: boolean | "" | "true" | "false";
   /** 主题覆盖和测试常用的原生 data-* 钩子。 */
   [key: `data-${string}`]: unknown;
 }
@@ -35,24 +39,31 @@ import { computed } from "vue";
 
 const props = withDefaults(defineProps<PanelProps>(), { bordered: true });
 
+/* 原生 HTML 不能传布尔：bordered="false" 会被 Vue 的 Boolean 转换当成真值，
+   这里把字符串 "false" 一并视为关闭，同时兼容 Vue 的 :bordered="false"。 */
+const isBordered = computed(
+  () => props.bordered !== false && props.bordered !== "false",
+);
+
 const classes = computed(() => [
   "ef-panel",
-  { "ef-panel--bordered": props.bordered },
+  { "ef-panel--bordered": isBordered.value },
 ]);
 </script>
 
 <template>
-  <div :class="classes" :data-bordered="bordered ? '' : undefined">
+  <div :class="classes" :data-bordered="isBordered ? '' : undefined">
     <slot />
   </div>
 </template>
 
 <style scoped lang="scss">
-/* 背景/文字用 :where 把权重压到 0，使用方的单个 class 才能像参考的
-   tailwind-merge 一样直接覆盖；默认仍是 raised 底 + 页面 ink。 */
-:where(.ef-panel) {
-  background: var(--ef-surface-raised);
-  color: var(--ef-ink);
+/* 底色/文字与参考的普通 utility class 同为 (0,1,0)：不会被页面上的
+   元素选择器（例如 div { background }）压过；普通单类按加载顺序覆盖。
+   需要与顺序无关时，用 --ef-panel-bg / --ef-panel-ink 变量。 */
+:global(.ef-panel) {
+  background: var(--ef-panel-bg, var(--ef-surface-raised));
+  color: var(--ef-panel-ink, var(--ef-ink));
 }
 
 /* 描边是唯一的分层手段；高对比模式下系统会替它换成可见线。
@@ -61,5 +72,12 @@ const classes = computed(() => [
    class 同级；消费方还可以用 --ef-panel-border 覆盖，不受样式加载顺序影响。 */
 :global(.ef-panel--bordered) {
   border: var(--ef-panel-border, 1px solid var(--ef-line));
+}
+
+/* 原生入口的宿主 <ef-panel> 默认是 inline；面板在参考里是块级 div，
+   块级化之后给宿主加 padding/border 才不会再产生上下 24px 的行盒。
+   根因在 src/web.ts 的统一宿主策略，这里先守住本组件。 */
+:global(:where(ef-panel)) {
+  display: block;
 }
 </style>

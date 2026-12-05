@@ -13,7 +13,7 @@ import ListRow from "../display/ListRow.vue";
   <div class="demo">
     <section>
       <h3>两档尺寸</h3>
-      <div class="row">
+      <div class="row row--sizes">
         <Spinner size="sm" />
         <Spinner />
       </div>
@@ -78,6 +78,8 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+/* 两档尺寸对齐参考的 gap-6 且不换行：两个方块始终并排，间距才看得出档位差 */
+.row--sizes { flex-wrap: nowrap; gap: 1.5rem; }
 .stack { display: grid; justify-items: start; gap: 1rem; }
 .inline-row {
   display: flex;

@@ -26,8 +26,7 @@ export type ButtonSize = "sm" | "md" | "lg";
  *   #default                  文字
  *   #loading-text             提交中显示的文字（比 loadingText 属性优先）
  *
- * text 变体默认在末尾带一个斜箭头；传 show-end-icon=false 或一个空的
- * #icon-end 槽位都能去掉它。
+ * text 变体默认在末尾带一个斜箭头；传 show-end-icon=false 去掉它。
  */
 import {
   computed,
@@ -74,7 +73,7 @@ const props = withDefaults(
 const slots = useSlots();
 
 const emit = defineEmits<{
-  /** 点击；加载或禁用时不发，包着它的 DialogClose 也就不会提前关窗。 */
+  /** 点击；加载或禁用时不发。包着它的 DialogClose 仍会按自己的点击关闭。 */
   click: [event: MouseEvent];
 }>();
 
@@ -118,10 +117,6 @@ const tag = computed(() => {
   return props.href !== undefined ? "a" : "button";
 });
 
-const linkHref = computed(() =>
-  props.href !== undefined && !isInert.value ? props.href : undefined,
-);
-
 const classes = computed(() => [
   "ef-button",
   `ef-button--${props.variant}`,
@@ -144,22 +139,54 @@ function handleClick(event: MouseEvent) {
   }
   if (!isCustomElement) emit("click", event);
 }
+
+/* 路由链接自己也会挂 click；它在冒泡阶段执行，晚于我们的守卫。
+ * 所以在捕获阶段先 preventDefault，RouterLink 的 guardEvent 看到后就会
+ * 放弃导航，也不会轮到下面的 handleClick 去调用使用方 onClick。 */
+function handleClickCapture(event: MouseEvent) {
+  if (isInert.value) event.preventDefault();
+}
+
+/*
+ * 只把当前形态真正用得上的属性交给控件。
+ * 显式绑 `href: undefined` 会被 Vue 合进 attrs，盖掉 RouterLink 自己算出的
+ * 地址，所以按条件拼对象；没有值的键一个都不出现。
+ */
+const controlProps = computed<Record<string, unknown>>(() => {
+  const tagValue = tag.value;
+  const isButton = tagValue === "button";
+  const bind: Record<string, unknown> = {
+    "data-variant": props.variant,
+    "data-size": props.size,
+    onClick: handleClick,
+    onClickCapture: handleClickCapture,
+  };
+
+  if (props.loading) {
+    bind["data-loading"] = "";
+    bind["aria-busy"] = true;
+  }
+  if (isButton) {
+    bind.type = props.type;
+    /* 加载中保留焦点，写 aria-disabled；禁用交给原生 disabled */
+    if (props.loading) bind["aria-disabled"] = true;
+    if (props.disabled) bind.disabled = true;
+  } else if (isInert.value) {
+    bind.role = "link";
+    bind["aria-disabled"] = true;
+  }
+  /* 启用时才给地址；as 组件没有显式 href 时完全不出这个键 */
+  if (props.href !== undefined && !isInert.value) bind.href = props.href;
+
+  return bind;
+});
 </script>
 
 <template>
   <component
     :is="tag"
+    v-bind="controlProps"
     :class="classes"
-    :type="tag === 'button' ? type : undefined"
-    :href="tag !== 'button' ? linkHref : undefined"
-    :disabled="tag === 'button' ? disabled : undefined"
-    :aria-disabled="isInert || undefined"
-    :aria-busy="loading || undefined"
-    :data-variant="variant"
-    :data-size="size"
-    :data-loading="loading ? '' : undefined"
-    :role="tag !== 'button' && isInert ? 'link' : undefined"
-    @click="handleClick"
   >
     <!-- 没有图标的普通按钮：加载方块放在左侧留白的正中，不挤文字 -->
     <span v-if="spinnerInPlain" class="ef-button__spinner ef-button__spinner--plain">
@@ -174,9 +201,9 @@ function handleClick(event: MouseEvent) {
       <ChevronLeft v-if="defaultBackIcon" :size="iconSize" />
     </slot>
 
-    <!-- 图标与文字之间的细竖线；没有图标时由 CSS 收掉，text 变体不画 -->
+    <!-- 图标与文字之间的细竖线；只有真有开始图标时才出现，text 变体不画 -->
     <span
-      v-if="!isText"
+      v-if="hasStart && !isText"
       class="ef-button__divider"
       data-button-divider=""
       aria-hidden="true"
@@ -290,9 +317,12 @@ function handleClick(event: MouseEvent) {
   color: var(--ef-on-button);
   box-shadow: var(--ef-shadow-xs);
 }
-.ef-button--control:hover:not(.is-disabled) {
-  background: var(--ef-button-hover);
-  color: var(--ef-white);
+/* 悬停只在有指针的设备上生效：触屏点一下不会把底色粘住 */
+@media (hover: hover) {
+  .ef-button--control:hover:not(.is-disabled) {
+    background: var(--ef-button-hover);
+    color: var(--ef-white);
+  }
 }
 .ef-button--control:active:not(.is-disabled) {
   background: var(--ef-button-pressed);
@@ -304,7 +334,11 @@ function handleClick(event: MouseEvent) {
   color: var(--ef-white);
   box-shadow: var(--ef-shadow-xs);
 }
-.ef-button--danger:hover:not(.is-disabled) { background: var(--ef-alert-fill-hover); }
+@media (hover: hover) {
+  .ef-button--danger:hover:not(.is-disabled) {
+    background: var(--ef-alert-fill-hover);
+  }
+}
 .ef-button--danger:active:not(.is-disabled) { background: var(--ef-alert-fill-pressed); }
 
 /* light 有意不随主题翻转：它本来就是给深色底用的 */
@@ -314,7 +348,11 @@ function handleClick(event: MouseEvent) {
   box-shadow: var(--ef-shadow-xs);
   @include dot-grid(color-mix(in srgb, var(--ef-neutral-900) 8%, transparent), 0.5px, 4px);
 }
-.ef-button--light:hover:not(.is-disabled) { background-color: var(--ef-neutral-50); }
+@media (hover: hover) {
+  .ef-button--light:hover:not(.is-disabled) {
+    background-color: var(--ef-neutral-50);
+  }
+}
 .ef-button--light:active:not(.is-disabled) { background-color: var(--ef-neutral-200); }
 
 .ef-button--action {
@@ -331,7 +369,11 @@ function handleClick(event: MouseEvent) {
   box-shadow: var(--ef-shadow-xs);
   @include hatch(var(--ef-neutral-700), 1.5px);
 }
-.ef-button--back:hover:not(.is-disabled) { background-color: var(--ef-neutral-600); }
+@media (hover: hover) {
+  .ef-button--back:hover:not(.is-disabled) {
+    background-color: var(--ef-neutral-600);
+  }
+}
 .ef-button--back:active:not(.is-disabled) { background-color: var(--ef-control-pressed); }
 
 /* --- 禁用与加载 ---------------------------------------------------- */
@@ -363,16 +405,13 @@ function handleClick(event: MouseEvent) {
 .ef-button--lg .ef-button__spinner-box { width: 20px; height: 20px; }
 .ef-button__spinner-box :deep(.ef-spinner) { width: 8px; height: 8px; }
 
+/* 前面有开始图标时才出现；加载方块占位也算图标的位置 */
 .ef-button__divider {
-  display: none;
+  display: block;
   width: 1px;
   flex-shrink: 0;
   background: currentColor;
   opacity: 0.3;
-}
-/* 前面有开始图标时才出现；加载方块占位不算图标 */
-.ef-button > :not(.ef-button__spinner--plain) + .ef-button__divider {
-  display: block;
 }
 .ef-button--sm .ef-button__divider { height: 0.75rem; }
 .ef-button--md .ef-button__divider { height: 0.875rem; }
@@ -396,8 +435,10 @@ function handleClick(event: MouseEvent) {
 .ef-button__arrow {
   transition: translate var(--ef-duration-base) var(--ef-ease-standard);
 }
-.ef-button--text:hover:not(.is-disabled) .ef-button__arrow {
-  translate: 2px 2px;
+@media (hover: hover) {
+  .ef-button--text:hover:not(.is-disabled) .ef-button__arrow {
+    translate: 2px 2px;
+  }
 }
 
 /* 加载方块：水平垂直居中；盒子定尺寸，里面的方块填满盒子 */
@@ -428,8 +469,10 @@ function handleClick(event: MouseEvent) {
 .ef-button--action.ef-button--sm .ef-button__action-divider { right: 0.875rem; width: 2px; }
 .ef-button--action.ef-button--md .ef-button__action-divider { right: 1.125rem; width: 3px; }
 .ef-button--action.ef-button--lg .ef-button__action-divider { right: 1.5rem; width: 3px; }
-.ef-button--action:hover .ef-button__action-divider {
-  background: color-mix(in srgb, var(--ef-on-action) 15%, transparent);
+@media (hover: hover) {
+  .ef-button--action:hover .ef-button__action-divider {
+    background: color-mix(in srgb, var(--ef-on-action) 15%, transparent);
+  }
 }
 .ef-button--action:active .ef-button__action-divider {
   background: color-mix(in srgb, var(--ef-on-action) 20%, transparent);
@@ -466,7 +509,11 @@ function handleClick(event: MouseEvent) {
     background: ButtonText;
   }
   .ef-button__divider { opacity: 1; }
-  .ef-button--action:hover .ef-button__action-divider,
+  @media (hover: hover) {
+    .ef-button--action:hover .ef-button__action-divider {
+      background: ButtonText;
+    }
+  }
   .ef-button--action:active .ef-button__action-divider {
     background: ButtonText;
   }

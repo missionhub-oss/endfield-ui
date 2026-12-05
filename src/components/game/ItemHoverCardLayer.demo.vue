@@ -4,7 +4,7 @@
  * 宿主带 data-item-tooltip-id（ItemCard 的 item-id 会自动生成），
  * resolveItem 用同一个物品换稀有度，展示六档标题。
  */
-import { ref } from "vue";
+import { onBeforeUnmount, ref } from "vue";
 import AnimatedDialog from "./AnimatedDialog.vue";
 import ItemCard from "./ItemCard.vue";
 import ItemHoverCardLayer from "./ItemHoverCardLayer.vue";
@@ -20,6 +20,7 @@ const lateRoot = ref<HTMLElement | null>(null);
 const lateRootMounted = ref(false);
 const lastOpen = ref("—");
 const firstDisabled = ref(false);
+let disableTimer: number | undefined;
 
 const base: Omit<ItemTooltipItem, "rarity"> = {
   name: "协议棱柱组",
@@ -57,6 +58,26 @@ function resolveDialogItem(id: string): ItemTooltipItem | null {
 function onChange(open: boolean) {
   lastOpen.value = open ? "打开" : "关闭";
 }
+
+/*
+ * 演示“聚焦第一个子按钮 → ↓ 进面板 → 子按钮被禁用”的参考路径。
+ * 复选框在宿主外，直接点它会先让焦点离开宿主；这里改成 2s 后自动禁用，
+ * 用户可以从容地聚焦、按 ↓，再看到面板关闭且焦点落到第二个按钮。
+ */
+function startDisableDemo() {
+  window.clearTimeout(disableTimer);
+  firstDisabled.value = false;
+  disableTimer = window.setTimeout(() => {
+    firstDisabled.value = true;
+  }, 2000);
+}
+
+function resetDisableDemo() {
+  window.clearTimeout(disableTimer);
+  firstDisabled.value = false;
+}
+
+onBeforeUnmount(() => window.clearTimeout(disableTimer));
 </script>
 
 <template>
@@ -121,10 +142,18 @@ function onChange(open: boolean) {
           :open-delay="0"
         />
       </div>
-      <label class="switch">
-        <input v-model="firstDisabled" type="checkbox" />
-        聚焦第一个子按钮并 ↓ 进面板后，禁用它会关闭面板并把焦点交给第二个
-      </label>
+      <div class="switch">
+        <button type="button" class="trigger" @click="startDisableDemo">
+          开始演示
+        </button>
+        <button type="button" class="trigger" @click="resetDisableDemo">
+          重置
+        </button>
+        <span>
+          点“开始演示”后 2 秒自动禁用第一个子按钮：先聚焦它并按 ↓ 进面板，
+          到时会关闭面板并把焦点交给第二个
+        </span>
+      </div>
     </section>
 
     <section>

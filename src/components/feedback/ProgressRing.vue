@@ -39,13 +39,24 @@ export type ProgressRingProps = ProgressRingOwnProps &
  *
  * 传了默认插槽就显示它，不显示中间的数值。需要名称时传 aria-label。
  */
-import { computed } from "vue";
+import { computed, getCurrentInstance, useSlots } from "vue";
 
 const props = withDefaults(defineProps<ProgressRingOwnProps>(), {
   max: 100,
   size: 48,
   showValue: false,
 });
+
+const slots = useSlots();
+
+/*
+ * 中心盒子只在有内容时落 DOM，和参考一致。原生自定义元素把插槽编译成
+ * <slot> 占位，setup 里 $slots 读不到内容，那边只能保留容器，交给 :empty 收口。
+ */
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
+);
 
 /* 线宽最小 2px：再细在高分屏上也看不清 */
 const stroke = computed(() => props.thickness ?? Math.max(2, Math.round(props.size * 0.09)));
@@ -58,6 +69,17 @@ const current = computed(() =>
 ); // 夹在 0 与 max 之间
 const ratio = computed(() => (props.max > 0 ? current.value / props.max : 0));
 const centerSize = computed(() => Math.round(props.size * 0.3)); // 中心数字跟着直径缩放
+
+/*
+ * 没有插槽也不显示数值时不落中心盒子，和参考“无内容就不建 span”一致；
+ * 自定义元素要等晚到的插槽，保留容器由 :empty 收口。
+ */
+const hasCenter = computed(
+  () =>
+    isCustomElement ||
+    slots.default !== undefined ||
+    (props.showValue && !indeterminate.value),
+);
 </script>
 
 <template>
@@ -124,7 +146,7 @@ const centerSize = computed(() => Math.round(props.size * 0.3)); // 中心数字
       />
     </svg>
 
-    <span class="ef-progress-ring__center">
+    <span v-if="hasCenter" class="ef-progress-ring__center">
       <slot>
         <span
           v-if="showValue && !indeterminate"
@@ -141,16 +163,18 @@ const centerSize = computed(() => Math.round(props.size * 0.3)); // 中心数字
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-.ef-progress-ring {
+/*
+ * 根节点的布局和默认墨色一起归零特异性：参考用 tailwind-merge 让使用方的
+ * `.hidden` / `.items-start` / `.shrink` 替换内建类，这里没有类合并器，
+ * 只能把内建值压到 :where() 的 0 特异性，使用方任意一个类都能盖住。
+ * 代价是全局 `div { ... }` 这类元素选择器（0,0,1）也会赢，属库级层顺序问题。
+ */
+:where(.ef-progress-ring) {
   position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-}
-
-/* :where 让使用方的颜色工具类可以覆盖默认墨色 */
-:where(.ef-progress-ring) {
   color: var(--ef-ink);
 }
 
@@ -182,7 +206,10 @@ const centerSize = computed(() => Math.round(props.size * 0.3)); // 中心数字
   justify-content: center;
 }
 
-/* 没有数值也没有插槽时不留下空盒子，行内基线才和参考一致 */
+/*
+ * Vue 入口有内容才建中心盒子；原生自定义元素的插槽晚到，容器先留着，
+ * 没内容时由 :empty 收掉，行内基线才和参考一致。
+ */
 .ef-progress-ring__center:empty { display: none; }
 
 .ef-progress-ring__value {

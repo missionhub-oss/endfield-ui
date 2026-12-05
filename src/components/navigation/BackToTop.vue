@@ -40,6 +40,7 @@ export type BackToTopProps = BackToTopOwnProps &
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ArrowRight } from "../../icons/ArrowRight";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 const props = withDefaults(defineProps<BackToTopOwnProps>(), {
   ariaLabel: "回到顶部",
@@ -49,6 +50,7 @@ const props = withDefaults(defineProps<BackToTopOwnProps>(), {
 });
 
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
+const isCustomElement = useIsCustomElement();
 
 const visible = ref(false);
 let bound: HTMLElement | Window | null = null;
@@ -117,7 +119,8 @@ function handFocusTo(node: HTMLElement) {
 }
 
 function handleClick(event: MouseEvent) {
-  emit("click", event);
+  /* 自定义元素下原生冒泡已足够，再 emit 会导致宿主收到两次 */
+  if (!isCustomElement) emit("click", event);
   if (event.defaultPrevented) return;
 
   const element = props.target ?? null;
@@ -173,7 +176,7 @@ function handleClick(event: MouseEvent) {
   border: 0;
   /* 直角方块：各浏览器 UA 对 button 的圆角不一样，显式压成 0 */
   border-radius: 0;
-  background: var(--ef-surface-inverse);
+  background-color: var(--ef-surface-inverse);
   color: var(--ef-ink-inverse);
   box-shadow: var(--ef-shadow-md);
   transition:
@@ -194,12 +197,12 @@ function handleClick(event: MouseEvent) {
 }
 
 .ef-back-to-top:hover {
-  background: var(--ef-action);
+  background-color: var(--ef-action);
   color: var(--ef-on-action);
 }
 
 .ef-back-to-top:active {
-  background: var(--ef-action-pressed);
+  background-color: var(--ef-action-pressed);
   color: var(--ef-on-action);
 }
 
@@ -226,11 +229,5 @@ function handleClick(event: MouseEvent) {
 /* 直箭头转 90°，没有加新图标 */
 .ef-back-to-top__arrow {
   rotate: -90deg;
-}
-
-@media (forced-colors: active) {
-  .ef-back-to-top {
-    border: 1px solid ButtonText;
-  }
 }
 </style>

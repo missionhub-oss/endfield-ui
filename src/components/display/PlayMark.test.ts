@@ -1,14 +1,31 @@
 /*
- * PlayMark 的行为测试：记号语义、三档尺寸、视觉常量与原生属性透传。
+ * PlayMark 的行为测试：记号语义、三档尺寸、视觉常量、原生属性透传，
+ * 以及基础样式可被普通 class / Tailwind 工具类覆盖的契约。
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { mount } from "@vue/test-utils";
+import { defineCustomElement, nextTick } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import PlayMark from "./PlayMark.vue";
+import markSource from "./PlayMark.vue?raw";
+import { withHostBridge } from "../../web-host";
 
-/* 样式在测试里不编译，直接读源码锁住参考里的尺寸、圆角与颜色。 */
-const source = readFileSync(resolve(process.cwd(), "src/components/display/PlayMark.vue"), "utf8");
+/* 原生入口按 web.ts 的方式注册 light DOM 自定义元素；标签避开真实组件名 */
+const NATIVE_TAG = "test-mark";
+
+function defineNative() {
+  if (customElements.get(NATIVE_TAG)) return;
+  customElements.define(
+    NATIVE_TAG,
+    withHostBridge(defineCustomElement(PlayMark as never, { shadowRoot: false })),
+  );
+}
+
+async function settle() {
+  for (let i = 0; i < 10; i++) {
+    await nextTick();
+    await Promise.resolve();
+  }
+}
 
 describe("PlayMark", () => {
   it("是一个对读屏隐藏的 span，三角也不聚焦", () => {
@@ -40,21 +57,31 @@ describe("PlayMark", () => {
   });
 
   it("尺寸、三角、圆角与颜色保持参考值", () => {
-    expect(source).toMatch(/--ef-play-mark-size:\s*1\.5rem/); // sm 24px
-    expect(source).toMatch(/--ef-play-mark-size:\s*2rem/); // md 32px
-    expect(source).toMatch(/--ef-play-mark-size:\s*2\.5rem/); // lg 40px
-    expect(source).toMatch(/width:\s*0\.75rem/); // 三角 12px
-    expect(source).toMatch(/width:\s*1rem/); // 16px
-    expect(source).toMatch(/width:\s*1\.25rem/); // 20px
-    expect(source).toContain("border-radius: var(--ef-radius-xs)"); // 2px
-    expect(source).toContain("background: var(--ef-action)"); // 行动黄
-    expect(source).toContain("color: var(--ef-on-action)"); // 墨色
+    /* 样式在 jsdom 里不编译，直接看源码里的变量与规则：
+     * 三档尺寸 => 自定义属性；三角读同一个变量；颜色/圆角用令牌。 */
+    expect(markSource).toMatch(/--ef-play-mark-size:\s*1\.5rem/); // sm 24px
+    expect(markSource).toMatch(/--ef-play-mark-size:\s*2rem/); // md 32px
+    expect(markSource).toMatch(/--ef-play-mark-size:\s*2\.5rem/); // lg 40px
+    expect(markSource).toMatch(/--ef-play-mark-icon-size:\s*0\.75rem/); // 三角 12px
+    expect(markSource).toMatch(/--ef-play-mark-icon-size:\s*1rem/); // 16px
+    expect(markSource).toMatch(/--ef-play-mark-icon-size:\s*1\.25rem/); // 20px
+    expect(markSource).toContain("width: var(--ef-play-mark-icon-size, 1rem)");
+    expect(markSource).toContain("border-radius: var(--ef-radius-xs)"); // 2px
+    expect(markSource).toContain("background: var(--ef-action)"); // 行动黄
+    expect(markSource).toContain("color: var(--ef-on-action)"); // 墨色
   });
 
-  it("默认样式零特异性，且没有多出来的高对比边框", () => {
-    expect(source).toContain(":where(.ef-play-mark)");
-    expect(source).toContain("width: var(--ef-play-mark-size)");
-    expect(source).not.toContain("forced-colors");
+  it("默认样式零特异性、可被普通 class 覆盖，且没有多出来的高对比边框", () => {
+    /* 基础规则放在 @layer components + :where：Tailwind v4 的 utilities 层
+     * 和普通 class 都能盖掉内建尺寸/底色/圆角，和参考 cn() 一致。 */
+    expect(markSource).toContain("@layer components");
+    expect(markSource).toContain(":where(.ef-play-mark)");
+    expect(markSource).toContain("width: var(--ef-play-mark-size)");
+    expect(markSource).toContain(":where(.ef-play-mark) :deep(svg)");
+    expect(markSource).not.toContain("forced-colors");
+
+    const wrapper = mount(PlayMark, { attrs: { class: "custom-mark" } });
+    expect(wrapper.classes()).toContain("custom-mark");
   });
 
   it("class、id、title、data-* 和事件都落在根 span 上", async () => {
@@ -76,5 +103,32 @@ describe("PlayMark", () => {
 
     await wrapper.trigger("click");
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("原生自定义元素：id / tabindex 留宿主，data-* 保持原名进内层", async () => {
+    defineNative();
+    document.body.innerHTML = `
+      <test-mark
+        id="native-mark"
+        role="img"
+        tabindex="0"
+        data-testid="mark-native"
+        data-analytics-id="7"
+        size="lg"
+      ></test-mark>
+    `;
+    await settle();
+
+    const host = document.querySelector(NATIVE_TAG) as HTMLElement;
+    const mark = host.firstElementChild as HTMLElement;
+    expect(mark.classList.contains("ef-play-mark")).toBe(true);
+    expect(mark.getAttribute("data-size")).toBe("lg");
+    expect(mark.getAttribute("data-testid")).toBe("mark-native");
+    expect(mark.getAttribute("data-analytics-id")).toBe("7");
+    expect(mark.hasAttribute("datatestid")).toBe(false);
+    expect(mark.getAttribute("role")).toBe("img");
+    expect(mark.id).toBe("");
+    expect(mark.hasAttribute("tabindex")).toBe(false);
+    expect(document.querySelectorAll("[id='native-mark']")).toHaveLength(1);
   });
 });

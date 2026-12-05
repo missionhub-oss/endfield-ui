@@ -1,6 +1,38 @@
 <script lang="ts">
+/*
+ * 公开类型：组件自己的 props + 原生 <span> 的属性面。
+ *
+ * 运行时只用 TagOwnProps 注册 props；原生属性留在类型里，继续经
+ * $attrs 落到唯一的根 span，不会变成需要显式声明的 prop。
+ */
+import type { HTMLAttributes } from "vue";
+
 export type TagVariant = "solid" | "outline" | "inverse" | "muted" | "accent" | "gain";
 export type TagSize = "sm" | "md";
+
+/** 组件自己的 props；运行时只声明这些。 */
+export interface TagOwnProps {
+  /** 直角标签的配色角色。 */
+  variant?: TagVariant;
+  /** 20 / 28px 高。 */
+  size?: TagSize;
+  /** 等宽数字，用于日期、编号。 */
+  numeric?: boolean;
+  /** 左上角加一个小红三角，标出一组里需要留意的那一个。 */
+  marked?: boolean;
+}
+
+/*
+ * defineProps 的类型：自有字段放在 TagOwnProps 里，原生属性用 Vue 的忽略
+ * 注释排除在运行时声明之外。不能把自有字段直接写进 extends 导入类型的
+ * 接口体——@vue/compiler-sfc 会整段丢掉运行时 props。
+ * 共享的 TagProps 别名取自这里的 $props，因此 TSX / h() 也能补全 aria-*、
+ * data-*、id 和事件。
+ */
+interface TagRuntimeProps extends TagOwnProps, /* @vue-ignore */ HTMLAttributes {
+  /** 原生 data-* 属性透传到根节点。 */
+  [key: `data-${string}`]: unknown;
+}
 </script>
 
 <script setup lang="ts">
@@ -18,17 +50,12 @@ export type TagSize = "sm" | "md";
  */
 import { computed } from "vue";
 
-const props = withDefaults(
-  defineProps<{
-    variant?: TagVariant;
-    size?: TagSize;
-    /** 等宽数字，用于日期、编号。 */
-    numeric?: boolean;
-    /** 左上角加一个小红三角，标出一组里需要留意的那一个。 */
-    marked?: boolean;
-  }>(),
-  { variant: "solid", size: "md", numeric: false, marked: false },
-);
+const props = withDefaults(defineProps<TagRuntimeProps>(), {
+  variant: "solid",
+  size: "md",
+  numeric: false,
+  marked: false,
+});
 
 const classes = computed(() => [
   "ef-tag",
@@ -66,8 +93,13 @@ const classes = computed(() => [
   background: var(--ef-control);
   color: var(--ef-on-control);
 }
-/* 细边留在正常优先级：外部 reset 的 * { border: 0 } 不该把 outline 的边抹掉 */
-.ef-tag--outline { border: 1px solid var(--ef-line-strong); }
+/*
+ * 细边用 :global 保持 0,1,0 单类特异性：与参考的 border 工具类同级，
+ * 使用方写一个 `.border-0` 就能按加载顺序覆盖；同时仍压过 reset 的
+ * `* { border: 0 solid }`（0,0,0），不会被抹掉。需要与顺序无关时用
+ * --ef-tag-outline-border 变量。
+ */
+:global(.ef-tag--outline) { border: var(--ef-tag-outline-border, 1px solid var(--ef-line-strong)); }
 :where(.ef-tag--outline) {
   background: var(--ef-surface);
   color: var(--ef-ink);
@@ -96,17 +128,33 @@ const classes = computed(() => [
   @include tabular;
 }
 
-/* 左上角的小红三角：用背景裁出来，不占位 */
-.ef-tag--marked { position: relative; }
+/*
+ * 左上角的小红三角：用背景裁出来，不占位。
+ * 定位和伪元素都保持单类特异性（0,1,0 / 0,1,1），和参考的 relative /
+ * before:bg-* 工具类同级，使用方一个类就能改位置或颜色；背景色另给
+ * --ef-tag-marked-color 变量，样式加载顺序不确定时也能覆盖。
+ */
+:global(.ef-tag--marked) { position: relative; }
 
-.ef-tag--marked::before {
+:global(.ef-tag--marked::before) {
   content: "";
   position: absolute;
   top: 0;
   left: 0;
   width: 0.375rem;
   height: 0.375rem;
-  background: var(--ef-alert);
+  background: var(--ef-tag-marked-color, var(--ef-alert));
   clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+
+/*
+ * 原生入口的宿主 <ef-tag> 默认是 inline；内层是 28/20px 的 inline-flex，
+ * 宿主 24px 行盒会让标签上下各溢 1px。根因在 web.ts 的统一宿主策略，
+ * 这里先守住本组件：宿主改成同样的 inline-flex，并作为 flex item 时不收缩。
+ * :where 让整条规则保持 0 特异性，使用方任意 class / 元素规则都能覆盖。
+ */
+:global(:where(ef-tag)) {
+  display: inline-flex;
+  flex-shrink: 0;
 }
 </style>

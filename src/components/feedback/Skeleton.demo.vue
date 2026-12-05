@@ -58,9 +58,9 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.stack { display: flex; flex-direction: column; gap: 1rem; max-width: 22rem; font-size: var(--ef-text-base); }
+.stack { display: flex; flex-direction: column; gap: 1.5rem; max-width: 24rem; font-size: var(--ef-text-base); }
 .block { height: 8rem; }
-.card { display: flex; flex-direction: column; gap: 1rem; max-width: 22rem; }
+.card { display: flex; flex-direction: column; gap: 1rem; max-width: 24rem; }
 .cover { aspect-ratio: 16 / 9; height: auto; }
 .card__row { display: flex; align-items: center; gap: 0.75rem; }
 .card__text { flex: 1; font-size: var(--ef-text-sm); }

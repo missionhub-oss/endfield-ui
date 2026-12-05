@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /*
  * TagInput 演示：三档尺寸、单行右端对齐、上限与重复、自定义校验、字段与表单提交、
- * 描边、错误/禁用/只读、窄容器换行。粘贴带逗号或换行的文字会自动拆开。
+ * 描边、错误/禁用/只读、状态随外部数据变、窄容器换行。
+ * 粘贴带逗号或换行的文字会自动拆开。
  */
 import { ref } from "vue";
 import TagInput from "./TagInput.vue";
@@ -14,6 +15,9 @@ const formTags = ref<string[]>(["北岭", "管廊"]);
 const stationName = ref("北区七号站");
 const submitted = ref<string | null>(null);
 const codeError = ref<string>();
+const liveTags = ref<string[]>(["北岭"]);
+const liveDisabled = ref(false);
+const liveInvalid = ref(false);
 
 function showReject(text: string, reason: string, message?: string) {
   note.value = message ?? `${text}：${reason}`;
@@ -164,7 +168,38 @@ function submit(event: Event) {
         <TagInput aria-label="空的" placeholder="输入后按回车" />
         <TagInput aria-label="错误" invalid :default-value="['北岭']" :max="4" />
         <TagInput aria-label="禁用" disabled :default-value="['北岭', '管廊']" />
-        <TagInput aria-label="只读" read-only :default-value="['北岭', '管廊']" />
+        <TagInput aria-label="只读" readonly :default-value="['北岭', '管廊']" />
+      </div>
+    </section>
+
+    <section>
+      <h3>状态随外部数据变</h3>
+      <div class="stack">
+        <div class="row">
+          <button
+            type="button"
+            class="demo-button"
+            @click="liveDisabled = !liveDisabled"
+          >
+            {{ liveDisabled ? "启用" : "禁用" }}
+          </button>
+          <button
+            type="button"
+            class="demo-button"
+            @click="liveInvalid = !liveInvalid"
+          >
+            {{ liveInvalid ? "清除错误" : "标为错误" }}
+          </button>
+        </div>
+        <TagInput
+          v-model="liveTags"
+          aria-label="状态随外部数据变"
+          input-id="live-tags"
+          :disabled="liveDisabled"
+          :invalid="liveInvalid"
+          :max="4"
+          placeholder="切换上面的按钮"
+        />
       </div>
     </section>
 

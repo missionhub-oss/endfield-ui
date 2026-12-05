@@ -85,6 +85,64 @@ const TwoButtonFixture = defineComponent({
   `,
 });
 
+/* 宿主是容器，内部两个子按钮：对齐参考测试的“容器 + 子元素禁用”路径 */
+const ChildHostFixture = defineComponent({
+  components: { ItemHoverCardLayer },
+  props: { openDelay: { type: Number, default: 0 } },
+  setup() {
+    const root = ref<HTMLElement | null>(null);
+    const resolveItem = () => item;
+    return { root, resolveItem };
+  },
+  template: `
+    <div>
+      <div ref="root">
+        <div data-item-tooltip-id="prism">
+          <button type="button" class="first">第一个</button>
+          <button type="button" class="second">第二个</button>
+        </div>
+      </div>
+      <ItemHoverCardLayer
+        :root-ref="root"
+        :resolve-item="resolveItem"
+        :disable-on-mobile="false"
+        :open-delay="openDelay"
+        :close-delay="0"
+      />
+    </div>
+  `,
+});
+
+/* 稳定的解析函数 + 外部缓存：模拟网格层只改缓存、不换函数引用的刷新 */
+const StableResolveFixture = defineComponent({
+  components: { ItemHoverCardLayer },
+  setup(_, { expose }) {
+    const root = ref<HTMLElement | null>(null);
+    const cache = { rarity: 2 };
+    const resolve = () => ({ ...item, rarity: cache.rarity });
+    expose({
+      bump: () => {
+        cache.rarity = 5;
+      },
+    });
+    return { root, resolve };
+  },
+  template: `
+    <div>
+      <div ref="root">
+        <button type="button" data-item-tooltip-id="prism">稳定解析</button>
+      </div>
+      <ItemHoverCardLayer
+        :root-ref="root"
+        :resolve-item="resolve"
+        :disable-on-mobile="false"
+        :open-delay="0"
+        :close-delay="0"
+      />
+    </div>
+  `,
+});
+
 const NoLinkFixture = defineComponent({
   components: { ItemHoverCardLayer },
   setup() {
@@ -253,6 +311,9 @@ describe("ItemHoverCardLayer", () => {
     await settle();
     expect(panel()).toBeNull();
     expect(document.activeElement).toBe(host);
+    expect(host.getAttribute("aria-expanded")).toBeNull();
+    expect(host.getAttribute("aria-controls")).toBeNull();
+    expect(host.getAttribute("aria-haspopup")).toBeNull();
 
     const events = wrapper.findComponent(ItemHoverCardLayer).emitted("openChange");
     expect(events?.at(-1)).toEqual([false, null]);
@@ -350,17 +411,18 @@ describe("ItemHoverCardLayer", () => {
     wrapper.unmount();
   });
 
-  it("打开后禁用聚焦子元素会关闭面板并把焦点交给下一个子元素", async () => {
-    const wrapper = mount(TwoButtonFixture, { attachTo: document.body });
+  it("宿主容器内的聚焦子元素被禁用会关闭面板并把焦点交给下一个子元素", async () => {
+    const wrapper = mount(ChildHostFixture, { attachTo: document.body });
     await nextTick();
     const [first, second] = Array.from(
-      document.querySelectorAll<HTMLButtonElement>("button"),
+      document.querySelectorAll<HTMLButtonElement>(".first, .second"),
     );
 
     first!.focus();
     first!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     await settle();
     expect(panel()).not.toBeNull();
+    expect(first!.getAttribute("aria-expanded")).toBe("true");
 
     first!.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
@@ -374,7 +436,70 @@ describe("ItemHoverCardLayer", () => {
 
     expect(panel()).toBeNull();
     expect(document.activeElement).toBe(second);
+    expect(first!.getAttribute("aria-expanded")).toBeNull();
+    expect(first!.getAttribute("aria-controls")).toBeNull();
     wrapper.unmount();
+  });
+
+  it("宿主子元素被设为 inert 或 aria-disabled 也会关闭面板", async () => {
+    for (const name of ["inert", "aria-disabled"] as const) {
+      const wrapper = mount(ChildHostFixture, { attachTo: document.body });
+      await nextTick();
+      const first = document.querySelector<HTMLButtonElement>(".first")!;
+      first.focus();
+      first.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      await settle();
+      expect(panel()).not.toBeNull();
+
+      first.setAttribute(name, name === "inert" ? "" : "true");
+      await settle(40);
+
+      expect(panel()).toBeNull();
+      expect(first.getAttribute("aria-expanded")).toBeNull();
+      wrapper.unmount();
+    }
+  });
+
+  it("待开期间子元素被禁用，延迟结束也不会弹出", async () => {
+    const wrapper = mount(ChildHostFixture, {
+      props: { openDelay: 80 },
+      attachTo: document.body,
+    });
+    await nextTick();
+    const first = document.querySelector<HTMLButtonElement>(".first")!;
+
+    pointer(first, "pointerover");
+    await settle(20);
+    first.disabled = true;
+    await settle(100);
+
+    expect(panel()).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("宿主被移出 root 或从文档移除后立即收起", async () => {
+    for (const detach of ["root", "document"] as const) {
+      const wrapper = mount(ChildHostFixture, { attachTo: document.body });
+      await nextTick();
+      /* 只看本次挂载的根，避免上一轮移到 body 的宿主被误取 */
+      const mounted = wrapper.element as HTMLElement;
+      const host = mounted.querySelector<HTMLElement>(
+        '[data-item-tooltip-id="prism"]',
+      )!;
+      const first = mounted.querySelector<HTMLButtonElement>(".first")!;
+      first.focus();
+      first.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      await settle();
+      expect(panel()).not.toBeNull();
+
+      if (detach === "root") document.body.appendChild(host);
+      else host.remove();
+      await settle(40);
+
+      expect(panel()).toBeNull();
+      host.remove();
+      wrapper.unmount();
+    }
   });
 
   it("切到新宿主时立即恢复旧宿主 ARIA，新宿主打开后再写", async () => {
@@ -422,13 +547,67 @@ describe("ItemHoverCardLayer", () => {
 
     const card = panel()!;
     expect(card.classList.contains("ef-item-hover-panel")).toBe(true);
+    expect(card.classList.contains("ef-item-hover-content")).toBe(true);
     expect(card.classList.contains("custom-panel")).toBe(true);
 
-    const positioner = document.querySelector<HTMLElement>(
+    /* 宽度写在实际定位容器上；style 不再重复落到面板 */
+    const positioner = card.closest<HTMLElement>(
       ".ef-item-hover-positioner",
     )!;
-    expect(positioner.classList.contains("ef-item-hover-content")).toBe(true);
+    expect(positioner).not.toBe(card);
     expect(positioner.style.width).toBe("200px");
+    expect(card.style.width).toBe("");
+    wrapper.unmount();
+  });
+
+  it("面板与参考 Popup 同层带 data-state / data-side / data-item-tooltip-panel", async () => {
+    const wrapper = mount(Fixture, { attachTo: document.body });
+    await nextTick();
+    const host = document.querySelector<HTMLButtonElement>("button")!;
+    host.focus();
+    host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await settle();
+
+    const card = panel()!;
+    expect(card.hasAttribute("data-item-tooltip-panel")).toBe(true);
+    expect(card.dataset.state).toBe("open");
+    expect(card.dataset.side).toBe("right");
+    expect(card.dataset.align).toBe("start");
+    wrapper.unmount();
+  });
+
+  it("点击/触摸面板外部立即关闭，不等 closeDelay", async () => {
+    const wrapper = mount(Fixture, {
+      props: { openDelay: 0, closeDelay: 500 },
+      attachTo: document.body,
+    });
+    await nextTick();
+    const host = document.querySelector<HTMLButtonElement>("button")!;
+    host.focus();
+    host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await settle();
+    expect(panel()).not.toBeNull();
+
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await settle();
+
+    expect(panel()).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("resize 会关闭面板", async () => {
+    const wrapper = mount(Fixture, { attachTo: document.body });
+    await nextTick();
+    const host = document.querySelector<HTMLButtonElement>("button")!;
+    host.focus();
+    host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await settle();
+    expect(panel()).not.toBeNull();
+
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+
+    expect(panel()).toBeNull();
     wrapper.unmount();
   });
 
@@ -564,6 +743,28 @@ describe("ItemHoverCardLayer", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(host.getAttribute("aria-expanded")).toBeNull();
     expect(panel()?.getAttribute("aria-label")).toBe("刷新后的物品");
+    wrapper.unmount();
+  });
+
+  it("resolveItem 函数引用不变时，缓存内容变化也会刷新面板", async () => {
+    const wrapper = mount(StableResolveFixture, { attachTo: document.body });
+    await nextTick();
+    const host = document.querySelector<HTMLButtonElement>(
+      '[data-item-tooltip-id="prism"]',
+    )!;
+    host.focus();
+    host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await settle();
+    expect(panel()?.querySelector('[data-rarity="2"]')).not.toBeNull();
+
+    (wrapper.vm as unknown as { bump: () => void }).bump();
+    /* 触发一次被观察的 DOM 变更，让监听层重新解析同一宿主 */
+    const probe = document.createElement("span");
+    probe.setAttribute("inert", "");
+    document.body.appendChild(probe);
+    await settle();
+
+    expect(panel()?.querySelector('[data-rarity="5"]')).not.toBeNull();
     wrapper.unmount();
   });
 

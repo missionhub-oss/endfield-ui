@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /*
- * ResourceChip 演示：尺寸、有无图标、字符图标、空槽、读屏说明。
+ * ResourceChip 演示：尺寸、有无图标、字符图标、空槽、读屏说明，
+ * 以及使用方 class 覆盖默认尺寸与配色。
  * 资源图标由使用方提供；这里用原创的几何占位与字符。
  */
 import ResourceChip from "./ResourceChip.vue";
@@ -71,6 +72,22 @@ const resources = [
     </section>
 
     <section>
+      <h3>使用方覆盖尺寸与配色</h3>
+      <div class="row">
+        <ResourceChip class="hero" label="燃料 1,280">1,280</ResourceChip>
+        <ResourceChip class="hero" label="补给箱 7">
+          <template #icon>
+            <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M3 5h10v8H3zM3 5l2-2h6l2 2" />
+            </svg>
+          </template>
+          7
+        </ResourceChip>
+      </div>
+      <p class="note">// class 直接改高度、底色与字号，和参考的 className 合并顺序一致</p>
+    </section>
+
+    <section>
       <h3>小号</h3>
       <div class="row">
         <ResourceChip
@@ -103,4 +120,16 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+/* 演示使用方 class：0 特异性让 h-8 / bg / text 这类覆盖真的生效 */
+.hero {
+  height: 2rem;
+  background: var(--ef-surface-inverse);
+  color: var(--ef-ink-inverse);
+  font-size: var(--ef-text-base);
+}
+.note {
+  font-family: var(--ef-font-tech);
+  font-size: var(--ef-text-xs);
+  color: var(--ef-ink-secondary);
+}
 </style>

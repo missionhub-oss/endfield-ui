@@ -127,7 +127,8 @@ provide(ACCORDION_CONTEXT, {
 .ef-accordion {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--ef-line);
+  /* 放进 Panel 时用 --ef-accordion-border-top: 0 去掉顶线，不靠同特异性覆盖 */
+  border-top: var(--ef-accordion-border-top, 1px solid var(--ef-line));
   color: var(--ef-ink);
 }
 </style>

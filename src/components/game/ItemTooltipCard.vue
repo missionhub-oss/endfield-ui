@@ -2,10 +2,15 @@
 /*
  * ItemTooltipCard 的公开类型。
  *
+ * 用法：
+ *   <ItemTooltipCard :item="item" />
+ *   <ItemTooltipCard :item="item" :render-link="renderLink" />
+ *   <ItemTooltipCard :item="item" class-name="my-card" />
+ *
  * ItemTooltipItem 是“物品详情数据”，不是组件：图标层、文案、获取途径都在里面。
  * 与 ItemIcon 的图层字段兼容，所以详情卡可以直接把物品对象交给 ItemIcon。
  */
-import type { Component, VNode, VNodeChild } from "vue";
+import type { Component, StyleValue, VNode, VNodeChild } from "vue";
 import type { ItemIconLayers } from "./ItemIcon.vue";
 
 export interface ItemTooltipObtainWay {
@@ -34,24 +39,36 @@ export interface ItemTooltipLinkProps {
   className: string;
   /** 详情入口的可访问名称；获取途径行不传。 */
   "aria-label"?: string;
-  /** 链接内容（图标与文字），由渲染器决定包在哪一层。 */
-  children: () => VNode[];
+  /** 链接内容（图标与文字），是节点而不是工厂，和参考的 ReactNode 一致。 */
+  children: VNode[];
 }
 
 export type ItemTooltipLinkRenderer = (
   props: ItemTooltipLinkProps,
 ) => VNodeChild;
 
-export interface ItemTooltipCardProps {
+/** 运行时 props：只放组件自己的字段，Vue 编译期会据此生成运行时声明。 */
+export interface ItemTooltipOwnProps {
   item: ItemTooltipItem;
   fontFamily?: string;
   /** 获取途径分节标题，默认“获取途径”。 */
   obtainLabel?: string;
-  /** 换成路由库的链接组件，只会收到 href/class/aria-label。 */
+  /**
+   * 换成链接组件，只收到 href / class / aria-label。
+   * RouterLink 这类要 to 的组件用 renderLink 映射，或传一个接收 href 的适配组件。
+   */
   linkAs?: string | Component;
   /** 比 linkAs 更自由：可把 href 映射成 to，并补 target/rel/onClick。 */
   renderLink?: ItemTooltipLinkRenderer;
+  /** 追加到卡片根节点的类名；Vue 里也可以直接用 class。 */
+  className?: string;
 }
+
+/** 公开 props：style 交给 Vue 的 attr 透传，与根上的字体样式合并。 */
+export type ItemTooltipCardProps = ItemTooltipOwnProps & {
+  /** 追加到卡片根节点的内联样式；Vue 里也可以直接用 style。 */
+  style?: StyleValue;
+};
 </script>
 
 <script setup lang="ts">
@@ -62,6 +79,7 @@ export interface ItemTooltipCardProps {
  *   <ItemTooltipCard :item="item" />
  *   <ItemTooltipCard :item="item" obtain-label="来源" />
  *   <ItemTooltipCard :item="item" :render-link="renderLink" />
+ *   <ItemTooltipCard :item="item" class-name="my-card" style="width: 320px" />
  *
  * 结构：稀有度标题带 → 深灰主图区（分类、装饰线、分层图标、彩色条、说明）
  *       → 获取途径列表。没有获取信息时整节不出现。
@@ -72,23 +90,22 @@ export interface ItemTooltipCardProps {
  *   #obtain-fallback   获取途径没有图标时的回退（作用域：way）
  *   #image             透传给 ItemIcon
  *
+ * 链接：linkAs 只收 href / class / aria-label，接收 href 的链接组件可直接用；
+ * RouterLink 这类只认 to 的组件请用 renderLink 映射，或包一层接收 href 的适配组件。
+ * renderLink 的 children 是已渲染的节点数组，对应参考的 ReactNode。
+ *
  * 纹理：默认是原创占位；使用方可用 --ef-game-item-tooltip-header /
  * --ef-game-item-tooltip-detail / --ef-game-item-tooltip-link-icon 换成自己的图。
- * 在任意祖先写 data-ef-game-images="off" 会关掉图片，退回代码画的纹理和箭头。
+ * 在任意祖先或卡片自身写 data-ef-game-images="off" 会关掉图片，退回代码画的纹理和箭头。
  */
 import { computed, h, useSlots, type FunctionalComponent } from "vue";
-import ItemIcon from "./ItemIcon.vue";
+import ItemIcon, { pickItemIconLayers } from "./ItemIcon.vue";
 
-const props = withDefaults(
-  defineProps<{
-    item: ItemTooltipItem;
-    fontFamily?: string;
-    obtainLabel?: string;
-    linkAs?: string | Component;
-    renderLink?: ItemTooltipLinkRenderer;
-  }>(),
-  { obtainLabel: "获取途径", linkAs: "a" },
-);
+/* 运行时只注册自有字段；className 也在这里，style 走 $attrs，与 ItemCard 一致 */
+const props = withDefaults(defineProps<ItemTooltipOwnProps>(), {
+  obtainLabel: "获取途径",
+  linkAs: "a",
+});
 
 interface LinkWrapperProps {
   href: string;
@@ -106,7 +123,7 @@ const LinkWrapper: FunctionalComponent<LinkWrapperProps> = (
   linkProps,
   { slots },
 ) => {
-  const children = () => slots.default?.() ?? [];
+  const children = slots.default?.() ?? [];
 
   if (linkProps.renderLink) {
     return linkProps.renderLink({
@@ -122,11 +139,9 @@ const LinkWrapper: FunctionalComponent<LinkWrapperProps> = (
     class: linkProps.className,
     "aria-label": linkProps.ariaLabel,
   };
-  const linkSlots = { default: children };
+  const linkSlots = { default: () => children };
 
-  return typeof linkProps.linkAs === "string"
-    ? h(linkProps.linkAs, linkAttributes, linkSlots)
-    : h(linkProps.linkAs, linkAttributes, linkSlots);
+  return h(linkProps.linkAs, linkAttributes, linkSlots);
 };
 
 LinkWrapper.props = [
@@ -143,22 +158,40 @@ const rarity = computed(() =>
     : 1,
 );
 
-/* 详情卡不画底板和角标：主图区只要主体、覆盖和瓶内内容 */
+/*
+ * 详情卡不画底板和角标：主图区只要主体、覆盖和瓶内内容。
+ * 先过 pickItemIconLayers 把脏数据里的非字符串层归一成空串，
+ * 否则 ItemIcon 对 iconUrl 调 trim 会直接抛错。
+ */
 const layers = computed(() => ({
-  ...props.item,
+  ...pickItemIconLayers(props.item),
   iconBgUrl: "",
   iconMarkUrl: "",
 }));
 
 const obtainWays = computed(() => props.item.obtainWays ?? []);
 const slots = useSlots();
-const hasImageSlot = computed(() => Boolean(slots.image));
+
+/*
+ * 插槽对象不是响应式的；必须在渲染时读，动态增删 #image 才会跟着更新。
+ * ItemIcon 只认显式 image-slot，这里晚一拍会留下空图或陈旧适配器。
+ */
+function hasImageSlot() {
+  return Boolean(slots.image);
+}
+
 const hasText = computed(
   () => Boolean(props.item.usage || props.item.description),
 );
 const hasObtain = computed(
   () => obtainWays.value.length > 0 || Boolean(props.item.noObtainWayHint),
 );
+
+/* 只追加 className；style 与 fontFamily 由模板上的 style 绑定合并 */
+const rootClass = computed(() => [
+  "ef-item-tooltip-card",
+  props.className,
+]);
 
 const rootStyle = computed(() =>
   props.fontFamily ? { fontFamily: props.fontFamily } : undefined,
@@ -185,6 +218,11 @@ function obtainRowProps(way: ItemTooltipObtainWay) {
     : { class: "ef-item-tooltip-card__obtain-row" };
 }
 
+/* 获取图标同样收窄成字符串：脏数据里的数字/对象不能让 ItemIcon 抛错 */
+function obtainIconLayers(way: ItemTooltipObtainWay) {
+  return { iconUrl: typeof way.iconUrl === "string" ? way.iconUrl : "" };
+}
+
 /* 重复 id 也能各自渲染；索引只用于兜底 key */
 function wayKey(way: { id?: string }, index: number) {
   return `${way.id ?? "way"}-${index}`;
@@ -193,7 +231,7 @@ function wayKey(way: { id?: string }, index: number) {
 
 <template>
   <article
-    class="ef-item-tooltip-card"
+    :class="rootClass"
     :style="rootStyle"
     :data-rarity="rarity"
   >
@@ -235,9 +273,9 @@ function wayKey(way: { id?: string }, index: number) {
           :alt="item.name"
           loading="eager"
           class="ef-item-tooltip-card__icon"
-          :image-slot="hasImageSlot"
+          :image-slot="hasImageSlot()"
         >
-          <template #image="image">
+          <template v-if="hasImageSlot()" #image="image">
             <slot name="image" v-bind="image" />
           </template>
         </ItemIcon>
@@ -272,11 +310,11 @@ function wayKey(way: { id?: string }, index: number) {
             v-bind="obtainRowProps(way)"
           >
             <ItemIcon
-              :layers="{ iconUrl: way.iconUrl ?? '' }"
+              :layers="obtainIconLayers(way)"
               alt=""
               loading="eager"
               class="ef-item-tooltip-card__obtain-icon"
-              :image-slot="hasImageSlot"
+              :image-slot="hasImageSlot()"
             >
               <template #fallback>
                 <slot name="obtain-fallback" :way="way">
@@ -297,7 +335,7 @@ function wayKey(way: { id?: string }, index: number) {
                   </svg>
                 </slot>
               </template>
-              <template #image="image">
+              <template v-if="hasImageSlot()" #image="image">
                 <slot name="image" v-bind="image" />
               </template>
             </ItemIcon>
@@ -341,8 +379,12 @@ function wayKey(way: { id?: string }, index: number) {
 /* 没有官方素材时用的原创链接图标占位 */
 $link-icon-placeholder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.5 13.5 8.2 15.8a3.5 3.5 0 0 1-4.95-4.95l2.3-2.3'/%3E%3Cpath d='M13.5 10.5l2.3-2.3a3.5 3.5 0 0 1 4.95 4.95l-2.3 2.3'/%3E%3Cpath d='m9 15 6-6'/%3E%3C/svg%3E");
 
-/* 正文底图占位：64×252，上透明、下纸灰，按参考的九宫格切片 */
-$detail-texture-placeholder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='252' viewBox='0 0 64 252'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23cdcdcb' stop-opacity='0'/%3E%3Cstop offset='0.880952' stop-color='%23cdcdcb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='252' fill='url(%23g)'/%3E%3C/svg%3E");
+/*
+ * 正文底图占位：64×252，上透明、下纸灰，按参考的九宫格切片。
+ * 采样点取参考 detail.png 的 alpha 曲线（0/30/60/90/120/150/180/210/222），
+ * 底色用 #d3d3d3：经 brightness(1.1) 后约 #e8e8e8，和参考纸底一致。
+ */
+$detail-texture-placeholder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='252' viewBox='0 0 64 252'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23d3d3d3' stop-opacity='0'/%3E%3Cstop offset='0.119' stop-color='%23d3d3d3' stop-opacity='0.039'/%3E%3Cstop offset='0.238' stop-color='%23d3d3d3' stop-opacity='0.161'/%3E%3Cstop offset='0.357' stop-color='%23d3d3d3' stop-opacity='0.357'/%3E%3Cstop offset='0.476' stop-color='%23d3d3d3' stop-opacity='0.604'/%3E%3Cstop offset='0.595' stop-color='%23d3d3d3' stop-opacity='0.843'/%3E%3Cstop offset='0.714' stop-color='%23d3d3d3' stop-opacity='0.957'/%3E%3Cstop offset='0.833' stop-color='%23d3d3d3'/%3E%3Cstop offset='1' stop-color='%23d3d3d3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='252' fill='url(%23g)'/%3E%3C/svg%3E");
 
 /*
  * 固定游戏灰：所有颜色都在根上声明成变量，主题切换不参与。
@@ -367,6 +409,11 @@ $detail-texture-placeholder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3
   border-radius: 2px;
   background: var(--ef-game-item-tooltip-card-bg);
   color: var(--ef-game-item-tooltip-ink);
+  /*
+   * 游戏皮肤字体：先尝试 HarmonyOS，再回落到全库 sans 令牌。
+   * 参考的最终 fallback 是 generic sans-serif；这里保留库字体约定，
+   * 差异仅在未安装 HarmonyOS 时的中间 fallback，属全库字体策略。
+   */
   font-family: "HarmonyOS Sans SC", "HarmonyOS Sans", var(--ef-font-sans);
   font-weight: 500;
   font-synthesis: none;

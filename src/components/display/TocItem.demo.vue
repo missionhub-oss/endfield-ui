@@ -72,6 +72,19 @@ const blockedRoute = ref(0);
     </section>
 
     <section>
+      <h3>RTL：三级缩进仍贴着左侧引线</h3>
+      <!-- 参考的 pl-4/7/10 是物理左内边距，引线也在左边；RTL 下两者不能脱开 -->
+      <ul class="list list--rtl" dir="rtl">
+        <TocItem href="#toc-item-a">一级</TocItem>
+        <TocItem href="#toc-item-b" :level="2">二级</TocItem>
+        <TocItem href="#toc-item-c" :level="3">三级</TocItem>
+      </ul>
+      <p class="note">
+        参考的缩进是物理左内边距：RTL 下文字从右往左排，粗条和留白仍锁在左侧。
+      </p>
+    </section>
+
+    <section>
       <h3>放在 Toc 里：层级、当前项和粗条</h3>
       <div class="split">
         <div
@@ -156,10 +169,13 @@ p { color: var(--ef-ink-secondary); }
   inline-size: 14rem;
   margin: 0;
   padding: 0;
-  border-inline-start: 1px solid var(--ef-line);
+  /* 引线用物理左边：和 TocItem 的三级缩进、当前粗条同一侧 */
+  border-left: 1px solid var(--ef-line);
   list-style: none;
 }
 .list--narrow { inline-size: 5rem; }
+/* RTL 演示：缩进从左边退，文字方向仍是从右往左 */
+.list--rtl { text-align: right; }
 .note {
   max-inline-size: 28rem;
   font-size: var(--ef-text-xs);

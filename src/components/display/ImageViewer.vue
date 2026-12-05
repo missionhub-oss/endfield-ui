@@ -17,6 +17,8 @@ export type ImageViewerContext = {
   items: Ref<ImageViewerItemHandle[]>;
   viewLabel: Readonly<Ref<string>>;
   ratio: Readonly<Ref<ImageViewerRatio>>;
+  /** 本帧默认插槽里的张数；SSR / 无 JS 首屏还没登记完时用它报“共 N 张”。 */
+  renderedCount: () => number;
   open: (position: number) => void;
   register: (item: ImageViewerItemHandle) => () => void;
 };
@@ -45,12 +47,17 @@ export const imageViewerKey: InjectionKey<ImageViewerContext> =
  */
 import {
   computed,
+  Fragment,
   nextTick,
   onBeforeUnmount,
   onMounted,
   provide,
   ref,
+  Text,
+  Comment,
+  useSlots,
   watch,
+  type VNode,
 } from "vue";
 import {
   DialogClose,
@@ -121,6 +128,28 @@ const label = computed(
 
 /* 缩略图在 setup 时登记自己；大图层据此知道一共有几张、每张的标题和内容 */
 const items = ref<ImageViewerItemHandle[]>([]);
+const slots = useSlots();
+
+/*
+ * 本帧默认插槽里的张数：SSR / 无 JS 首屏还没登记完时用它报“共 N 张”。
+ * 空白文本、注释和 v-if/v-for 产生的 Fragment 都不是一张，先拆平。
+ */
+function flattenItems(nodes: VNode[]): VNode[] {
+  const result: VNode[] = [];
+  for (const node of nodes) {
+    if (node.type === Comment || node.type === Text) continue;
+    if (node.type === Fragment && Array.isArray(node.children)) {
+      result.push(...flattenItems(node.children as VNode[]));
+      continue;
+    }
+    result.push(node);
+  }
+  return result;
+}
+
+function renderedCount(): number {
+  return flattenItems(slots.default?.() ?? []).length;
+}
 
 function register(item: ImageViewerItemHandle) {
   items.value.push(item);
@@ -187,6 +216,7 @@ provide(imageViewerKey, {
   items,
   viewLabel: computed(() => props.viewLabel),
   ratio: computed(() => props.ratio),
+  renderedCount,
   open: openAt,
   register,
 });

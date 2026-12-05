@@ -75,25 +75,25 @@
   animation: ef-overlay-fade-out var(--ef-duration-fast) var(--ef-ease-standard) both;
 }
 
-/* Select / Combobox 的面板按自身节奏：300ms 淡入并落位，退场缩回触发处 */
+/* Select / Combobox 的面板也用菜单节奏：淡入 200ms、位移 300ms，退场只淡出。
+ * 参考 menuPanel 只有透明度参与退场，不往回缩。 */
 .ef-select__panel[data-state="open"],
 .ef-combobox__panel[data-state="open"] {
+  /* 与菜单一致：淡入 200ms / 位移 300ms，和左上黄条同一拍 */
   animation:
-    ef-overlay-fade-in var(--ef-duration-base) var(--ef-ease-exit),
+    ef-overlay-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
     ef-overlay-shift-in var(--ef-duration-base) var(--ef-ease-exit);
 }
 
+/* 退场只淡出，不缩回触发处（参考 menuPanel 的 data-ending-style） */
 .ef-select__panel[data-state="closed"],
 .ef-combobox__panel[data-state="closed"] {
-  animation: ef-overlay-fade-shift-out var(--ef-duration-fast) var(--ef-ease-standard) both;
+  animation: ef-overlay-fade-out var(--ef-duration-fast) var(--ef-ease-standard) both;
 }
 
-/* Combobox 在演示/窄容器里拿不到锚点宽度变量，给一个可读的最小宽度 */
+/* 窄容器里面板不比触发器宽，也不再被抬到 20rem */
 .ef-combobox__panel {
-  min-width: max(
-    var(--reka-popper-anchor-width, 0px),
-    min(20rem, var(--reka-popper-available-width, 20rem))
-  );
+  min-width: var(--reka-popper-anchor-width, 10rem);
 }
 
 .ef-menu {
@@ -132,14 +132,7 @@
   );
 }
 
-.ef-select__panel[data-state="closed"]::before,
-.ef-combobox__panel[data-state="closed"]::before,
-.ef-menu[data-state="closed"]::before,
-.ef-popover[data-state="closed"]::before,
-.ef-hover-card[data-state="closed"]::before {
-  scale: 0 1;
-  animation: none;
-}
+/* 关闭时黄条跟着面板一起淡出，不单独收回（参考只有打开起点缩放到 0） */
 
 .ef-select__viewport,
 .ef-combobox__viewport {
@@ -214,13 +207,6 @@
   }
 }
 
-@keyframes ef-overlay-fade-shift-out {
-  to {
-    opacity: 0;
-    translate: var(--overlay-shift-x, 0) var(--overlay-shift-y, 0);
-  }
-}
-
 @keyframes ef-overlay-bar-in {
   from { scale: 0 1; }
   to { scale: 1 1; }
@@ -240,7 +226,8 @@
   .ef-menu::before,
   .ef-popover::before,
   .ef-hover-card::before {
-    background: ButtonText;
+    /* 参考 forced-colors:before:hidden：高对比下不画黄条 */
+    display: none;
   }
 }
 

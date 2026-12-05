@@ -1,4 +1,6 @@
 <script lang="ts">
+import type { HTMLAttributes } from "vue";
+
 /* 公开类型：选项结构与组件属性。 */
 export type RoundedToggleOption = {
   value: string;
@@ -10,7 +12,8 @@ export type RoundedToggleOption = {
   "aria-label"?: string;
 };
 
-export type RoundedToggleProps = {
+/* 组件自己的 props；运行时只声明这些，其余原生属性继续走 attrs。 */
+type RoundedToggleOwnProps = {
   options: readonly RoundedToggleOption[];
   modelValue?: string | null;
   defaultValue?: string | null;
@@ -24,6 +27,15 @@ export type RoundedToggleProps = {
   required?: boolean;
   disabled?: boolean;
 };
+
+/*
+ * 公开类型：连同原生 <div> 的属性一起接受，id / style / aria-* / 事件都有补全。
+ * data-* 不在 Vue 的 HTMLAttributes 里，单独补一个模板字符串索引。
+ */
+export type RoundedToggleProps = RoundedToggleOwnProps &
+  Omit<HTMLAttributes, "defaultValue" | "onChange"> & {
+    [key: `data-${string}`]: unknown;
+  };
 </script>
 
 <script setup lang="ts">
@@ -49,15 +61,23 @@ export type RoundedToggleProps = {
  * 传 name / form 时由隐藏的原生 radio 负责表单提交与必填校验。
  * 选中片是单独的圆角块，切换时按设计规范的弹簧走 650ms。
  */
-import { computed, ref, type ComponentPublicInstance } from "vue";
+import { computed, ref, useAttrs, type ComponentPublicInstance } from "vue";
 import { useControllableState } from "../../composables/useControllableState";
 import { useFieldContext } from "../../composables/useField";
 import { useSpringHighlight } from "./useSpringHighlight";
 import { roundedGroupTarget } from "./roundedGroupKeyboard";
 
-const props = withDefaults(defineProps<RoundedToggleProps>(), {
+defineOptions({ inheritAttrs: false });
+
+/* Boolean prop 的 default 必须显式写成 undefined：否则 Vue 会把未传当成 false，
+   `??` 永远短路，Field 的 disabled / required 就传不进来。 */
+const props = withDefaults(defineProps<RoundedToggleOwnProps>(), {
   defaultValue: null,
+  required: undefined,
+  disabled: undefined,
 });
+
+const attrs = useAttrs();
 
 /* Field 里没显式传值就继承；显式 false 也要能压过 Field 的 true */
 const fieldRef = useFieldContext();
@@ -68,9 +88,38 @@ const isDisabled = computed(
 const isRequired = computed(
   () => props.required ?? field.value?.required ?? false,
 );
-const labelledBy = computed(() =>
-  field.value && !field.value.group ? field.value.labelId : undefined,
+const labelledBy = computed(() => {
+  const external = attrs["aria-labelledby"];
+  if (typeof external === "string" && external) return external;
+  return field.value && !field.value.group ? field.value.labelId : undefined;
+});
+const accessibleLabel = computed(() => {
+  const external = attrs["aria-label"];
+  return (
+    (typeof external === "string" ? external : undefined) ??
+    props.ariaLabel ??
+    props.label
+  );
+});
+const nativeInvalid = computed(() => {
+  const raw = attrs["aria-invalid"];
+  if (raw === "" || raw === "true" || raw === true) return true;
+  if (raw === "false" || raw === false) return false;
+  return undefined;
+});
+const isInvalid = computed(
+  () => Boolean(field.value?.invalid) || nativeInvalid.value === true,
 );
+const describedBy = computed(() => {
+  const external = attrs["aria-describedby"];
+  if (typeof external === "string" && external) return external;
+  return field.value?.describedBy;
+});
+const ariaRequired = computed(() => {
+  if (isRequired.value) return true;
+  const raw = attrs["aria-required"];
+  return raw === "" || raw === "true" || raw === true ? true : undefined;
+});
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
@@ -133,7 +182,34 @@ function selectAt(index: number, focus = false) {
   if (focus) buttons.value[index]?.focus();
 }
 
-function onKeydown(event: KeyboardEvent, index: number) {
+/*
+ * 参考实现先跑使用方的 onKeyDown，再用 defaultPrevented 决定要不要兜边界。
+ * 所以键盘处理放在组根上：事件从按钮冒泡上来时，外部 handler 已经先跑过。
+ */
+function onRootKeydown(event: KeyboardEvent) {
+  const external = attrs.onKeydown as
+    | ((event: KeyboardEvent) => void)
+    | ((event: KeyboardEvent) => void)[]
+    | undefined;
+  if (Array.isArray(external)) external.forEach((handler) => handler(event));
+  else external?.(event);
+
+  if (event.defaultPrevented) return;
+
+  /* 事件可能从选项里的插槽节点冒上来，先找回所在的按钮 */
+  const target =
+    event.target instanceof Element
+      ? event.target.closest("[data-rounded-option]")
+      : null;
+  const index = buttons.value.findIndex((button) => button === target);
+  if (index < 0) return;
+
+  /* 参考只允许 Space / 点击激活，Enter 不改变选中值 */
+  if (event.key === "Enter") {
+    event.preventDefault();
+    return;
+  }
+
   const next = roundedGroupTarget(
     event,
     index,
@@ -142,19 +218,33 @@ function onKeydown(event: KeyboardEvent, index: number) {
   );
   if (next !== null) selectAt(next, true);
 }
+
+/* 原生校验把焦点放到隐藏 radio 上时，转回对应的可见按钮 */
+function focusOption(index: number) {
+  buttons.value[index]?.focus();
+}
+
+/* 去掉 keydown，避免根节点合并监听后和手动调用重一遍 */
+const rootAttrs = computed(() => {
+  const { onKeydown: _onKeydown, ...rest } = attrs;
+  return rest;
+});
 </script>
 
 <template>
   <div
+    v-bind="rootAttrs"
     class="ef-rounded-toggle"
     role="radiogroup"
-    :aria-label="ariaLabel ?? label"
+    :aria-label="accessibleLabel"
     :aria-labelledby="labelledBy"
-    :aria-describedby="field?.describedBy"
-    :aria-invalid="field?.invalid || undefined"
-    :aria-required="isRequired || undefined"
+    :aria-describedby="describedBy"
+    :aria-invalid="isInvalid || undefined"
+    :aria-required="ariaRequired || undefined"
     :aria-disabled="isDisabled || undefined"
     :data-disabled="isDisabled ? '' : undefined"
+    :data-required="isRequired ? '' : undefined"
+    @keydown="onRootKeydown"
   >
     <span
       ref="highlight"
@@ -177,8 +267,10 @@ function onKeydown(event: KeyboardEvent, index: number) {
       :aria-checked="current === option.value"
       :aria-label="option['aria-label']"
       :data-checked="current === option.value ? '' : undefined"
+      :data-unchecked="current === option.value ? undefined : ''"
+      :data-disabled="isDisabled || option.disabled ? '' : undefined"
+      :data-required="isRequired ? '' : undefined"
       @click="selectAt(index)"
-      @keydown="onKeydown($event, index)"
     >
       <span
         v-if="option.icon"
@@ -202,23 +294,27 @@ function onKeydown(event: KeyboardEvent, index: number) {
       </span>
     </button>
 
-    <!-- 原生 radio 只负责表单值、必填校验和 form 关联；键盘与可见状态走上面的按钮 -->
-    <template v-if="name">
-      <input
-        v-for="option in options"
-        :key="`input-${option.value}`"
-        class="ef-rounded-toggle__input"
-        type="radio"
-        :name="name"
-        :form="form || undefined"
-        :value="option.value"
-        :checked="current === option.value"
-        :disabled="isDisabled || option.disabled"
-        :required="isRequired"
-        tabindex="-1"
-        aria-hidden="true"
-      />
-    </template>
+    <!--
+      原生 radio 只负责表单值、必填校验和 form 关联；键盘与可见状态走上面的按钮。
+      不带 name 时也渲染，保持参考实现的 DOM；但无名的 radio 在浏览器里各自成组，
+      挂 required 会要求每一项都选中，所以原生 required 只在有 name 时出现，
+      没有 name 的必填语义由组根的 aria-required 承担。
+    -->
+    <input
+      v-for="(option, index) in options"
+      :key="`input-${option.value}`"
+      class="ef-rounded-toggle__input"
+      type="radio"
+      :name="name"
+      :form="form || undefined"
+      :value="option.value"
+      :checked="current === option.value"
+      :disabled="isDisabled || option.disabled"
+      :required="isRequired && Boolean(name)"
+      tabindex="-1"
+      aria-hidden="true"
+      @focus="focusOption(index)"
+    />
   </div>
 </template>
 
@@ -288,7 +384,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
 
 .ef-rounded-toggle__option:focus-visible {
   z-index: 3;
-  outline: 2px solid var(--ef-game-focus);
+  outline: 2px solid var(--ef-focus, var(--ef-game-focus));
   outline-offset: 2px;
 }
 

@@ -1,6 +1,13 @@
 <script lang="ts">
 /*
- * Combobox 的公开类型。
+ * Combobox：能打字的下拉。选项多到要找时用它；只有几项时用 Select。
+ * 值只能是选项里有的——它不是“带建议的输入框”。
+ *
+ * 用法：
+ *   <Combobox v-model="station" :items="stations" placeholder="输入站名或编号" />
+ *   <Field label="站点"><Combobox v-model="station" :items="stations" /></Field>
+ *   <Combobox v-model="picked" multiple :items="stationGroups" />
+ *   <Combobox :items="results" :filter="false" :loading="pending" @input-value-change="search" />
  *
  * 选项的值是字符串；label 既是显示文字，也是本地检索的对象。
  * keywords 只参与检索，不显示：编号、缩写、旧称放这里。
@@ -41,7 +48,11 @@ type ComboboxBaseProps = {
   required?: boolean;
   open?: boolean;
   defaultOpen?: boolean;
-  id?: string;
+  /**
+   * 里面 <input> 的 id。不要叫 `id`：自定义元素上 `id` 是原生属性，
+   * Vue 会警告 prop 冲突，宿主和内部 input 还会共用一个 id。
+   */
+  inputId?: string;
 };
 
 export type ComboboxSingleProps = ComboboxBaseProps & {
@@ -76,7 +87,7 @@ export type ComboboxProps = ComboboxSingleProps | ComboboxMultipleProps;
  *
  * 搜索、焦点、键盘、定位、typeahead 都交给 reka-ui 的 Combobox。
  */
-import { computed, nextTick, onMounted, ref, useAttrs, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, watch } from "vue";
 import {
   ComboboxAnchor,
   ComboboxCancel,
@@ -121,7 +132,7 @@ const props = withDefaults(
     modelValue?: string | string[] | null;
     defaultValue?: string | string[] | null;
     removeLabel?: (label: string) => string;
-    id?: string;
+    inputId?: string;
   }>(),
   {
     variant: "sunken",
@@ -149,12 +160,27 @@ const emit = defineEmits<{
 }>();
 
 const attrs = useAttrs();
+
+/*
+ * 用 getter 把当前 props / attrs 交给 useFieldControl：它内部的 computed
+ * 每次求值都会重新读这些 getter，disabled / invalid 等直接传的值挂载后才会跟着变。
+ */
 const control = useFieldControl({
-  id: props.id,
-  disabled: props.disabled,
-  required: props.required,
-  invalid: props.invalid,
-  describedBy: attrs["aria-describedby"] as string | undefined,
+  get id() {
+    return props.inputId;
+  },
+  get disabled() {
+    return props.disabled;
+  },
+  get required() {
+    return props.required;
+  },
+  get invalid() {
+    return props.invalid;
+  },
+  get describedBy() {
+    return attrs["aria-describedby"] as string | undefined;
+  },
 });
 
 const [model, setModel] = useControllableState<string | string[] | null>({
@@ -295,15 +321,10 @@ function onModelUpdate(
     setModel(list.map((option) => option.value));
     // 打了字才关：没打字直接勾选时面板继续开着，方便连着选
     if (typed) {
-      const input = boxRef.value?.querySelector<HTMLInputElement>(
-        "input[role='combobox']",
-      );
-      if (input) {
-        // 让 Reka 也把输入框的检索词清掉，否则下一批选项还按旧字筛
-        input.value = "";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      }
+      // 让 Reka 也把输入框的检索词清掉，否则下一批选项还按旧字筛
+      resetInputText();
       searchText.value = "";
+      emit("input-value-change", "");
       setOpen(false);
     }
     return;
@@ -311,21 +332,65 @@ function onModelUpdate(
   if (next && !Array.isArray(next)) {
     remember(next);
     setModel(next.value);
+    // 输入框回填选项文字，和参考一样也通知一次
+    emit("input-value-change", next.label);
     return;
   }
   searchText.value = "";
   setModel(null);
+  emit("input-value-change", "");
 }
 
 function remove(value: string) {
   setModel(selectedValues.value.filter((item) => item !== value));
 }
 
-/* 清空后立即把本地检索词也清掉，避免输入框残留上一轮显示值 */
+function getInput() {
+  return (
+    boxRef.value?.querySelector<HTMLInputElement>("input[role='combobox']") ??
+    null
+  );
+}
+
+/* 组字期间和程序性清空时，输入事件不能当成用户检索 */
+let composing = false;
+let resettingInput = false;
+
+/*
+ * 把输入框的显示值同步清空：只改 DOM 不够，Reka 内部还存着旧文字，
+ * 下一次渲染会把旧值写回去，必须补一个 input 事件让它自己更新。
+ */
+function resetInputText() {
+  const input = getInput();
+  if (!input) return;
+  resettingInput = true;
+  input.value = "";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  resettingInput = false;
+}
+
+/* 单选把文字删空 = 清掉值；参考的 ComboboxInput 就是这么做的 */
+function clearSingleValue() {
+  if (props.multiple) return;
+  if (model.value === null || model.value === "") return;
+  setModel(null);
+}
+
+/* 清空：检索词、显示值一起清；面板保持打开，焦点回到输入框。
+ * 值交给 Reka 的 Cancel 处理（reset-model-value-on-clear），这里不再写一次，
+ * 否则一次点击会发两次 update:modelValue。 */
 function clearSelection() {
+  if (control.disabled.value) return;
   searchText.value = "";
-  setModel(props.multiple ? [] : null);
-  setOpen(false);
+  emit("input-value-change", "");
+  nextTick(() => {
+    const input = getInput();
+    if (!input) return;
+    // 面板开着时 Reka 不会重放首选项文字，补一次 input 让内部值同步为空；
+    // 关着时不能补，否则会把面板打开
+    if (openState.value) resetInputText();
+    input.focus();
+  });
 }
 
 function chipElements() {
@@ -340,18 +405,38 @@ function focusChip(index: number) {
   target?.focus();
 }
 
-/* 输入框空着时退格删最后一个；光标在最前时 ← 走进小块 */
+/* 方向键按元素的实际书写方向：RTL 下左右对调 */
+function isRtl(element: HTMLElement) {
+  const dir = element.closest<HTMLElement>("[dir]")?.getAttribute("dir");
+  if (dir) return dir.toLowerCase() === "rtl";
+  return getComputedStyle(element).direction === "rtl";
+}
+
+/* 输入框空着时退格删最后一个；光标在最前时按书写方向走进小块 */
 function onInputKeydown(event: KeyboardEvent) {
-  if (control.disabled.value || !props.multiple) return;
-  if (selectedValues.value.length === 0) return;
+  if (control.disabled.value) return;
   const input = event.target as HTMLInputElement;
+  // 面板关着时按 Esc：参考会清掉输入文字和值
+  if (event.key === "Escape" && !openState.value) {
+    if (input.value === "" && !hasSelection.value) return;
+    event.preventDefault();
+    event.stopPropagation();
+    searchText.value = "";
+    setModel(props.multiple ? [] : null);
+    emit("input-value-change", "");
+    input.value = "";
+    return;
+  }
+  if (!props.multiple) return;
+  if (selectedValues.value.length === 0) return;
   if (event.key === "Backspace" && input.value === "") {
     event.preventDefault();
     remove(selectedValues.value[selectedValues.value.length - 1]!);
     return;
   }
+  const previousKey = isRtl(input) ? "ArrowRight" : "ArrowLeft";
   if (
-    event.key === "ArrowLeft" &&
+    event.key === previousKey &&
     (input.selectionStart ?? 0) === 0 &&
     (input.selectionEnd ?? 0) === 0
   ) {
@@ -360,36 +445,60 @@ function onInputKeydown(event: KeyboardEvent) {
   }
 }
 
-/* 小块之间用左右方向键走，退格 / Delete 删掉当前块 */
+/* 小块之间用左右方向键走，退格 / Delete 删掉当前块，其余按键交回输入框 */
 function onChipKeydown(event: KeyboardEvent, index: number) {
   if (control.disabled.value || event.target !== event.currentTarget) return;
+  const chip = event.currentTarget as HTMLElement;
+  const rtl = isRtl(chip);
+  const previousKey = rtl ? "ArrowRight" : "ArrowLeft";
+  const nextKey = rtl ? "ArrowLeft" : "ArrowRight";
   const last = selectedOptions.value.length - 1;
-  if (event.key === "ArrowLeft") {
+  if (event.key === previousKey) {
     event.preventDefault();
     if (index > 0) focusChip(index - 1);
     else focusInput();
     return;
   }
-  if (event.key === "ArrowRight") {
+  if (event.key === nextKey) {
     event.preventDefault();
     if (index < last) focusChip(index + 1);
     else focusInput();
     return;
   }
-  if (event.key !== "Backspace" && event.key !== "Delete") return;
-  event.preventDefault();
-  remove(selectedOptions.value[index]!.value);
-  nextTick(() => {
-    const remaining = chipElements();
-    if (remaining.length === 0) focusInput();
-    else remaining[Math.min(index, remaining.length - 1)]?.focus();
-  });
+  if (event.key === "Backspace" || event.key === "Delete") {
+    event.preventDefault();
+    remove(selectedOptions.value[index]!.value);
+    nextTick(() => {
+      const remaining = chipElements();
+      if (remaining.length === 0) focusInput();
+      else remaining[Math.min(index, remaining.length - 1)]?.focus();
+    });
+    return;
+  }
+  // Enter / 空格不提交表单；↑ / ↓ 打开列表；可打印字符直接回输入框接着打
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    event.stopPropagation();
+    focusInput();
+    return;
+  }
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(true);
+    nextTick(focusInput);
+    return;
+  }
+  if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    focusInput();
+  }
 }
 
-/* 单选有值时，聚焦输入框就整段选中，直接打字是替换而不是追加 */
-function onInputFocus(event: FocusEvent) {
-  if (props.multiple || !singleOption.value) return;
-  (event.target as HTMLInputElement).select();
+/* 鼠标点小块上的删除叉，删完把焦点还给输入框 */
+function removeChip(value: string) {
+  if (control.disabled.value) return;
+  remove(value);
+  nextTick(focusInput);
 }
 
 function optionText(option: ComboboxOption) {
@@ -403,8 +512,26 @@ function displayOption(value: unknown) {
 }
 
 function onSearchInput(event: Event) {
-  searchText.value = (event.target as HTMLInputElement).value;
-  emit("input-value-change", searchText.value);
+  // 组字期间输入框里是拼音，不能拿去筛选项，等 compositionend 再更新
+  if (composing) return;
+  const text = (event.target as HTMLInputElement).value;
+  searchText.value = text;
+  if (resettingInput) return;
+  emit("input-value-change", text);
+  if (text === "") clearSingleValue();
+}
+
+/* 中文 IME 组字期间先不筛，等 compositionend 再更新检索词 */
+function onCompositionStart() {
+  composing = true;
+}
+
+function onCompositionEnd(event: CompositionEvent) {
+  composing = false;
+  const text = (event.target as HTMLInputElement).value;
+  searchText.value = text;
+  emit("input-value-change", text);
+  if (text === "") clearSingleValue();
 }
 
 const sameOption = (a: ComboboxOption, b: ComboboxOption) =>
@@ -417,6 +544,7 @@ const inputAttrs = computed(() => {
   const {
     class: _class,
     style: _style,
+    id: _id,
     "aria-describedby": _describedBy,
     ...rest
   } = attrs;
@@ -456,6 +584,48 @@ watch(openState, (open) => {
   if (open) syncPanelScope();
 });
 
+/*
+ * 参考用 triggerStateAttributesMapping 给输入框写 data-popup-side。
+ * Reka 把方向落在面板根上，这里抄回来，从参考迁过来的 CSS 才能选中。
+ */
+const panelRef = ref<{ $el?: HTMLElement } | null>(null);
+const panelSide = ref<string>();
+let sideObserver: MutationObserver | undefined;
+
+function panelElement() {
+  const el = panelRef.value?.$el;
+  return el instanceof HTMLElement ? el : null;
+}
+
+function syncPanelSide() {
+  panelSide.value = panelElement()?.dataset.side;
+}
+
+/* 面板可能翻转方向：只在打开期间盯 data-side 的变化 */
+function watchPanelSide() {
+  sideObserver?.disconnect();
+  sideObserver = undefined;
+  const panel = panelElement();
+  syncPanelSide();
+  if (!panel) return;
+  sideObserver = new MutationObserver(syncPanelSide);
+  sideObserver.observe(panel, {
+    attributes: true,
+    attributeFilter: ["data-side"],
+  });
+}
+
+watch(openState, (open) => {
+  if (open) nextTick(watchPanelSide);
+  else {
+    sideObserver?.disconnect();
+    sideObserver = undefined;
+    panelSide.value = undefined;
+  }
+});
+
+onBeforeUnmount(() => sideObserver?.disconnect());
+
 const panelThemeAttr = computed(() =>
   props.panelVariant === "strong" ? "dark" : panelTheme.value,
 );
@@ -483,6 +653,9 @@ function onChipsMouseDown(event: MouseEvent) {
 const iconSize = computed(() =>
   props.size === "sm" ? 14 : props.size === "lg" ? 20 : 16,
 );
+
+/* 命令式聚焦/测量输入框：Reka 的 ComboboxInput 不透传实例，直接给真实元素 */
+defineExpose({ input: computed(() => getInput()) });
 </script>
 
 <template>
@@ -494,8 +667,8 @@ const iconSize = computed(() =>
     :required="control.required.value"
     :by="sameOption"
     ignore-filter
-    :open-on-focus="true"
     :open-on-click="true"
+    :loop="true"
     :reset-model-value-on-clear="true"
     @update:model-value="onModelUpdate"
     @update:open="onOpenUpdate"
@@ -538,7 +711,7 @@ const iconSize = computed(() =>
               :aria-label="removeLabel(option.label)"
               :disabled="control.disabled.value"
               @mousedown.prevent
-              @click="remove(option.value)"
+              @click="removeChip(option.value)"
             >
               <Close :size="12" />
             </button>
@@ -552,10 +725,18 @@ const iconSize = computed(() =>
             :aria-invalid="control.invalid.value || undefined"
             :aria-describedby="control.describedBy.value"
             :aria-required="control.required.value || undefined"
+            aria-haspopup="listbox"
+            :data-popup-open="openState ? '' : undefined"
+            :data-popup-side="openState ? panelSide : undefined"
+            :data-list-empty="openState && isEmpty ? '' : undefined"
+            spellcheck="false"
+            autocorrect="off"
+            autocapitalize="none"
             class="ef-combobox__input ef-combobox__input--multiple"
             @input="onSearchInput"
+            @compositionstart="onCompositionStart"
+            @compositionend="onCompositionEnd"
             @keydown="onInputKeydown"
-            @focus="onInputFocus"
           />
         </div>
 
@@ -569,9 +750,18 @@ const iconSize = computed(() =>
           :aria-invalid="control.invalid.value || undefined"
           :aria-describedby="control.describedBy.value"
           :aria-required="control.required.value || undefined"
+          aria-haspopup="listbox"
+          :data-popup-open="openState ? '' : undefined"
+          :data-popup-side="openState ? panelSide : undefined"
+          :data-list-empty="openState && isEmpty ? '' : undefined"
+          spellcheck="false"
+          autocorrect="off"
+          autocapitalize="none"
           class="ef-combobox__input ef-combobox__input--single"
           @input="onSearchInput"
-          @focus="onInputFocus"
+          @compositionstart="onCompositionStart"
+          @compositionend="onCompositionEnd"
+          @keydown="onInputKeydown"
         />
 
         <div class="ef-combobox__actions">
@@ -583,8 +773,8 @@ const iconSize = computed(() =>
 
           <ComboboxCancel
             v-if="hasSelection"
-            tabindex="0"
             :aria-label="clearLabel"
+            :disabled="control.disabled.value"
             class="ef-combobox__action ef-combobox__clear"
             @mousedown.prevent
             @click="clearSelection"
@@ -606,10 +796,12 @@ const iconSize = computed(() =>
 
     <ComboboxPortal>
       <ComboboxContent
+        ref="panelRef"
         class="ef-combobox__panel"
         :data-theme="panelThemeAttr"
         :data-variant="panelVariant"
         :data-choice="panelChoice"
+        :aria-busy="loading || undefined"
         position="popper"
         side="bottom"
         align="start"
@@ -622,6 +814,7 @@ const iconSize = computed(() =>
           :class="{ 'has-content': loading }"
           role="status"
           aria-live="polite"
+          aria-atomic="true"
         >
           <template v-if="loading">
             <span class="ef-combobox__spinner" aria-hidden="true" />
@@ -634,13 +827,14 @@ const iconSize = computed(() =>
           class="ef-combobox__empty"
           :class="{ 'has-content': !loading && isEmpty }"
           role="status"
+          aria-live="polite"
+          aria-atomic="true"
         >
           {{ loading ? "" : isEmpty ? emptyText : "" }}
         </div>
 
         <div
           class="ef-combobox__viewport"
-          :aria-busy="loading || undefined"
           role="presentation"
         >
           <template v-if="grouped">
@@ -706,8 +900,8 @@ const iconSize = computed(() =>
       </ComboboxContent>
     </ComboboxPortal>
 
-    <!-- 值随表单提交：单选一个字段，多选每个值一份 -->
-    <template v-if="name">
+    <!-- 值随表单提交：单选一个真控件（同时承担 required 约束），多选每个值一份 -->
+    <template v-if="multiple">
       <input
         v-for="value in selectedValues"
         :key="value"
@@ -717,6 +911,19 @@ const iconSize = computed(() =>
         :disabled="control.disabled.value"
       />
     </template>
+
+    <!-- 单选：参考始终有一个视觉隐藏的 text 控件，required 靠它生效 -->
+    <input
+      v-else
+      type="text"
+      tabindex="-1"
+      aria-hidden="true"
+      class="ef-combobox__form-value"
+      :name="name"
+      :value="selectedValues[0] ?? ''"
+      :required="control.required.value"
+      :disabled="control.disabled.value"
+    />
   </ComboboxRoot>
 </template>
 
@@ -804,10 +1011,10 @@ const iconSize = computed(() =>
   transition-timing-function: var(--ef-ease-exit);
 }
 
-.ef-combobox__box--sunken:hover:not(:focus-within):not([data-invalid]) {
+.ef-combobox__box--sunken:hover:not(:focus-within):not([data-invalid]):not([data-disabled]) {
   border-bottom-color: var(--ef-ink-secondary);
 }
-.ef-combobox__box--outline:hover:not(:focus-within):not([data-invalid]) {
+.ef-combobox__box--outline:hover:not(:focus-within):not([data-invalid]):not([data-disabled]) {
   border-color: var(--ef-ink-secondary);
 }
 
@@ -1064,6 +1271,19 @@ const iconSize = computed(() =>
   animation: ef-combobox-spin 1s linear infinite;
 }
 
+/* 只给表单用的隐藏控件：不参与布局和焦点 */
+.ef-combobox__form-value {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
 .ef-combobox__empty {
   font-size: var(--ef-text-sm);
   color: var(--ef-ink-secondary);
@@ -1196,7 +1416,7 @@ const iconSize = computed(() =>
 }
 
 /* strong 面板：只有单选当前项是黄底墨字；其余项照旧只用轻微提亮 */
-.ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-state="checked"]:not(.is-multiple) {
+.ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-state="checked"]:not(.is-multiple):not([data-disabled]) {
   background: var(--ef-action);
   color: var(--ef-on-action);
 
@@ -1206,6 +1426,11 @@ const iconSize = computed(() =>
     outline-color: var(--ef-on-action);
     outline-offset: -4px;
   }
+}
+
+/* 被禁用后要压回灰字：参考的属性选择器优先级更高 */
+.ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-state="checked"][data-disabled]:not(.is-multiple) {
+  color: var(--ef-ink-disabled);
 }
 
 .ef-combobox__panel[data-variant="strong"] .ef-combobox__item[data-state="checked"][data-highlighted]:not(.is-multiple) {
@@ -1245,6 +1470,8 @@ const iconSize = computed(() =>
   .ef-combobox__box--sunken::before { background: Highlight; }
   .ef-combobox__invalid { color: CanvasText; }
   .ef-combobox__panel::before { display: none; }
+  /* 加载方块用 currentColor 会被系统底吞掉，写明系统文字色 */
+  .ef-combobox__spinner { background: CanvasText; }
 
   /* 只有单选当前项画左缘的选中色条；多选靠行首方格表达 */
   .ef-combobox__panel[data-variant] .ef-combobox__item[data-state="checked"]:not(.is-multiple)::before {

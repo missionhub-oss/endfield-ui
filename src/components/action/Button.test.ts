@@ -2,9 +2,15 @@
  * Button 的行为测试：渲染、点击、禁用、加载、链接形态。
  * 视觉由演示页与像素审查负责；这里只保证行为不退化。
  */
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
+import {
+  RouterLink,
+  createMemoryHistory,
+  createRouter,
+  type Router,
+} from "vue-router";
 import Button from "./Button.vue";
 
 /* 路由库链接的最小替身：attrs 全落到 <a> 上，用来验证 as 形态。 */
@@ -13,6 +19,23 @@ const RouterLinkStub = defineComponent({
   setup: (_, { attrs, slots }) => () =>
     h("a", { ...attrs, "data-router": "" }, slots.default?.()),
 });
+
+/* 真实 vue-router 用的空页面：这里只验证 href 与导航，不渲染视图 */
+const Empty = defineComponent({ render: () => null });
+
+async function makeRouter() {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: "/", component: Empty },
+      { path: "/archive", component: Empty },
+      { path: "/settings", component: Empty },
+    ],
+  });
+  await router.push("/");
+  await router.isReady();
+  return router;
+}
 
 /* jsdom 不会把 Enter / Space 变成 click；浏览器会。这里补上激活那一步。 */
 async function pressKey(wrapper: VueWrapper, key: "Enter" | " ") {
@@ -173,6 +196,26 @@ describe("Button", () => {
     expect(divider.element.previousElementSibling?.tagName.toLowerCase()).toBe("svg");
   });
 
+  it("没有开始图标时不渲染分隔线节点", () => {
+    const wrapper = mount(Button, { slots: { default: "新建" } });
+    expect(wrapper.find("[data-button-divider]").exists()).toBe(false);
+
+    const back = mount(Button, {
+      props: { variant: "back" },
+      slots: { default: "返回" },
+    });
+    expect(back.find("[data-button-divider]").exists()).toBe(true);
+  });
+
+  it("禁用的按钮只用原生 disabled，不再叠 aria-disabled", () => {
+    const wrapper = mount(Button, {
+      props: { disabled: true },
+      slots: { default: "保存" },
+    });
+    expect(wrapper.attributes("disabled")).toBeDefined();
+    expect(wrapper.attributes("aria-disabled")).toBeUndefined();
+  });
+
   it("text 的默认斜箭头可以在末尾用 show-end-icon 去掉", () => {
     const withArrow = mount(Button, {
       props: { variant: "text" },
@@ -206,5 +249,79 @@ describe("Button", () => {
     await wrapper.trigger("click");
     expect(received).toHaveBeenCalledTimes(1);
     expect(received.mock.results[0]!.value).toBe(true);
+  });
+
+  describe("真实 vue-router", () => {
+    /* 挂一个带内存路由的宿主，点完看 currentRoute 有没有换 */
+    async function mountRouted(router: Router, props: Record<string, unknown>) {
+      const wrapper = mount(
+        defineComponent({
+          render: () =>
+            h(Button, props, { default: () => "查看档案" }),
+        }),
+        { global: { plugins: [router] } },
+      );
+      return wrapper;
+    }
+
+    it("as + to 启用时保留 RouterLink 自己算出的 href，并正常导航", async () => {
+      const router = await makeRouter();
+      const onClick = vi.fn();
+      const wrapper = await mountRouted(router, {
+        as: RouterLink,
+        to: "/archive",
+        onClick,
+      });
+
+      expect(wrapper.element.tagName).toBe("A");
+      expect(wrapper.attributes("href")).toBe("/archive");
+      expect(wrapper.attributes("type")).toBeUndefined();
+
+      await wrapper.trigger("click");
+      await flushPromises();
+
+      expect(router.currentRoute.value.path).toBe("/archive");
+      expect(onClick).toHaveBeenCalledTimes(1);
+    });
+
+    it("as + to 禁用时不导航，也不触发使用方 click", async () => {
+      const router = await makeRouter();
+      const onClick = vi.fn();
+      const wrapper = await mountRouted(router, {
+        as: RouterLink,
+        to: "/archive",
+        disabled: true,
+        onClick,
+      });
+
+      expect(wrapper.attributes("aria-disabled")).toBe("true");
+      expect(wrapper.attributes("role")).toBe("link");
+
+      await wrapper.trigger("click");
+      await flushPromises();
+
+      expect(router.currentRoute.value.path).toBe("/");
+      expect(onClick).not.toHaveBeenCalled();
+    });
+
+    it("as + to 加载时不导航，也不触发使用方 click", async () => {
+      const router = await makeRouter();
+      const onClick = vi.fn();
+      const wrapper = await mountRouted(router, {
+        as: RouterLink,
+        to: "/settings",
+        loading: true,
+        onClick,
+      });
+
+      expect(wrapper.attributes("aria-busy")).toBe("true");
+      expect(wrapper.attributes("aria-disabled")).toBe("true");
+
+      await wrapper.trigger("click");
+      await flushPromises();
+
+      expect(router.currentRoute.value.path).toBe("/");
+      expect(onClick).not.toHaveBeenCalled();
+    });
   });
 });

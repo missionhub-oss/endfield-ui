@@ -26,6 +26,9 @@ const picked = ref<string[]>(["n07", "s03"]);
 const results = ref(stations.slice(0, 3));
 const pending = ref(false);
 const remoteStation = ref<string | null>(null);
+const locked = ref(false);
+const failing = ref(false);
+const needed = ref(false);
 
 let timer: number | undefined;
 
@@ -123,6 +126,76 @@ onUnmounted(() => window.clearTimeout(timer));
     </section>
 
     <section>
+      <h3>深色面板与窄容器</h3>
+      <div class="stack">
+        <!-- strong 单选：当前项整行黄底 -->
+        <Combobox
+          :items="stations"
+          aria-label="strong 单选"
+          default-value="s03"
+          panel-variant="strong"
+        />
+        <!-- 12rem 窄容器：面板最小宽度跟随触发器，不再被抬到 20rem -->
+        <div class="narrow">
+          <Combobox
+            :items="stations"
+            size="sm"
+            aria-label="窄容器"
+            default-value="n07"
+          />
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3>默认打开与加载中</h3>
+      <div class="stack">
+        <Combobox
+          :items="stations"
+          aria-label="默认打开"
+          default-open
+          default-value="n12"
+        />
+        <Combobox
+          :items="[]"
+          aria-label="加载中"
+          :loading="true"
+          :filter="false"
+          default-open
+        />
+      </div>
+    </section>
+
+    <section>
+      <h3>动态状态</h3>
+      <div class="stack">
+        <div class="row">
+          <label class="check">
+            <input v-model="locked" type="checkbox" />
+            禁用
+          </label>
+          <label class="check">
+            <input v-model="failing" type="checkbox" />
+            错误
+          </label>
+          <label class="check">
+            <input v-model="needed" type="checkbox" />
+            必填
+          </label>
+        </div>
+        <!-- 开关直接改 props：挂载后也要立即反映到输入框上 -->
+        <Combobox
+          :items="stations"
+          aria-label="动态状态"
+          :disabled="locked"
+          :invalid="failing"
+          :required="needed"
+          default-value="n07"
+        />
+      </div>
+    </section>
+
+    <section>
       <h3>错误、禁用与清除</h3>
       <div class="stack">
         <Field label="常驻站点" error="这个站点已经停用，换一个。">
@@ -170,4 +243,7 @@ h3 {
 }
 .stack { display: grid; gap: 1rem; }
 .sunken { background: var(--ef-surface-sunken); padding: 0.75rem; }
+.narrow { width: 12rem; }
+.row { display: flex; gap: 1rem; }
+.check { display: flex; align-items: center; gap: 0.375rem; font-size: var(--ef-text-sm); }
 </style>

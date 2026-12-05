@@ -7,11 +7,22 @@
  *   <DropdownMenuCheckboxItem :model-value="compact" @update:model-value="…">
  *     紧凑行距
  *   </DropdownMenuCheckboxItem>
+ *   <DropdownMenuCheckboxItem aria-label="缩略图" data-testid="thumbnails" />
  *
  * 行首是一个小方格，没勾的时候也看得见。默认勾了不关菜单，可以连着改几项。
  * 禁用项仍留在方向键序列里，读屏能读到它但切换不了。
+ *
+ * 公开类型：自有 props + 原生 div 属性（aria-*、data-*、title、事件等）。
+ * 原生属性不进运行时 props，继续经 $attrs 落到条目根节点。
+ *
+ * 按 Input / Field 的两层写法：defineProps 只收本地自有字段 +
+ * 被 @vue-ignore 标记的原生属性面。不要写成 `interface X extends 导入类型`
+ * 再补自有字段——@vue/compiler-sfc 会因此整段丢掉运行时 props。
  */
-export type DropdownMenuCheckboxItemProps = {
+import type { HTMLAttributes } from "vue";
+
+/* 组件自己的 props；运行时只注册这些。 */
+type DropdownMenuCheckboxItemOwnProps = {
   /** 受控的勾选状态，可 v-model */
   modelValue?: boolean;
   /** 非受控时的初始勾选状态 */
@@ -22,17 +33,51 @@ export type DropdownMenuCheckboxItemProps = {
   /** 勾了之后是否关掉菜单。默认不关 */
   closeOnClick?: boolean;
 };
+
+/* 参考的原生 div 也接受任意 data-*；Vue 的 HTMLAttributes 默认不含它。 */
+type DataAttributes = {
+  [key: `data-${string}`]: unknown;
+};
+
+/* id / style / onClick 参考里也排除：点击走 select，外层要接管就自己包一层 */
+type DropdownMenuCheckboxItemNativeProps = Omit<
+  HTMLAttributes,
+  "children" | "id" | "style" | "onClick"
+> &
+  DataAttributes;
+
+/*
+ * defineProps 的单一入口：写成别名，而不是“interface 继承导入类型再补自有字段”。
+ * 后者会让 @vue/compiler-sfc 丢掉整份运行时 props；单一别名还能被
+ * src/props-contract.test.ts 的护栏识别，防止以后被改回去。
+ */
+type DropdownMenuCheckboxItemDefineProps = DropdownMenuCheckboxItemOwnProps &
+  /* @vue-ignore */ DropdownMenuCheckboxItemNativeProps;
+
+/** 公开类型：自有 props + 原生 div 属性，方便 TSX / h() 使用。 */
+export type DropdownMenuCheckboxItemProps = DropdownMenuCheckboxItemDefineProps;
 </script>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+/*
+ * Reka 的 CheckboxItem 负责 role、aria-checked、data-checked/data-disabled 与选中；
+ * as-child 把这些属性交给内层 span，行、方格、标签和行尾都由这里画。
+ * 点击监听不交给 Reka 直接透传使用方的 @click：禁用判断必须先于用户处理函数。
+ */
+import {
+  computed,
+  getCurrentInstance,
+  ref,
+  useAttrs,
+  useSlots,
+} from "vue";
 import { DropdownMenuCheckboxItem as RekaDropdownMenuCheckboxItem } from "reka-ui";
 import { Check } from "../../icons/Check";
 import { useControllableState } from "../../composables/useControllableState";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<DropdownMenuCheckboxItemProps>(), {
+const props = withDefaults(defineProps<DropdownMenuCheckboxItemDefineProps>(), {
   /* Boolean prop 缺省会被 Vue 转成 false，这里必须显式保留 undefined 才能区分受控与非受控 */
   modelValue: undefined,
   disabled: false,
@@ -43,6 +88,9 @@ const emit = defineEmits<{
   "update:modelValue": [value: boolean];
 }>();
 
+const attrs = useAttrs();
+const slots = useSlots();
+
 const [checked, setChecked] = useControllableState({
   value: () => props.modelValue,
   defaultValue: props.defaultChecked ?? false,
@@ -52,7 +100,31 @@ const [checked, setChecked] = useControllableState({
 const shouldClose = computed(() => props.closeOnClick);
 
 function onSelect(event: Event) {
+  if (props.disabled) {
+    event.preventDefault();
+    return;
+  }
   if (!shouldClose.value) event.preventDefault();
+}
+
+/* 点击从 attrs 里拆出来由这里转交：禁用项连使用方的 @click 也不发 */
+function attrsWithoutClick(source: Record<string, unknown>) {
+  const { onClick, ...rest } = source;
+  return rest;
+}
+
+function handleClick(event: MouseEvent) {
+  if (props.disabled) {
+    event.preventDefault();
+    return;
+  }
+
+  const listener = attrs.onClick as
+    | ((event: MouseEvent) => void)
+    | Array<(event: MouseEvent) => void>
+    | undefined;
+  if (Array.isArray(listener)) listener.forEach((fn) => fn(event));
+  else listener?.(event);
 }
 
 /*
@@ -61,6 +133,8 @@ function onSelect(event: Event) {
  * 失焦立即摘掉，禁用项获焦也得到同一块键盘底。
  */
 const isFocused = ref(false);
+/* 指针悬停在禁用项上：Reka 会把焦点交回面板，这里只补视觉上的同一块底 */
+const isHovered = ref(false);
 
 function onFocus() {
   isFocused.value = true;
@@ -68,6 +142,44 @@ function onFocus() {
 
 function onBlur() {
   isFocused.value = false;
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (!props.disabled || event.pointerType === "touch") return;
+  isHovered.value = true;
+}
+
+function onPointerLeave() {
+  isHovered.value = false;
+}
+
+const isHighlighted = computed(
+  () => isFocused.value || (props.disabled && isHovered.value),
+);
+
+/*
+ * 有内容才生成行尾的包裹节点，和参考一致；原生自定义元素读不到 $slots，
+ * 那边照旧留着容器，由样式里的 :empty 收口。
+ */
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
+);
+const showEnd = computed(
+  () =>
+    isCustomElement ||
+    Boolean(slots.end) ||
+    (props.end !== undefined && props.end !== null && props.end !== ""),
+);
+
+/*
+ * 禁用项获焦后按 Enter / 空格，Reka 的 MenuItem.onKeydown 会直接 return，
+ * 空格仍会滚动菜单；参考对非 Tab 键都阻止默认行为。
+ */
+function onDisabledKeydown(event: KeyboardEvent) {
+  if (!props.disabled) return;
+  if (event.key !== " " && event.key !== "Enter") return;
+  event.preventDefault();
 }
 
 /*
@@ -82,6 +194,7 @@ function onNavKeydown(event: KeyboardEvent) {
     event.key !== "Home" &&
     event.key !== "End"
   ) {
+    onDisabledKeydown(event);
     return;
   }
   if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -110,8 +223,11 @@ function onNavKeydown(event: KeyboardEvent) {
   const nextDisabled = next.hasAttribute("data-disabled");
   if (!currentDisabled && !nextDisabled) return;
 
+  /*
+   * 只写到事件被处理为止：祖先的 keydown（使用方的快捷键、统计）照常能收到，
+   * 参考的菜单导航也不在选项上 stopPropagation。
+   */
   event.preventDefault();
-  event.stopPropagation();
   next.focus();
   next.scrollIntoView?.({ block: "nearest" });
 }
@@ -120,7 +236,7 @@ function onNavKeydown(event: KeyboardEvent) {
 <template>
   <RekaDropdownMenuCheckboxItem
     v-slot="{ checked: isChecked }"
-    v-bind="$attrs"
+    v-bind="attrsWithoutClick($attrs)"
     as-child
     :model-value="checked"
     :disabled="disabled"
@@ -131,23 +247,29 @@ function onNavKeydown(event: KeyboardEvent) {
       class="ef-menu-item ef-menu-item--check"
       :data-checked="isChecked ? '' : undefined"
       :data-unchecked="isChecked ? undefined : ''"
-      :data-highlighted="isFocused ? '' : undefined"
+      :data-highlighted="isHighlighted ? '' : undefined"
       @focus="onFocus"
       @blur="onBlur"
+      @pointermove="onPointerMove"
+      @pointerleave="onPointerLeave"
+      @click="handleClick"
       @keydown="onNavKeydown"
     >
-      <!-- 条目根输出 checked / unchecked；定位盒和方块各保留一份 data-checked，旧选择器仍可命中 -->
+      <!--
+        定位盒是参考里唯一额外带 data-checked 的后代；内层方格不再重复，
+        半透明涂底因此只叠一次。
+      -->
       <span
         class="ef-menu-item__check"
         :data-checked="isChecked ? '' : undefined"
         aria-hidden="true"
       >
-        <span class="ef-menu-item__check-box" :data-checked="isChecked ? '' : undefined">
+        <span class="ef-menu-item__check-box">
           <Check v-if="isChecked" :size="10" :stroke-width="4" />
         </span>
       </span>
       <span class="ef-menu-item__label"><slot /></span>
-      <span class="ef-menu-item__end">
+      <span v-if="showEnd" class="ef-menu-item__end">
         <slot name="end">{{ end }}</slot>
       </span>
     </span>
@@ -159,15 +281,12 @@ function onNavKeydown(event: KeyboardEvent) {
 
 /*
  * Reka 的复选项默认渲染成 div；这里把类画在里面包着的 span 上，
- * 面板的 data-state / data-disabled 仍然由 Reka 写在外层。
- * :where 把默认值压到 0 优先级，使用方的 px-* / min-h-* / text-* 能盖过它。
+ * 面板的 data-state 仍然由 Reka 写在外层。
+ * :where 把默认值压到 0 优先级，使用方的 px-* / min-h-* / text-* 能盖过它；
+ * 不再补 width:100%，根 span 的 display:flex 已经是块级、默认撑满整行。
  */
 :where(.ef-menu-item) {
   @include menu-item;
-}
-
-.ef-menu-item--check {
-  width: 100%;
 }
 
 .ef-menu-item__check {
@@ -201,6 +320,19 @@ function onNavKeydown(event: KeyboardEvent) {
 [data-choice="diamond"] .ef-menu-item__check[data-checked] .ef-menu-item__check-box {
   background: var(--ef-surface-inverse);
   border-color: var(--ef-surface-inverse);
+}
+
+/*
+ * 菱形规则（0,5,0）排在 menu-check-checked 的高对比分支之后，会把系统色改回
+ * surface-inverse；高对比模式里这个色被换成 Canvas，已选菱形会和未选一样空。
+ * 这里按参考 forced-colors 变体的位置补回 Highlight，放在菱形规则之后。
+ */
+@media (forced-colors: active) {
+  [data-choice="diamond"] .ef-menu-item__check[data-checked] .ef-menu-item__check-box {
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
 }
 
 .ef-menu-item__label {

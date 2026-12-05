@@ -1,3 +1,43 @@
+<script lang="ts">
+/*
+ * 公开类型：组件自己的 props。
+ * 运行时只注册这些；原生 <input> 属性不进 props，继续经 $attrs 落到里面的 <input>。
+ * 含原生属性的完整写法见 ./src/types/props.ts 的 CheckboxProps。
+ */
+import type { InputHTMLAttributes } from "vue";
+
+export type CheckboxOwnProps = {
+  /** 半选：一组子项只选了一部分。显示为短横，读屏读作“部分选中”。 */
+  indeterminate?: boolean;
+  /** 错误态：描边变红。 */
+  invalid?: boolean;
+  /** v-model 的值；传了就是受控模式。 */
+  modelValue?: boolean;
+  /** 非受控初始值，等同原生 input 的 defaultChecked；表单 reset 会回到它。 */
+  defaultChecked?: boolean;
+  /**
+   * 兼容旧写法与原生自定义元素：没传 v-model / defaultChecked 时作为初始勾选。
+   * `<ef-checkbox checked>` 仍然可用；新代码请用 defaultChecked 或 v-model。
+   */
+  checked?: boolean;
+  disabled?: boolean;
+  /** 表单提交的值，默认 “on”。 */
+  value?: string;
+  /** 表单字段名。 */
+  name?: string;
+  /**
+   * 里面 <input> 的 id。普通 Vue 用法也可以直接写 `id`；
+   * 原生自定义元素上 `id` 是宿主自己的，内部 input 用这个 prop 命名。
+   */
+  inputId?: string;
+};
+
+/** 原生属性：data-* 不在 Vue 的 HTMLAttributes 里，单独补一个索引签名。 */
+export type CheckboxNativeProps = Omit<InputHTMLAttributes, "type" | "size"> & {
+  [key: `data-${string}`]: unknown;
+};
+</script>
+
 <script setup lang="ts">
 /*
  * 复选框。原生 <input type="checkbox">，用 v-model 绑定。
@@ -5,64 +45,124 @@
  * 用法：
  *   <Checkbox v-model="agree">我已阅读条款</Checkbox>
  *   <Checkbox :model-value="some" @update:model-value="..." />
+ *   <Checkbox default-checked>默认勾选（非受控）</Checkbox>
  *   <Checkbox indeterminate>全选</Checkbox>
  *   <Checkbox invalid>有错误的选项</Checkbox>
  *
+ * class 给整行；style、其余属性、ref 和 v-model 都对着里面的 <input>。
  * 不传文字时必须自己给 aria-label。
  */
-import { computed, onMounted, ref, useAttrs, watch } from "vue";
+import { computed, nextTick, onMounted, ref, useAttrs, watch } from "vue";
 import { Check } from "../../icons/Check";
 import { Minus } from "../../icons/Minus";
-import { useFieldControl } from "../../composables/useField";
+import { useFieldContext, useFieldControl } from "../../composables/useField";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    /** 半选：一组子项只选了一部分。显示为短横，读屏读作“部分选中”。 */
-    indeterminate?: boolean;
-    /** 错误态：描边变红。 */
-    invalid?: boolean;
-    /**
-     * 初始是否勾选。Vue 项目用 v-model；原生 Web Components 里写
-     * `<ef-checkbox checked>` 也能从勾选态开始，点击后自己切换。
-     */
-    checked?: boolean;
-    /** v-model 的值；不传时用 checked 作为起点。 */
-    modelValue?: boolean;
-    disabled?: boolean;
-    /** 值，用于表单提交；不传时用 “on”。 */
-    value?: string;
-    name?: string;
-  }>(),
-  {
-    indeterminate: false,
-    invalid: undefined,
-    /* 保持 undefined：没传 v-model 时才能退回 checked / Field 状态 */
-    modelValue: undefined,
-    disabled: undefined,
-  },
-);
+const props = withDefaults(defineProps<CheckboxOwnProps>(), {
+  indeterminate: false,
+  invalid: undefined,
+  /* 保持 undefined：没传 v-model 时才能退回 defaultChecked / checked */
+  modelValue: undefined,
+  defaultChecked: undefined,
+  checked: undefined,
+  disabled: undefined,
+});
 
 const attrs = useAttrs();
-const inputAttrs = computed(() => {
-  const { class: _class, style: _style, ...rest } = attrs;
-  return rest;
+const field = useFieldContext();
+const isCustomElement = useIsCustomElement();
+/* Field group 的说明和错误挂在 fieldset 上，组内选项不再各复制一份 */
+const inGroup = computed(() => field?.value.group === true);
+/*
+ * 原生自定义元素会把多词属性折成驼峰：aria-label → ariaLabel，
+ * aria-describedby → ariaDescribedby（Vue 的 camelize 只把连字符后一位大写一次）。
+ */
+const describedByAttr = computed(() => {
+  const value = attrs["aria-describedby"] ?? attrs.ariaDescribedby;
+  return typeof value === "string" ? value : undefined;
 });
+
+/*
+ * 普通 Vue 用法里 id 落到内部 input（和参考一致）；自定义元素上 id 是宿主自己的，
+ * 复制给内部 input 会出现重复 id，所以那边只认 inputId。
+ */
+const nativeId = computed(() => {
+  if (isCustomElement) return undefined;
+  return typeof attrs.id === "string" ? attrs.id : undefined;
+});
+
+/* 原生 aria-invalid="true" 也要能画出错误边，不能只认 invalid prop */
+const ariaInvalidAttr = computed(
+  () => attrs["aria-invalid"] ?? attrs.ariaInvalid,
+);
+const nativeInvalid = computed<boolean | undefined>(() => {
+  const raw = ariaInvalidAttr.value;
+  if (raw === "" || raw === "true" || raw === true) return true;
+  if (raw === "false" || raw === false) return false;
+  return undefined;
+});
+
+/*
+ * 用 getter 把当前 props / attrs 交给 useFieldControl：它内部的 computed
+ * 每次求值都会重新读这些 getter，disabled / invalid / aria-describedby 等
+ * 运行期再改才会跟着变，而不是停在 setup 时的快照。
+ */
+const control = useFieldControl({
+  get id() {
+    return props.inputId ?? nativeId.value;
+  },
+  get disabled() {
+    return props.disabled;
+  },
+  get invalid() {
+    const own = props.invalid ?? nativeInvalid.value;
+    /* group 的错误由 fieldset 统一显示；组内选项不继承，避免整组一起变红 */
+    if (inGroup.value) return own ?? false;
+    return own;
+  },
+  get describedBy() {
+    return describedByAttr.value;
+  },
+});
+
+/* 组内只保留调用方直接写的描述；组说明已经挂在 fieldset 上 */
+const inputDescribedBy = computed(() =>
+  inGroup.value ? describedByAttr.value : control.describedBy.value,
+);
+
+const input = ref<HTMLInputElement>();
+
+/* 自定义元素上的驼峰 aria 属性换回标准写法，否则会落成 ariaLabel 这种无效名 */
+function inputAttrKey(key: string) {
+  if (!/^aria[A-Z]/.test(key)) return key;
+  /* ariaLabel → aria-label；只大写一次的词也照样拆开 */
+  const rest = key
+    .slice(4)
+    .replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
+    .replace(/^-/, "");
+  return `aria-${rest}`;
+}
+
+/* class 给整行；id / aria-* 由模板显式绑定，不能再进 v-bind */
+const inputAttrs = computed(() => {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === "class" || key === "id") continue;
+    if (key === "aria-describedby" || key === "ariaDescribedby") continue;
+    if (key === "aria-invalid" || key === "ariaInvalid") continue;
+    /* 自定义元素上的驼峰 aria 属性换回标准写法，否则会落成 ariaLabel 这种无效名 */
+    result[inputAttrKey(key)] = value;
+  }
+  return result;
+});
+
 const emit = defineEmits<{
   "update:modelValue": [checked: boolean];
   checkedChange: [checked: boolean];
 }>();
 
-const control = useFieldControl({
-  /* 直接写在组件上的 id / aria-describedby 也要保留，和 Field 的连接合在一起 */
-  id: typeof attrs.id === "string" ? attrs.id : undefined,
-  disabled: props.disabled,
-  invalid: props.invalid,
-  describedBy: attrs["aria-describedby"] as string | undefined,
-});
-
-const input = ref<HTMLInputElement>();
 const half = ref(props.indeterminate);
 
 watch(
@@ -78,18 +178,52 @@ watch(half, (next) => {
   if (input.value) input.value.indeterminate = next;
 });
 
-/* 没有 v-model 时用本地状态；`checked` 只是起点，不锁死后续点击 */
 const truthyChecked = (value: unknown) => value === true || value === "";
-const fallback = ref(truthyChecked(props.checked));
-watch(
-  () => props.checked,
-  (next) => {
-    if (next !== undefined) fallback.value = truthyChecked(next);
+/* defaultChecked 优先；旧的 checked 只作为起点，不锁死后续点击 */
+const defaultChecked = computed(() => props.defaultChecked ?? props.checked);
+const fallback = ref(truthyChecked(defaultChecked.value));
+
+watch(defaultChecked, (next) => {
+  if (next !== undefined) fallback.value = truthyChecked(next);
+});
+
+const checked = computed(() =>
+  props.modelValue === undefined
+    ? fallback.value
+    : props.modelValue === true,
+);
+
+/*
+ * 三种选中写法分开绑定，避免 defaultChecked 把受控的 checked 冲掉：
+ *   v-model    → checked，父级说了算；
+ *   defaultChecked → 交给原生，表单 reset 能回到初值；
+ *   旧的 checked → checked，点击后由 fallback 跟上。
+ * 只在有值的键上绑定，undefined 不参与打到 DOM。
+ */
+const checkedAttrs = computed<{ checked?: boolean; defaultChecked?: boolean }>(
+  () => {
+    if (props.modelValue !== undefined) {
+      return { checked: props.modelValue === true };
+    }
+    if (props.defaultChecked !== undefined) {
+      return { defaultChecked: truthyChecked(props.defaultChecked) };
+    }
+    return { checked: fallback.value };
   },
 );
-const checked = computed(() =>
-  props.modelValue === undefined ? fallback.value : props.modelValue,
-);
+
+/* 透传属性和选中状态合成一次绑定，模板里不能写两个无参数 v-bind */
+const inputBindings = computed(() => ({
+  ...inputAttrs.value,
+  ...checkedAttrs.value,
+}));
+
+/* 父组件拿到的 ref 直接对着原生 input，可以 focus / 读写 checked */
+defineExpose({
+  input,
+  focus: () => input.value?.focus(),
+  blur: () => input.value?.blur(),
+});
 
 function onChange(event: Event) {
   const next = (event.target as HTMLInputElement).checked;
@@ -97,6 +231,13 @@ function onChange(event: Event) {
   half.value = false;
   emit("update:modelValue", next);
   emit("checkedChange", next);
+  /*
+   * 受控父级拒绝更新时，浏览器已经把 DOM 改掉了；下一拍按当前值拉回，
+   * 界面和业务值才不会脱节（和 RadioGroup 的 syncRadios 同一思路）。
+   */
+  void nextTick(() => {
+    if (input.value) input.value.checked = checked.value;
+  });
 }
 </script>
 
@@ -107,21 +248,19 @@ function onChange(event: Event) {
       $attrs.class,
       { 'is-disabled': control.disabled.value, 'is-indeterminate': half },
     ]"
-    :style="$attrs.style"
   >
     <span class="ef-checkbox__control">
       <input
         ref="input"
-        v-bind="inputAttrs"
+        v-bind="inputBindings"
         :id="control.id.value"
         type="checkbox"
         class="ef-checkbox__input"
-        :checked="checked"
         :disabled="control.disabled.value"
         :name="name"
         :value="value"
         :aria-invalid="control.invalid.value || undefined"
-        :aria-describedby="control.describedBy.value"
+        :aria-describedby="inputDescribedBy"
         @change="onChange"
       />
       <Check class="ef-checkbox__mark ef-checkbox__check" :size="14" :stroke-width="3" />
@@ -180,10 +319,12 @@ function onChange(event: Event) {
   @include focus-ring;
 }
 
-/* 悬停只加深“未选、未半选、没错误、没禁用”的描边 */
-.ef-checkbox:not(.is-indeterminate):hover
-  .ef-checkbox__input:not(:checked):not(:indeterminate):not(:disabled):not([aria-invalid="true"]) {
-  border-color: var(--ef-ink-secondary);
+/* 悬停只加深“未选、未半选、没错误、没禁用”的描边；触屏没有真正的悬停 */
+@media (hover: hover) {
+  .ef-checkbox:not(.is-indeterminate):hover
+    .ef-checkbox__input:not(:checked):not(:indeterminate):not(:disabled):not([aria-invalid="true"]) {
+    border-color: var(--ef-ink-secondary);
+  }
 }
 
 /* 已选 / 半选：反转块。特异性压平，后面的禁用与错误态才能按顺序覆盖 */

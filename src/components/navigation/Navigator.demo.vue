@@ -9,7 +9,8 @@ import Navigator from "./Navigator.vue";
 
 const zones = ["谷地", "第七勘探区", "荒原", "旧输料口"];
 const index = ref(1);
-const darkIndex = ref(2);
+/* 参考 story 的暗色组合也从第二项（2/4）开始 */
+const darkIndex = ref(1);
 </script>
 
 <template>
@@ -24,7 +25,10 @@ const darkIndex = ref(2);
 
     <section>
       <h3>首尾相接</h3>
-      <Navigator aria-label="勘探区（循环）" :items="zones" loop />
+      <!-- 和参考 story 一样按内容收缩：grid 子项默认会被拉满整栏 -->
+      <div class="column">
+        <Navigator aria-label="勘探区（循环）" :items="zones" loop />
+      </div>
     </section>
 
     <section>
@@ -82,9 +86,9 @@ h3 {
   text-transform: uppercase;
   color: var(--ef-ink-secondary);
 }
-.column { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
+.column { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; }
 .center { align-items: center; }
-.dark { padding: 1.5rem; background: var(--ef-surface-sunken); }
+.dark { padding: 2rem; background: var(--ef-surface-sunken); }
 .hint { color: var(--ef-ink-secondary); font-size: var(--ef-text-sm); }
 .narrow { width: 14rem; }
 /* 模拟使用方自己的布局工具类：撑满窄容器，再由名称自己截断 */

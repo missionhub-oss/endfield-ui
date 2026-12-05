@@ -1,13 +1,20 @@
 /*
- * DateRangePicker 的行为测试：两下选区、显示、清除、表单、Field 关联与键盘。
+ * DateRangePicker 的行为测试：两下选区、显示、清除、表单、Field 关联、键盘、
+ * 非模态 Tab 边界、主题跟随与原生入口的属性路由。
  */
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { h, nextTick } from "vue";
 import { afterEach, describe, expect, it } from "vitest";
 import DateRangePicker from "./DateRangePicker.vue";
 import Field from "./Field.vue";
+import pickerSource from "./DateRangePicker.vue?raw";
 
 enableAutoUnmount(afterEach);
+
+/* 根主题是全局状态：每个用例收拾干净，别把暗色留给下一个 */
+afterEach(() => {
+  delete document.documentElement.dataset.theme;
+});
 
 const TODAY = "2026-10-09";
 
@@ -275,5 +282,191 @@ describe("DateRangePicker", () => {
     await wrapper.setProps({ variant: "outline", size: "sm" });
     expect(box().getAttribute("data-variant")).toBe("outline");
     expect(box().classList.contains("ef-date-field--sm")).toBe(true);
+  });
+
+  it("打开时触发按钮带上 data-popup-open，关上就摘掉", async () => {
+    const wrapper = Picker();
+    expect(trigger().hasAttribute("data-popup-open")).toBe(false);
+    await open(wrapper);
+    expect(trigger().getAttribute("data-popup-open")).toBe("");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(trigger().hasAttribute("data-popup-open")).toBe(false);
+  });
+
+  it("焦点在面板最后一个停靠点时按 Tab：面板关上，焦点交给页面上下一个控件", async () => {
+    const wrapper = mount(
+      {
+        render: () =>
+          h("div", [
+            h(DateRangePicker, {
+              today: TODAY,
+              defaultValue: ["2026-10-13", "2026-10-16"],
+            }),
+            h("button", { class: "after", type: "button" }, "之后"),
+          ]),
+      },
+      { attachTo: document.body },
+    );
+    await wrapper.get(".ef-date-field__trigger").trigger("click");
+    await flush();
+
+    const clearButton = [...dialog()!.querySelectorAll<HTMLButtonElement>(".ef-date-panel__action")].find(
+      (button) => button.textContent?.trim() === "清除",
+    )!;
+    clearButton.focus();
+    clearButton.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    await flush();
+
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector(".after"));
+  });
+
+  it("焦点在面板第一个停靠点时按 Shift+Tab：同样关掉，焦点回到触发按钮前", async () => {
+    const wrapper = mount(
+      {
+        render: () =>
+          h("div", [
+            h("button", { class: "before", type: "button" }, "之前"),
+            h(DateRangePicker, { today: TODAY }),
+          ]),
+      },
+      { attachTo: document.body },
+    );
+    await wrapper.get(".ef-date-field__trigger").trigger("click");
+    await flush();
+
+    const previous = dialog()!.querySelector<HTMLButtonElement>(".ef-calendar__nav")!;
+    previous.focus();
+    previous.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }),
+    );
+    await flush();
+
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector(".before"));
+  });
+
+  it("根主题不写到面板上；打开期间切亮 / 暗继续跟随页面", async () => {
+    document.documentElement.dataset.theme = "dark";
+    const wrapper = Picker();
+    await open(wrapper);
+    expect(dialog()?.hasAttribute("data-theme")).toBe(false);
+
+    document.documentElement.dataset.theme = "light";
+    await flush();
+    expect(dialog()?.hasAttribute("data-theme")).toBe(false);
+  });
+
+  it("触发处的局部主题和符号方案会带到面板上", async () => {
+    const host = document.createElement("div");
+    host.dataset.theme = "dark";
+    host.dataset.choice = "diamond";
+    document.body.appendChild(host);
+
+    const wrapper = mount(DateRangePicker, {
+      props: { today: TODAY },
+      attrs: { "aria-label": "发车日期" },
+      attachTo: host,
+    });
+    await open(wrapper);
+
+    expect(dialog()?.getAttribute("data-theme")).toBe("dark");
+    expect(dialog()?.getAttribute("data-choice")).toBe("diamond");
+    host.remove();
+  });
+
+  it("高对比模式下 sunken 不补整圈边框", () => {
+    expect(pickerSource).toContain("@media (forced-colors: active)");
+    expect(pickerSource).not.toContain("border: 1px solid Canvas");
+    expect(pickerSource).toContain("border-bottom: 2px solid var(--ef-line-strong)");
+  });
+
+  it("placeholder 与 hint 可以直接给标记，不只文字", async () => {
+    const wrapper = Picker({
+      placeholder: h("em", { class: "placeholder-mark" }, "哪天"),
+      hint: h("strong", { class: "hint-mark" }, "两天"),
+    });
+    expect(trigger().querySelector(".placeholder-mark")?.textContent).toBe("哪天");
+    await open(wrapper);
+    expect(dialog()?.querySelector(".hint-mark")?.textContent).toBe("两天");
+  });
+
+  it("原生入口的驼峰化 aria-* 也落到按钮上，不留在装饰外框", () => {
+    mount(DateRangePicker, {
+      props: { today: TODAY },
+      attrs: { ariaLabel: "发车日期", ariaDescribedby: "ext-help" },
+      attachTo: document.body,
+    });
+    const button = trigger();
+    expect(button.getAttribute("aria-label")).toBe("发车日期");
+    expect(button.getAttribute("aria-describedby")).toBe("ext-help");
+    expect(button.parentElement?.hasAttribute("ariaLabel")).toBe(false);
+    expect(button.parentElement?.hasAttribute("ariaDescribedby")).toBe(false);
+  });
+
+  it("id 落在触发按钮上；inputId 优先，给原生入口避开宿主 id", async () => {
+    const wrapper = Picker({ id: "window-start" });
+    expect(trigger().id).toBe("window-start");
+    expect(trigger().parentElement?.hasAttribute("id")).toBe(false);
+
+    await wrapper.setProps({ inputId: "window-start-inner" });
+    expect(trigger().id).toBe("window-start-inner");
+  });
+});
+
+/* 原生入口：每个 <ef-*> 是独立 app，Field 的 provide 跨不过 app 边界 */
+describe("DateRangePicker 原生入口", () => {
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) {
+      await nextTick();
+      await Promise.resolve();
+    }
+  };
+
+  it("Field 晚于控件升级时，按钮仍拿到 id / 描述 / 必填 / 禁用", async () => {
+    const { defineCustomElement } = await import("vue");
+    const { installFieldBridge, registerFieldTag } = await import("../../web-field");
+    installFieldBridge();
+    registerFieldTag("ef-drp-field");
+
+    const define = (tag: string, component: unknown) => {
+      if (customElements.get(tag)) return;
+      customElements.define(
+        tag,
+        defineCustomElement(component as never, {
+          shadowRoot: false,
+          configureApp: (app) => {
+            app.config.idPrefix = "drp-test";
+          },
+        }),
+      );
+    };
+
+    /* 控件先升级：模拟 components/index.ts 里 DateRangePicker 排在 Field 前面 */
+    define("ef-drp-picker", DateRangePicker);
+    document.body.innerHTML = `
+      <ef-drp-field label="发车日期" help="两头都算。" error="请选起止日期。" required disabled>
+        <ef-drp-picker></ef-drp-picker>
+      </ef-drp-field>
+    `;
+    await settle();
+    define("ef-drp-field", Field);
+    await settle();
+
+    const field = document.querySelector("ef-drp-field")!;
+    const button = field.querySelector<HTMLButtonElement>(".ef-date-field__trigger")!;
+    const label = field.querySelector<HTMLElement>(".ef-field__label")!;
+    expect(button.id).toBe(label.getAttribute("for"));
+    const describedBy = button.getAttribute("aria-describedby")!;
+    expect(document.getElementById(describedBy.split(" ")[0]!)?.textContent).toContain("请选起止日期。");
+    expect(document.getElementById(describedBy.split(" ")[1]!)?.textContent).toContain("两头都算。");
+    expect(button.getAttribute("aria-required")).toBe("true");
+    expect(button.disabled).toBe(true);
+
+    /* 先拆宿主再清 body：面板 Teleport 的锚点要在卸载时还在 */
+    field.remove();
+    await settle();
+    document.body.innerHTML = "";
   });
 });

@@ -116,10 +116,10 @@ describe("Tabs", () => {
       slots: tabsSlots(),
     });
 
-    /* 指针只走 click；Enter / Space 由页签补成同一条 click 路径 */
+    /* 指针只走 click；Enter 在 keydown、Space 在 keyup 合成同一条 click 路径 */
     await tabAt(wrapper, 0).trigger("click", { detail: 1 });
     await tabAt(wrapper, 0).trigger("keydown", { key: "Enter" });
-    await tabAt(wrapper, 0).trigger("keydown", { key: " " });
+    await tabAt(wrapper, 0).trigger("keyup", { key: " " });
     await nextTick();
     expect(onUpdate).not.toHaveBeenCalled();
 
@@ -150,7 +150,7 @@ describe("Tabs", () => {
     expect(visiblePanel(wrapper).text()).toContain("公告内容");
     expect(onUpdate).toHaveBeenLastCalledWith("notice");
 
-    await tabAt(wrapper, 3).trigger("keydown", { key: " " });
+    await tabAt(wrapper, 3).trigger("keyup", { key: " " });
     await nextTick();
     expect(tabAt(wrapper, 3).attributes("aria-selected")).toBe("true");
     expect(visiblePanel(wrapper).text()).toContain("影像内容");
@@ -453,7 +453,6 @@ describe("Tabs", () => {
       expect(locked.attributes("aria-selected")).toBe("true");
       expect(locked.attributes("disabled")).toBeDefined();
       expect(locked.attributes("data-selected")).toBe("");
-      expect(locked.attributes("data-state")).toBe("active");
       expect(locked.classes()).toContain(`ef-tab--${variant}`);
     }
   });

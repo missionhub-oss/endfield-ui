@@ -73,17 +73,20 @@ const news = [
 
     <section>
       <h3>一组卡片</h3>
-      <div class="cards">
-        <MediaCard
-          v-for="[title, category, date, tone] in news"
-          :key="title"
-          href="#news"
-          :title="title"
-          :category="category"
-          :date="date"
-        >
-          <template #media><span class="scene" :class="tone" /></template>
-        </MediaCard>
+      <!-- 参考的卡片组按容器宽度换列；外层给容器查询，演示站切并排时也按 pane 宽度决定列数 -->
+      <div class="card-wall">
+        <div class="cards">
+          <MediaCard
+            v-for="[title, category, date, tone] in news"
+            :key="title"
+            href="#news"
+            :title="title"
+            :category="category"
+            :date="date"
+          >
+            <template #media><span class="scene" :class="tone" /></template>
+          </MediaCard>
+        </div>
       </div>
     </section>
   </div>
@@ -101,15 +104,18 @@ h3 {
 }
 .narrow { max-width: 20rem; }
 .pair { display: grid; max-width: 44rem; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
-/* 窄屏降列：比例墙 2 列，卡片组 1 列，和参考的 sm/@container md 一致 */
+/* 窄屏降列：比例墙 2 列、卡片组 1 列；卡片组由下面的容器查询接管 */
 .ratios { display: grid; max-width: 48rem; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
-.cards { display: grid; max-width: 48rem; grid-template-columns: minmax(0, 1fr); gap: 2rem 1.5rem; }
+/* 卡片组按容器查询换列：外层只负责量宽度，列数交给 .cards 自己判断 */
+.card-wall { max-width: 48rem; container-type: inline-size; }
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem 1.5rem; }
 
 @media (min-width: 40rem) {
   .ratios { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
-@media (min-width: 28rem) {
+/* 28rem 来自参考的 @md：容器够宽才铺三列，pane 变窄时自动退回一列 */
+@container (min-width: 28rem) {
   .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 

@@ -119,8 +119,12 @@ function forwardOpenChange(open: boolean, id: string | null) {
 </template>
 
 <style scoped lang="scss">
-/* 触发元素按行内块排，卡片、按钮的宽度都保留 */
-.ef-item-hover-trigger {
+/*
+ * 触发元素按行内块排，卡片、按钮的宽度都保留。
+ * 基础布局放进 :where，特异性 0：triggerProps.class / className 里一条普通类
+ * （例如 .block / .w-1/2）就能覆盖，和参考把基础类放进 @layer components 一致。
+ */
+:where(.ef-item-hover-trigger) {
   display: inline-block;
   max-width: 100%;
   vertical-align: top;

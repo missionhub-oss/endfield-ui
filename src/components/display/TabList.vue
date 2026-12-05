@@ -11,8 +11,9 @@
  * 键盘由本组件接管：整栏只占一个 Tab 停靠点，方向键在页签之间移动并直接切换，
  * Home / End 到首尾，禁用的页签会被跳过。写在 <TabList> 或单个 <Tab> 上的
  * @keydown 先收到事件，preventDefault 后不再切换。
- * 组件实例通过 defineExpose 暴露 el（tablist 根元素），不再改写父组件的 refs；
- * 字符串 ref 和函数 ref 都由 Vue 正常处理。
+ * 公开的 ref 契约是组件实例上的 .el（tablist 根元素）：Vue 的组件 ref 天然是实例，
+ * 拿不到参考仓库那种"ref 直接等于 DOM"的形态。字符串 ref 和函数 ref 都由 Vue 正常处理，
+ * 需要滚动或聚焦时读 .el，不要再去找 $el。
  * 胶囊变体另外测量选中项的位置，把底画在页签栏的 ::after 上，换页签时滑过去。
  */
 import {
@@ -35,7 +36,7 @@ defineOptions({ inheritAttrs: false });
 
 const { value, variant } = useTabsContext("TabList");
 
-/* 模板 ref 就在 tablist 根元素上；对外暴露同一个节点，避免再绕组件实例 */
+/* 模板 ref 就在 tablist 根元素上；对外只通过实例的 .el 读取，见文件头 */
 const listRoot = ref<HTMLDivElement | null>(null);
 defineExpose({ el: listRoot });
 
@@ -280,6 +281,16 @@ onBeforeUnmount(() => {
   padding: 0.25rem;
 }
 
+/*
+ * 胶囊自己不需要定位：墨底由栏上的伪元素画，文字层自己 relative。
+ * Tab 的基础规则为 block 的竖线和 wedge 的斜切底留了 relative，
+ * 这里在胶囊栏里还原成 static，和参考的 capsuleBase 一致，
+ * 也少一层只有胶囊才有的、依赖定位的层叠上下文。
+ */
+.ef-tab-list--capsule :deep(.ef-tab--capsule) {
+  position: static;
+}
+
 .ef-tab-list--capsule::after {
   content: "";
   position: absolute;
@@ -337,8 +348,9 @@ onBeforeUnmount(() => {
     background: transparent;
   }
 
+  /* 这条线属于页面，不属于按钮：跟随 UA 对普通边框的映射，用 CanvasText，不用按钮字色 */
   .ef-tab-list--wedge {
-    border-color: ButtonText;
+    border-color: CanvasText;
   }
 }
 </style>

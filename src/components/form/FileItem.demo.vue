@@ -27,7 +27,7 @@ function onRemove(name: string) {
   <div class="demo">
     <section>
       <h3>四种状态</h3>
-      <ul class="list">
+      <ul aria-label="已有的附件" class="list">
         <li><FileItem name="交接单-1008.pdf" :size="1.2 * MB" href="#file" /></li>
         <li>
           <FileItem
@@ -75,7 +75,7 @@ function onRemove(name: string) {
 
     <section>
       <h3>换成路由链接</h3>
-      <ul class="list">
+      <ul aria-label="已有的附件" class="list">
         <li>
           <FileItem
             :as="RouterLink"
@@ -101,7 +101,7 @@ function onRemove(name: string) {
 
     <section>
       <h3>没有扩展名、禁用、自定义移除说明</h3>
-      <ul class="list">
+      <ul aria-label="已有的附件" class="list">
         <li><FileItem name="README" :size="2048" /></li>
         <li>
           <FileItem name="旧版平面图.png" :size="2.1 * MB" disabled removable @remove="() => {}" />

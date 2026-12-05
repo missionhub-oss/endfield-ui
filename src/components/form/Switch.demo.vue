@@ -37,7 +37,8 @@ const push = ref(false);
 
     <section>
       <h3>压在深色块上</h3>
-      <div class="on-dark">
+      <!-- 底纹用 hatch，和参考故事同一条路径：双标签轨道 80% 反转块会透出斜纹 -->
+      <div class="on-dark hatch">
         <Switch off-label="2D" on-label="3D" aria-label="三维视图" />
         <Switch default-value off-label="2D" on-label="3D" aria-label="三维视图" />
       </div>
@@ -88,7 +89,8 @@ h3 {
   gap: 0 2rem;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 1.5rem;
-  background: var(--ef-control);
+  /* 只写底色：background 简写会把 hatch 的斜纹图也重置掉 */
+  background-color: var(--ef-control);
 }
 .narrow { width: 14rem; padding: 0.75rem; border: 1px dashed var(--ef-line-strong); }
 @media (max-width: 40rem) { .grid, .on-dark { grid-template-columns: 1fr; } }

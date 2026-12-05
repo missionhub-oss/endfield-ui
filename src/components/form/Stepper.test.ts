@@ -1,11 +1,12 @@
 /*
  * Stepper 的行为测试：加减、上下限、键盘、直接输入、按住连发、受控、动态精度、属性分发、Field。
  */
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { h } from "vue";
+import { defineCustomElement, h, nextTick, ref } from "vue";
 import Field from "./Field.vue";
 import Stepper from "./Stepper.vue";
+import stepperSource from "./Stepper.vue?raw";
 
 const input = (wrapper: ReturnType<typeof mount>) => wrapper.get('input[role="spinbutton"]');
 const minus = (wrapper: ReturnType<typeof mount>) =>
@@ -262,5 +263,159 @@ describe("Stepper", () => {
     expect(wrapper.attributes("data-size")).toBe("lg");
     expect(wrapper.classes()).toContain("ef-stepper--lg");
     expect(wrapper.classes()).toContain("w-40");
+  });
+
+  it("默认布局与尺寸降到 :where()，使用方一个类就能盖住", () => {
+    // scoped 样式在 jsdom 里不注入，直接检查源文件里的选择器。
+    expect(stepperSource).toContain(":where(.ef-stepper)");
+    expect(stepperSource).toContain(":where(.ef-stepper--sm)");
+    expect(stepperSource).toContain(":where(.ef-stepper--md)");
+    expect(stepperSource).toContain(":where(.ef-stepper--lg)");
+    // 焦点环不能跟着降级，否则使用方的布局类会把可访问性标记盖掉
+    expect(stepperSource).toMatch(/\.ef-stepper\s*\{\s*@include focus-ring-within;/);
+  });
+
+  it("运行中改 min 后，加减的边界立刻跟着变", async () => {
+    const wrapper = mount(Stepper, {
+      props: { defaultValue: 3, min: 1, max: 9 },
+    });
+    await wrapper.setProps({ min: 5 });
+    expect((input(wrapper).element as HTMLInputElement).value).toBe("3");
+    expect(minus(wrapper).attributes("disabled")).toBeDefined();
+    await plus(wrapper).trigger("click");
+    expect((input(wrapper).element as HTMLInputElement).value).toBe("5");
+  });
+
+  it("运行中切换 aria-describedby 不会停在 setup 的旧值", async () => {
+    const describedBy = ref("hint-a");
+    const wrapper = mount({
+      components: { Stepper },
+      setup: () => ({ describedBy }),
+      template: `<Stepper :default-value="3" :aria-describedby="describedBy" />`,
+    });
+    const field = wrapper.get('input[role="spinbutton"]');
+    expect(field.attributes("aria-describedby")).toBe("hint-a");
+
+    describedBy.value = "hint-b";
+    await nextTick();
+    expect(field.attributes("aria-describedby")).toBe("hint-b");
+  });
+
+  it("运行中切换 disabled / readOnly 都跟着走", async () => {
+    const wrapper = mount(Stepper, {
+      props: { defaultValue: 3 },
+    });
+    const field = input(wrapper);
+
+    await wrapper.setProps({ disabled: true });
+    expect(field.attributes("disabled")).toBeDefined();
+    expect(plus(wrapper).attributes("disabled")).toBeDefined();
+
+    await wrapper.setProps({ disabled: false, readOnly: true });
+    expect(field.attributes("disabled")).toBeUndefined();
+    expect(field.attributes("readonly")).toBeDefined();
+    expect(plus(wrapper).attributes("disabled")).toBeDefined();
+
+    // 原生小写写法等价
+    await wrapper.setProps({ readOnly: false, readonly: true });
+    expect(field.attributes("readonly")).toBeDefined();
+  });
+
+  it("Field 里的错误说明真的指到那段文字", () => {
+    const wrapper = mount(Field, {
+      props: { label: "数量", help: "库存 64 件。", error: "数量不能超过库存 64 件。" },
+      slots: {
+        default: () => h(Stepper, { defaultValue: 128 }),
+      },
+    });
+    const field = wrapper.get('input[role="spinbutton"]');
+    const ids = (field.attributes("aria-describedby") ?? "").split(" ");
+    const texts = ids.map((id) => wrapper.get(`#${id}`).text());
+    expect(texts.some((text) => text.includes("数量不能超过库存 64 件。"))).toBe(true);
+    expect(texts.some((text) => text.includes("库存 64 件。"))).toBe(true);
+  });
+
+  it("高对比模式补齐三格线：按钮一圈、数字格上下各一条", () => {
+    // jsdom 不跑媒体查询，直接核对源文件里的画法
+    const media = stepperSource.slice(
+      stepperSource.indexOf("@media (forced-colors: active)"),
+    );
+    expect(media).toMatch(
+      /\.ef-stepper__button\s*\{\s*border:\s*1px solid ButtonText/,
+    );
+    expect(media).toMatch(
+      /\.ef-stepper__field\s*\{\s*border-block:\s*1px solid ButtonText/,
+    );
+    expect(media).toMatch(
+      /\.ef-stepper__button:disabled\s*\{\s*border-color:\s*GrayText/,
+    );
+    expect(media).toMatch(
+      /\.ef-stepper__field:disabled\s*\{\s*border-color:\s*GrayText;\s*color:\s*GrayText/,
+    );
+  });
+
+  it("inputId 命名内部输入框；普通 Vue 写法的 id 也保留", () => {
+    const named = mount(Stepper, { props: { inputId: "qty-control" } });
+    expect(input(named).attributes("id")).toBe("qty-control");
+
+    // Vue 项目里照旧可以写 id，等价于 inputId
+    const native = mount(Stepper, { attrs: { id: "qty-native" } });
+    expect(input(native).attributes("id")).toBe("qty-native");
+    expect(input(native).attributes("id")).not.toBe(
+      native.attributes("id"),
+    );
+  });
+
+  it("把外部 controlled 值当成唯一事实：拒绝更新时不漂移", async () => {
+    const value = ref(2);
+    const wrapper = mount({
+      components: { Stepper },
+      setup: () => ({ value }),
+      template: `<Stepper :model-value="value" />`,
+    });
+    await wrapper.get('button[aria-label="增加"]').trigger("click");
+    // 父级没接收 update:modelValue，显示值仍停在 2
+    expect(value.value).toBe(2);
+    await nextTick();
+    expect(
+      (wrapper.get('input[role="spinbutton"]').element as HTMLInputElement).value,
+    ).toBe("2");
+  });
+});
+
+/* 原生入口：宿主 id 不复制给内部 input，input-id 单独命名；挂载后 disabled 跟着变 */
+const StepperElement = defineCustomElement(Stepper, { shadowRoot: false });
+if (!customElements.get("ef-stepper-test")) {
+  customElements.define("ef-stepper-test", StepperElement);
+}
+
+describe("Stepper 原生入口", () => {
+  it("host id 留在宿主上，内部 input 用 input-id；disabled 运行中生效", async () => {
+    const host = document.createElement("ef-stepper-test") as HTMLElement & {
+      disabled?: boolean;
+    };
+    host.id = "qty-host";
+    host.setAttribute("input-id", "qty-control");
+    host.setAttribute("default-value", "7");
+    host.setAttribute("aria-label", "数量");
+    document.body.append(host);
+    await nextTick();
+    await flushPromises();
+
+    const field = host.querySelector<HTMLInputElement>(
+      'input[role="spinbutton"]',
+    );
+    expect(field).not.toBeNull();
+    expect(host.id).toBe("qty-host");
+    expect(field?.id).toBe("qty-control");
+    expect(field?.value).toBe("7");
+    expect(field?.disabled).toBe(false);
+
+    host.setAttribute("disabled", "");
+    await nextTick();
+    await flushPromises();
+    expect(field?.disabled).toBe(true);
+
+    host.remove();
   });
 });

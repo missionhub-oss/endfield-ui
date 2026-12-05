@@ -28,8 +28,13 @@ const paragraphs = [
       <div class="frame-wrap">
         <div ref="scroller" class="frame" role="region" aria-label="测绘手记">
           <article>
-            <h4>测绘手记</h4>
-            <p v-for="text in paragraphs" :key="text">{{ text }}</p>
+            <div v-for="n in 2" :key="n" class="article-section">
+              <h4>第 {{ n }} 节</h4>
+              <p v-for="text in paragraphs" :key="text">{{ text }}</p>
+              <a :href="`#section-${n}`" class="jump">
+                第 {{ n }} 节的原始记录
+              </a>
+            </div>
             <p v-for="index in 6" :key="`repeat-${index}`">
               {{ `补充记录 ${index}：这一段只是为了把容器撑长，滚动后右下角会出现回到顶部的钮。` }}
             </p>
@@ -50,8 +55,13 @@ const paragraphs = [
       <div class="frame-wrap">
         <div ref="scrollerSmall" class="frame" role="region" aria-label="测绘手记（小）">
           <article>
-            <h4>测绘手记</h4>
-            <p v-for="text in paragraphs" :key="text">{{ text }}</p>
+            <div v-for="n in 2" :key="n" class="article-section">
+              <h4>第 {{ n }} 节</h4>
+              <p v-for="text in paragraphs" :key="text">{{ text }}</p>
+              <a :href="`#section-${n}`" class="jump">
+                第 {{ n }} 节的原始记录
+              </a>
+            </div>
           </article>
         </div>
         <BackToTop
@@ -79,13 +89,18 @@ const paragraphs = [
       </p>
       <div class="column">
         <article>
-          <h4>测绘手记</h4>
-          <p v-for="text in paragraphs" :key="text">{{ text }}</p>
-          <p v-for="index in 10" :key="`sticky-${index}`">
-            {{ `补充记录 ${index}：这一栏比视口长，往下滚时按钮贴住视口下沿，滚到栏末才停下。` }}
-          </p>
+          <div v-for="n in 4" :key="n" class="article-section">
+            <h4>第 {{ n }} 节</h4>
+            <p v-for="text in paragraphs" :key="text">{{ text }}</p>
+            <p v-for="index in 2" :key="`sticky-${n}-${index}`">
+              {{ `补充记录 ${index}：这一栏比视口长，往下滚时按钮贴住视口下沿，滚到栏末才停下。` }}
+            </p>
+            <a :href="`#section-${n}`" class="jump">
+              第 {{ n }} 节的原始记录
+            </a>
+          </div>
         </article>
-        <BackToTop class="to-sticky" aria-label="回到这一页的顶部" />
+        <BackToTop class="to-sticky" />
       </div>
     </section>
   </div>
@@ -110,8 +125,22 @@ h3 {
 }
 .frame { height: 20rem; overflow-y: auto; padding: 1rem; }
 article { display: grid; gap: 0.75rem; }
+.article-section { display: grid; gap: 0.75rem; }
 h4 { margin: 0; font-size: var(--ef-text-base); font-weight: 700; }
 article p { margin: 0; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
+/* 参考 story 在每个小节末尾放一个锚点，用来验证回顶后的下一次 Tab 落点 */
+.jump {
+  justify-self: start;
+  font-size: var(--ef-text-sm);
+  color: var(--ef-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.25rem;
+}
+/* 演示页的锚点也要有可见焦点，和组件里的 focus-ring 一致 */
+.jump:focus-visible {
+  outline: 2px solid var(--ef-focus);
+  outline-offset: 2px;
+}
 .note { margin: 0; max-width: 40rem; font-size: var(--ef-text-sm); color: var(--ef-ink-secondary); }
 
 /* 库不做布局工具类：容器里的位置由使用方自己的 class 给，12px + 1px 边线 = 13px */

@@ -115,6 +115,10 @@ const props = withDefaults(defineProps<BannerAlertProps>(), {
   width: "30em",
   keepMounted: false,
   modal: true,
+  /* 联合类型里有 boolean，Vue 会把缺省值转成 false；显式写回“省略即默认” */
+  keyboardCloseable: undefined,
+  initialFocus: undefined,
+  finalFocus: undefined,
 });
 
 const emit = defineEmits<{
@@ -122,7 +126,37 @@ const emit = defineEmits<{
 }>();
 
 const attrs = useAttrs();
-const { open, busy, run, setOpen } = useAlertActions(props);
+/*
+ * 用 getter 转发 props，让 useAlertActions 里的 value / loading / 回调
+ * 始终读到最新值；onOpenChange 同时发 update:open 和外部回调。
+ */
+const { open, busy, run, setOpen } = useAlertActions({
+  get open() {
+    return props.open;
+  },
+  get defaultOpen() {
+    return props.defaultOpen;
+  },
+  get loading() {
+    return props.loading;
+  },
+  get onConfirm() {
+    return props.onConfirm;
+  },
+  get onCancel() {
+    return props.onCancel;
+  },
+  get onDismiss() {
+    return props.onDismiss;
+  },
+  get onClose() {
+    return props.onClose;
+  },
+  onOpenChange(next) {
+    emit("update:open", next);
+    props.onOpenChange?.(next);
+  },
+});
 const { anchorRef: setPortalAnchor, portalRef } = usePortalScope();
 
 const content = ref<ComponentPublicInstance | null>(null);
@@ -139,11 +173,9 @@ function portalAnchor(node: Element | ComponentPublicInstance | null) {
   if (el instanceof Element) setPortalAnchor(el);
 }
 
-/* 状态变化只在这里通知外部；外部改 open 不会再触发一次 setter */
+/* 关闭前把闪动帧的当前透明度交给退出关键帧，避免先跳回不透明。
+   update:open 已由 useAlertActions 的 onOpenChange 发出，外部改 open 不再回发。 */
 watch(open, (next) => {
-  emit("update:open", next);
-
-  /* 关闭前把闪动帧的当前透明度交给退出关键帧，避免先跳回不透明 */
   for (const el of [contentBody.value, actions.value]) {
     if (!el) continue;
     if (next) el.style.removeProperty("--ef-game-alert-exit-opacity");

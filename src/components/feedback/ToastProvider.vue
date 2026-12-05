@@ -15,6 +15,9 @@
  * 消息和操作标签可以给任意节点；操作标签给函数时，函数拿到 close，
  * 由自定义节点自己决定何时关掉这一条。
  *
+ * 原生入口：<ef-toast-provider> 挂载后可直接 element.toast(...) / element.dismiss()，
+ * 方法由 defineExpose 同步到自定义元素上，页面不需要再包一层 Vue。
+ *
  * 公开类型与 useToast 从本文件一并导出，宿主入口的自动索引能直接拿到。
  */
 import type { VNodeChild } from "vue";
@@ -23,6 +26,9 @@ import type { ToastPlacement, ToastTone } from "./useToast";
 
 /* 语气与位置仍由共享模块定义；这里只把消息 / 操作标签放宽到节点 */
 export type { ToastPlacement, ToastTone };
+
+/* 模块级递增：同一页偶尔挂了两份 Provider 时，DOM id 也不会撞，aria-labelledby 不会串 */
+let toastCounter = 0;
 
 export interface ToastAction {
   /**
@@ -76,13 +82,14 @@ export interface ToastProviderProps {
   label?: string;
   /** 关闭图标的可访问名称。 */
   closeLabel?: string;
-  /** 同时最多显示几条；默认 1，和设计规范一样，新的替换旧的。 */
+  /** 同时最多显示几条；默认 1，和设计规范一样，新的替换旧的。最多 3 条，再多按 3 条处理。 */
   max?: number;
 }
 </script>
 
 <script setup lang="ts">
 import {
+  cloneVNode,
   computed,
   isVNode,
   nextTick,
@@ -90,6 +97,7 @@ import {
   onMounted,
   provide,
   ref,
+  watch,
   type Component,
   type ComponentPublicInstance,
   type FunctionalComponent,
@@ -114,7 +122,15 @@ const ACTION_DURATION = 8000;
 
 /* 划走阈值和阻尼：参考基元按 40px 判断划够了没有 */
 const SWIPE_THRESHOLD = 40;
+/* 反向撤销：越过阈值后回退至少 10px 就当作反悔，松手回原位 */
+const REVERSE_CANCEL_THRESHOLD = 10;
 const OPPOSITE_DAMPING = 0.5;
+
+/* max 上限：多条要向上堆叠，三层以上在矮视口会顶出屏幕；参考本身只显示一条 */
+const MAX_TOASTS = 3;
+
+/* 淡出时长和 --ef-duration-fast 一致；退场期间不急着恢复计时 */
+const LEAVE_DURATION = 200;
 
 interface ToastItem {
   id: string;
@@ -129,6 +145,8 @@ interface ToastItem {
   swipeY: number;
   /** 正在拖动：过渡整个关掉，位置贴着指针。 */
   swiping: boolean;
+  /** 拖动方向：给消费方 CSS 的 data-swipe-direction 钩子用。 */
+  swipeDirection: "right" | "down" | null;
   /** 量出来的高度：叠放时旧的按新条的高度往上让位。 */
   height: number;
 }
@@ -141,6 +159,10 @@ interface SwipeState {
   firstMove: boolean;
   /** 锁成单轴：横向只走右，纵向只走下。 */
   axis: "x" | "y" | null;
+  /** 相对拖拽起点走过的最远正向位移，用来判断有没有越过阈值、以及回退了多少。 */
+  peak: number;
+  /** 已经反悔：松手不能把提示划走。 */
+  cancelled: boolean;
 }
 
 /* 和提示条一样，四种色调用四种不同外形的图标 */
@@ -156,11 +178,12 @@ const VNodeContent: FunctionalComponent<{ content: VNodeChild }> = (props) =>
   props.content;
 
 const items = ref<ToastItem[]>([]);
-let counter = 0;
 
 /* VNode 与操作对象不进响应式数组：避免深层解包，也避免把组件做成响应式代理 */
 const messages = new Map<string, VNodeChild>();
 const actions = new Map<string, ToastAction>();
+/* 隐藏播报区用的独立副本：入队时克隆一次，模板每次渲染复用同一个节点 */
+const announcerMessages = new Map<string, VNodeChild>();
 
 /* 计时器不放进响应式状态：暂停/恢复时只是清掉再排一个，不该触发重渲染 */
 const timers = new Map<string, number>();
@@ -180,14 +203,30 @@ let resizeObserver: ResizeObserver | null = null;
 const region = ref<HTMLElement | null>(null);
 const regionHovered = ref(false);
 const regionFocused = ref(false);
+/* 手指按住期间也算展开：关闭按钮和读屏的展开态跟悬停一致 */
+const touchExpanded = ref(false);
 const windowActive = ref(true);
 /* 关闭按钮自己的焦点：有焦点时从 aria-hidden 里放出来 */
 const closeFocusedId = ref<string | null>(null);
 /* F6 进来之前焦点在哪：关掉提示后要还回去 */
-let prevFocusElement: HTMLElement | null = null;
+const prevFocusElement = ref<HTMLElement | null>(null);
+/* 正在淡出的条：指针这时移出区域，要等它们走完再恢复计时 */
+const leaving = new Set<string>();
+const leaveTimers = new Map<string, number>();
+/* 指针已经离开，但因为退场或触摸还没真正恢复计时 */
+let mouseLeavePending = false;
+/* 手指按住期间不恢复计时：等到 pointerup / pointercancel */
+let touchActive = false;
 
-/* 悬停或焦点在区域里时，关闭按钮才进读屏的可访问树 */
-const regionExpanded = computed(() => regionHovered.value || regionFocused.value);
+/* 悬停、键盘焦点或手指按住时，关闭按钮才进读屏的可访问树 */
+const regionExpanded = computed(
+  () => regionHovered.value || regionFocused.value || touchExpanded.value,
+);
+
+/* 有焦点的条才允许 Tab 守卫把焦点送进来（守卫只在 F6 之后的 Tab 链里出现） */
+const showFocusGuards = computed(
+  () => prevFocusElement.value !== null && items.value.length > 0,
+);
 /* 警告与失败另用一份隐藏的 role=alert 播报，和参考一样 */
 /* 递归的 VNode 类型会让 filter 的泛型实例化过深，改为手写循环 */
 const urgentItems = computed(() => {
@@ -256,8 +295,16 @@ function pauseTimer(id: string) {
 }
 
 function resumeTimer(id: string) {
-  // 指针停在区域上、焦点在区域里、或者窗口在后台，都不继续计时
-  if (timers.has(id) || regionHovered.value || regionFocused.value || !windowActive.value) return;
+  // 指针停在区域上、焦点在区域里、手指按住、或者窗口在后台，都不继续计时
+  if (
+    timers.has(id) ||
+    regionHovered.value ||
+    regionFocused.value ||
+    touchExpanded.value ||
+    !windowActive.value
+  ) {
+    return;
+  }
   const left = remaining.get(id);
   if (left !== undefined && left > 0) startTimer(id, left);
 }
@@ -270,20 +317,130 @@ function resumeAll() {
   for (const item of items.value) resumeTimer(item.id);
 }
 
+/* 最近一次交互是不是键盘：jsdom 的 :focus-visible 对 aria-hidden 按钮会误判，用它兜底 */
+let keyboardModality = false;
+
+/* 和参考的 isFocusVisible 对齐：只有键盘来源的焦点才算“展开” */
+function isFocusVisible(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) return false;
+  if (element.matches(":focus-visible")) return true;
+  // 指针按下之后的焦点不算键盘焦点；浏览器里这条分支不会被主动走到
+  return keyboardModality && document.activeElement === element;
+}
+
 /* 悬停在提示区域上：所有条一起暂停，和参考的视口行为一致 */
 function onRegionEnter() {
+  mouseLeavePending = false; // 指针又回来了，取消等待中的恢复
+  // 参考在悬停时暂停、并让关闭按钮进入可访问树；重复进入不重复暂停
+  if (regionHovered.value) return;
   regionHovered.value = true;
   pauseAll();
 }
 
-function onRegionLeave() {
+/* 指针在提示上移动也算悬停：替换出来的新条可能已经在计时 */
+function onRegionMove() {
+  // 参考把 mousemove 和 mouseenter 走同一个处理：每次都确保处于悬停态
+  onRegionEnter();
+}
+
+/* 手指按住时也算展开，并暂停所有计时；松手或取消后按记录恢复 */
+function onRegionPointerDown(event: PointerEvent) {
+  if (event.pointerType !== "touch") return;
+  touchActive = true;
+  touchExpanded.value = true;
+  mouseLeavePending = false;
+  pauseAll();
+}
+
+/* 指针/触摸在区域里离开或抬起时都走这里：鼠标悬停另有 mouseleave 管 */
+function onRegionPointerEnd(event: PointerEvent) {
+  if (event.pointerType !== "touch") return;
+  releaseTouch();
+}
+
+/* 手指抬起：收起触摸展开态，没被指针/焦点接住就恢复计时 */
+function releaseTouch() {
+  if (!touchActive && !touchExpanded.value) return;
+  touchActive = false;
+  touchExpanded.value = false;
+  flushMouseLeave();
+  resumeAll(); // touchExpanded 已落下，这里能真正恢复；同时被悬停/焦点挡住时 resumeTimer 会跳过
+}
+
+/* 退场中的条先记下来：指针这时移出区域，要等淡出结束再恢复计时 */
+function trackLeaving(id: string) {
+  if (leaving.has(id)) return;
+  leaving.add(id);
+  // 一个 id 只排一个兜底计时器；TransitionGroup 的 after-leave 没来也能按时释放
+  const timer = window.setTimeout(() => {
+    leaveTimers.delete(id);
+    finishLeaving(id);
+  }, LEAVE_DURATION);
+  leaveTimers.set(id, timer);
+}
+
+function finishLeaving(id: string) {
+  const timer = leaveTimers.get(id);
+  if (timer !== undefined) window.clearTimeout(timer);
+  leaveTimers.delete(id);
+  leaving.delete(id);
+  flushMouseLeave();
+}
+
+/* 把 transition 状态同步成消费方可用的 data-* 钩子 */
+function onToastBeforeEnter(element: Element) {
+  const node = element as HTMLElement;
+  node.dataset.startingStyle = "";
+  // 挂到下一帧绘制之后：首帧能吃到初始样式，随后摘掉让过渡真正跑起来
+  const drop = () => delete node.dataset.startingStyle;
+  if (typeof window.requestAnimationFrame !== "function") {
+    drop(); // 没有帧回调的环境（服务端渲染 / 极老内核）就不要留一个摘不掉的钩子
+    return;
+  }
+  window.requestAnimationFrame(() => window.requestAnimationFrame(drop));
+}
+
+function onToastBeforeLeave(element: Element) {
+  const node = element as HTMLElement;
+  node.dataset.endingStyle = "";
+  const id = node.dataset.toastId;
+  if (id) trackLeaving(id);
+}
+
+function onToastAfterLeave(element: Element) {
+  const node = element as HTMLElement;
+  delete node.dataset.endingStyle;
+  const id = node.dataset.toastId;
+  if (id) finishLeaving(id);
+}
+
+function flushMouseLeave() {
+  if (!mouseLeavePending) return;
+  // 还在淡出的条、或者手指还按着：先别恢复，等它们结束
+  if (leaving.size > 0 || touchActive) return;
+
+  mouseLeavePending = false;
   regionHovered.value = false;
   resumeAll();
 }
 
-function onRegionFocusIn() {
+function onRegionLeave() {
+  // 参考会先记下“指针走了”，等退场动画结束再真正收起来
+  mouseLeavePending = true;
+  flushMouseLeave();
+}
+
+function onRegionFocusIn(event: FocusEvent) {
   if (regionFocused.value) return;
+
+  const target = event.target as Element | null;
+  // 守卫只是焦点链上的中转站，不要把它当成进入了提示
+  if (target?.closest(".ef-toast__focus-guard")) return;
+  // 鼠标点进来不进入键盘展开态：参考只认 :focus-visible；F6 的展开态由键盘处理函数直接设置
+  if (!isFocusVisible(target)) return;
+
   regionFocused.value = true;
+  // 键盘焦点同样暂停所有计时：参考的 expanded 也把 focused 算在内
   pauseAll();
 }
 
@@ -296,6 +453,7 @@ function onRegionFocusOut(event: FocusEvent) {
 }
 
 function onCloseFocus(id: string) {
+  // 和参考 ToastClose 一样：按钮自己拿到焦点就先从 aria-hidden 里放出来，鼠标点也算
   closeFocusedId.value = id;
 }
 
@@ -304,18 +462,28 @@ function onCloseBlur(id: string) {
 }
 
 function restorePrevFocus() {
-  if (prevFocusElement?.isConnected) prevFocusElement.focus({ preventScroll: true });
+  const previous = prevFocusElement.value;
+  // body / html 不能真正接住焦点，留着会让焦点卡在看不见的守卫上
+  if (!previous) return;
+  if (previous === document.body || previous === document.documentElement) {
+    (document.activeElement as HTMLElement | null)?.blur();
+    return;
+  }
+  if (previous.isConnected) previous.focus({ preventScroll: true });
 }
 
 /* 区域里最后一条关掉后清交互状态；还留着的条把暂停真正恢复 */
 function resetInteractionState() {
   regionHovered.value = false;
   regionFocused.value = false;
+  touchExpanded.value = false;
   closeFocusedId.value = null;
+  mouseLeavePending = false;
+  touchActive = false;
   resumeAll();
 }
 
-function removeToast(id: string) {
+function removeToast(id: string, replacing = false) {
   /* Vue 的 Ref 展开会把数组方法的泛型推到过深，这里按元素类型取一次 */
   const index = (items.value as ToastItem[]).findIndex(
     (item: ToastItem) => item.id === id,
@@ -323,20 +491,25 @@ function removeToast(id: string) {
   if (index === -1) return;
 
   const node = region.value?.querySelector<HTMLElement>(`[data-toast-id="${id}"]`);
-  const hadFocus = !!node && node.contains(document.activeElement);
+  const active = document.activeElement;
+  // 参考只在键盘焦点（focus-visible）被删掉时搬焦点；鼠标点关闭就让焦点自然离开
+  const hadFocus = !!node && !!active && node.contains(active) && isFocusVisible(active);
 
   clearTimer(id);
   swipes.delete(id);
   forgetToast(id);
   messages.delete(id);
   actions.delete(id);
+  announcerMessages.delete(id);
   if (closeFocusedId.value === id) closeFocusedId.value = null;
+  // 从列表拿掉不等于已经淡出：记下来，指针移出时先别急着恢复计时
+  trackLeaving(id);
   items.value = (items.value as ToastItem[]).filter(
     (item: ToastItem) => item.id !== id,
   );
 
-  // 最后一条拿掉后指针还停在原来的位置：交互状态一起清掉，别把下一条的计时卡住
-  if (items.value.length === 0) resetInteractionState();
+  // 新条马上顶上时保留悬停/焦点态；真的一条都不剩才清交互状态
+  if (items.value.length === 0 && !replacing) resetInteractionState();
 
   if (!hadFocus) return;
 
@@ -354,13 +527,16 @@ function removeToast(id: string) {
 function closeAll() {
   if (items.value.length === 0) return;
 
-  const hadFocus = !!region.value?.contains(document.activeElement);
+  const active = document.activeElement;
+  const hadFocus =
+    !!active && !!region.value?.contains(active) && isFocusVisible(active);
   for (const item of items.value) {
     clearTimer(item.id);
     swipes.delete(item.id);
     forgetToast(item.id);
     messages.delete(item.id);
     actions.delete(item.id);
+    announcerMessages.delete(item.id);
   }
   items.value = [];
   resetInteractionState();
@@ -374,23 +550,33 @@ function isToastOptions(input: ToastInput): input is ToastOptions {
     typeof input === "object" &&
     input !== null &&
     !Array.isArray(input) &&
+    !isVNode(input) &&
     "message" in input
   );
 }
 
+/* max 不是有限数（NaN / Infinity）时按默认 1 处理，避免比较永远为 false 导致不裁剪 */
+function visibleLimit() {
+  if (!Number.isFinite(props.max)) return 1;
+  return Math.min(MAX_TOASTS, Math.max(1, Math.floor(props.max)));
+}
+
 function addToast(input: ToastInput): string {
   const options: ToastOptions = isToastOptions(input) ? input : { message: input };
-  const id = `ef-toast-${++counter}`;
+  const id = `ef-toast-${++toastCounter}`;
+  const tone = options.tone ?? "neutral";
 
   // 替换最旧的一条会把区域状态清掉；先记住新条要不要从暂停开始
   const startPaused = regionExpanded.value || !windowActive.value;
 
   messages.set(id, options.message);
+  // 警告与失败要一份独立的节点副本，供隐藏的 role=alert 播报；只在入队时克隆一次
+  if (isUrgent(tone)) announcerMessages.set(id, cloneContent(options.message));
   if (options.action) actions.set(id, options.action);
 
   const item: ToastItem = {
     id,
-    tone: options.tone ?? "neutral",
+    tone,
     // 显式 duration 优先；带操作且没写时用 8 秒；否则用 Provider 的默认值
     duration: options.duration ?? (options.action ? ACTION_DURATION : props.duration),
     // 和设计规范一致：只有传入的操作或显式的 duration: 0 才给关闭图标
@@ -398,15 +584,17 @@ function addToast(input: ToastInput): string {
     swipeX: 0,
     swipeY: 0,
     swiping: false,
+    swipeDirection: null,
     height: 0,
   };
 
   // 同时只留 max 条：新的替换最旧的那条，让两条在原位交替
-  const limit = Math.max(1, Math.floor(props.max));
+  const limit = visibleLimit();
   while (items.value.length >= limit) {
     const oldest = items.value[0];
     if (!oldest) break;
-    removeToast(oldest.id);
+    // 替换不是“最后一条都没了”：悬停/焦点状态保留，新条才能继续从暂停开始
+    removeToast(oldest.id, true);
   }
 
   items.value = [...items.value, item];
@@ -427,6 +615,19 @@ function dismiss(id?: string) {
   removeToast(id);
 }
 
+/* 运行中把 max 调小：立刻裁掉多出来的旧条，别让它们堆在视口外 */
+watch(
+  () => props.max,
+  () => {
+    const limit = visibleLimit();
+    while (items.value.length > limit) {
+      const oldest = items.value[0];
+      if (!oldest) break;
+      removeToast(oldest.id);
+    }
+  },
+);
+
 function runAction(item: ToastItem) {
   actionFor(item.id)?.onClick?.();
   dismiss(item.id); // 操作执行完，这条随即关掉
@@ -443,16 +644,40 @@ function actionContent(item: ToastItem): VNodeChild {
   return label ?? null;
 }
 
-/* role=alert 的隐藏副本只要文字：把节点里的文本摘出来 */
-function plainText(node: VNodeChild): string {
-  if (node === null || node === undefined || typeof node === "boolean") return "";
-  if (typeof node === "string" || typeof node === "number") return String(node);
-  if (Array.isArray(node)) return node.map(plainText).join("");
-  if (isVNode(node)) {
-    if (node.type === "br") return " ";
-    return plainText(node.children as VNodeChild);
+/* 和参考的 hasRenderableChildren 一致：空字符串 / null / 布尔都不算内容 */
+function isRenderableNode(node: VNodeChild): boolean {
+  if (node === null || node === undefined || typeof node === "boolean" || node === "") {
+    return false;
   }
-  return "";
+  if (Array.isArray(node)) return node.some(isRenderableNode);
+  return true;
+}
+
+function hasBuiltInAction(item: ToastItem) {
+  return !isCustomAction(item) && isRenderableNode(actionFor(item.id)?.label as VNodeChild);
+}
+
+/* 隐藏播报区要独立挂一份节点：同一个 VNode 不能在两处同时挂载 */
+function cloneContent(node: VNodeChild): VNodeChild {
+  if (Array.isArray(node)) return node.map(cloneContent);
+  if (!isVNode(node)) return node;
+
+  const clone = cloneVNode(node);
+  // cloneVNode 会带上已经挂载过的 el / component，清掉才能作为独立的一份挂出去
+  clone.el = null;
+  clone.component = null;
+
+  const children = clone.children;
+  if (Array.isArray(children)) {
+    clone.children = children.map(cloneContent) as typeof clone.children;
+  } else if (isVNode(children)) {
+    clone.children = cloneContent(children) as typeof clone.children;
+  }
+  return clone;
+}
+
+function announcerFor(id: string): VNodeChild {
+  return announcerMessages.get(id) ?? null;
 }
 
 /* 挂载时量一次，之后窗口变窄导致换行也能跟上 */
@@ -509,7 +734,7 @@ function forgetToast(id: string) {
   toastRefs.delete(id);
 }
 
-/* 居中交给 auto margin；transform 只在拖动或叠放时出现，静止的单条不建立层叠上下文 */
+/* 水平居中交给 auto margin；transform 只在拖动或叠放时出现，静止的单条不建立层叠上下文 */
 function toastTransform(item: ToastItem, index: number) {
   const newer = (items.value as ToastItem[]).slice(index + 1);
   let offset = 0;
@@ -543,7 +768,13 @@ function onPointerDown(event: PointerEvent, item: ToastItem) {
   const target = event.target as Element | null;
   if (target?.closest("button,a,input,textarea,select,[role=button],[data-swipe-ignore]")) return;
 
-  if (event.pointerType === "touch") pauseAll(); // 手指按住时也不倒计时
+  if (event.pointerType === "touch") {
+    touchActive = true;
+    // 手指按住也算展开：关闭按钮和读屏的展开态跟悬停一致
+    touchExpanded.value = true;
+    mouseLeavePending = false;
+    pauseAll(); // 手指按住时也不倒计时
+  }
 
   swipes.set(item.id, {
     pointerId: event.pointerId,
@@ -551,8 +782,11 @@ function onPointerDown(event: PointerEvent, item: ToastItem) {
     startY: event.clientY,
     firstMove: true,
     axis: null,
+    peak: 0,
+    cancelled: false,
   });
   item.swiping = true;
+  item.swipeDirection = null;
   (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
 }
 
@@ -585,6 +819,25 @@ function onPointerMove(event: PointerEvent, item: ToastItem) {
     item.swipeX = 0;
     item.swipeY = dampOpposite(dy);
   }
+
+  // 只在划向右/下时给出方向钩子；参考里左/上的方向不在允许列表内，不进 state
+  const offset = state.axis === "x" ? dx : dy;
+  if (offset > 0) {
+    item.swipeDirection = state.axis === "x" ? "right" : "down";
+  }
+
+  // 越过阈值后反向回退 10px：记成反悔，松手回原位
+  const distance = Math.max(item.swipeX, item.swipeY);
+  if (distance > state.peak) {
+    state.peak = distance;
+    // 重新往前划得更远：恢复“要关”的判断
+    if (distance > SWIPE_THRESHOLD) state.cancelled = false;
+  } else if (
+    state.peak > SWIPE_THRESHOLD &&
+    state.peak - distance >= REVERSE_CANCEL_THRESHOLD
+  ) {
+    state.cancelled = true;
+  }
 }
 
 function finishSwipe(event: PointerEvent, item: ToastItem, cancelled: boolean) {
@@ -598,10 +851,11 @@ function finishSwipe(event: PointerEvent, item: ToastItem, cancelled: boolean) {
   }
 
   item.swiping = false; // 先把过渡装回去，再决定是滑回还是淡出
-  if (event.pointerType === "touch") resumeAll();
+  if (event.pointerType === "touch") releaseTouch();
 
+  // 反悔视为没划够：方向钩子和位移一起在回位时清掉
   const distance = Math.max(item.swipeX, item.swipeY);
-  if (!cancelled && distance > SWIPE_THRESHOLD) {
+  if (!cancelled && !state.cancelled && distance > SWIPE_THRESHOLD) {
     // 划够了：停在手指松开的位置淡出，等这一帧把过渡装回去再移除
     void nextTick(() => dismiss(item.id));
     return;
@@ -609,6 +863,7 @@ function finishSwipe(event: PointerEvent, item: ToastItem, cancelled: boolean) {
 
   item.swipeX = 0;
   item.swipeY = 0;
+  item.swipeDirection = null;
 }
 
 function onPointerUp(event: PointerEvent, item: ToastItem) {
@@ -646,17 +901,29 @@ const api = Object.assign(
 
 provide(TOAST_INJECTION_KEY, api as unknown as BaseToastApi);
 
+/*
+ * 原生入口没有 Vue 的 inject：defineExpose 会把这两个方法挂到 <ef-toast-provider> 元素上，
+ * 页面里可以直接 element.toast("已保存") / element.dismiss()。
+ */
+defineExpose({
+  toast: (input: ToastInput) => addToast(input),
+  dismiss,
+});
+
 /* F6 把焦点送到提示区域：Teleport 到 body 末尾后，正常 Tab 很难走到 */
 function onWindowKeydown(event: KeyboardEvent) {
+  keyboardModality = true;
   if (event.key !== "F6" || items.value.length === 0) return;
   if (event.target === region.value) return; // 已经落在区域上，不用再进一次
   event.preventDefault();
 
   const active = document.activeElement as HTMLElement | null;
   // 只在焦点本来就在区域外时记录，免得把区域里的节点当成“回来的地方”
-  if (!active || !region.value?.contains(active)) prevFocusElement = active;
+  if (!active || !region.value?.contains(active)) prevFocusElement.value = active;
 
   region.value?.focus({ preventScroll: true });
+  // 键盘来源直接进入展开态；鼠标点进来的会在 onRegionFocusIn 里被 :focus-visible 挡掉
+  regionFocused.value = true;
   pauseAll();
 }
 
@@ -664,6 +931,26 @@ function onWindowKeydown(event: KeyboardEvent) {
 function onRegionKeydown(event: KeyboardEvent) {
   if (event.key !== "Tab" || !event.shiftKey || event.target !== region.value) return;
   event.preventDefault();
+  restorePrevFocus();
+}
+
+/*
+ * 视口前后的焦点守卫，对齐参考的 FocusGuard：
+ * - 从视口 Shift+Tab 落到前守卫 → 送到第一条提示；
+ * - 从最后一条提示 Tab 落到后守卫 → 还回 F6 之前的元素。
+ */
+function onFocusGuard(event: FocusEvent, edge: "start" | "end") {
+  // 只有从视口本身 Shift+Tab 落到前守卫，才把焦点送进第一条提示
+  if (edge === "start" && event.relatedTarget === region.value) {
+    const first = (items.value as ToastItem[])[0];
+    const node = first
+      ? region.value?.querySelector<HTMLElement>(`[data-toast-id="${first.id}"]`)
+      : null;
+    if (node) {
+      node.focus({ preventScroll: true });
+      return;
+    }
+  }
   restorePrevFocus();
 }
 
@@ -677,17 +964,27 @@ function onWindowFocus() {
   resumeAll();
 }
 
+/* 记录输入方式：指针按下之后的焦点不算键盘焦点；jsdom 的 :focus-visible 对隐藏按钮不可靠 */
+function onWindowPointerDown() {
+  keyboardModality = false;
+}
+
 onMounted(() => {
   window.addEventListener("keydown", onWindowKeydown);
+  window.addEventListener("pointerdown", onWindowPointerDown, true);
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("focus", onWindowFocus);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onWindowKeydown);
+  window.removeEventListener("pointerdown", onWindowPointerDown, true);
   window.removeEventListener("blur", onWindowBlur);
   window.removeEventListener("focus", onWindowFocus);
   for (const id of [...timers.keys()]) clearTimer(id);
+  for (const timer of leaveTimers.values()) window.clearTimeout(timer);
+  leaveTimers.clear();
+  leaving.clear();
   swipes.clear();
   resizeObserver?.disconnect();
   resizeObserver = null;
@@ -695,6 +992,7 @@ onBeforeUnmount(() => {
   toastRefs.clear();
   messages.clear();
   actions.clear();
+  announcerMessages.clear();
 });
 </script>
 
@@ -705,6 +1003,7 @@ onBeforeUnmount(() => {
     <div
       ref="region"
       :class="['ef-toast__viewport', `ef-toast__viewport--${placement}`]"
+      :data-expanded="regionExpanded ? '' : undefined"
       role="region"
       :aria-label="label"
       aria-keyshortcuts="F6"
@@ -713,13 +1012,32 @@ onBeforeUnmount(() => {
       aria-relevant="additions text"
       tabindex="-1"
       @mouseenter="onRegionEnter"
+      @mousemove="onRegionMove"
       @mouseleave="onRegionLeave"
+      @pointerdown="onRegionPointerDown"
+      @pointerup="onRegionPointerEnd"
+      @pointercancel="onRegionPointerEnd"
       @focusin="onRegionFocusIn"
       @focusout="onRegionFocusOut"
       @keydown="onRegionKeydown"
     >
+      <!-- 前后焦点守卫：Tab 进出视口时还原参考的焦点链 -->
+      <span
+        v-if="showFocusGuards"
+        class="ef-toast__focus-guard"
+        data-ef-toast-guard="start"
+        tabindex="0"
+        aria-hidden="true"
+        @focus="onFocusGuard($event, 'start')"
+      />
+
       <!-- 新旧两条在同一个位置交替：旧的原地淡出，新的升上来 -->
-      <TransitionGroup name="ef-toast">
+      <TransitionGroup
+        name="ef-toast"
+        @before-enter="onToastBeforeEnter"
+        @before-leave="onToastBeforeLeave"
+        @after-leave="onToastAfterLeave"
+      >
         <div
           v-for="(item, index) in items"
           :key="item.id"
@@ -729,6 +1047,8 @@ onBeforeUnmount(() => {
           :class="`ef-toast--${item.tone}`"
           :data-type="item.tone"
           :data-swiping="item.swiping ? '' : undefined"
+          :data-swipe-direction="item.swipeDirection ?? undefined"
+          :data-expanded="regionExpanded ? '' : undefined"
           data-theme="dark"
           :role="roleFor(item.tone)"
           :aria-labelledby="`${item.id}-message`"
@@ -738,11 +1058,6 @@ onBeforeUnmount(() => {
           :style="{
             transform: toastTransform(item, index),
             transition: item.swiping ? 'none' : undefined,
-            /* 正中靠量出来的高度做竖直居中，根节点不用 transform */
-            marginTop:
-              placement === 'center' && item.height > 0
-                ? `${-item.height / 2}px`
-                : undefined,
           }"
           @keydown="onToastKeydown($event, item)"
           @pointerdown="onPointerDown($event, item)"
@@ -754,6 +1069,8 @@ onBeforeUnmount(() => {
           <div
             class="ef-toast__content"
             :class="{ 'ef-toast__content--dismissible': item.dismissible }"
+            :data-expanded="regionExpanded ? '' : undefined"
+            :data-behind="index < items.length - 1 ? '' : undefined"
           >
             <component
               :is="iconFor(item.tone)"
@@ -765,10 +1082,10 @@ onBeforeUnmount(() => {
               <VNodeContent :content="messageFor(item.id)" />
             </p>
 
-            <!-- 一个操作，比如“撤销”；点了执行并关掉这一条 -->
+            <!-- 一个操作，比如“撤销”；有可渲染内容才出现，空标签不留空按钮 -->
             <template v-if="actionFor(item.id)">
               <button
-                v-if="!isCustomAction(item)"
+                v-if="hasBuiltInAction(item)"
                 type="button"
                 class="ef-toast__action"
                 @click="runAction(item)"
@@ -776,7 +1093,7 @@ onBeforeUnmount(() => {
                 <VNodeContent :content="actionContent(item)" />
               </button>
               <!-- 自定义节点自己拿 close，不再包一层 button -->
-              <VNodeContent v-else :content="actionContent(item)" />
+              <VNodeContent v-else-if="isCustomAction(item)" :content="actionContent(item)" />
             </template>
 
             <!-- 有操作或 duration: 0 时才给关闭图标 -->
@@ -795,12 +1112,21 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </TransitionGroup>
+
+      <span
+        v-if="showFocusGuards"
+        class="ef-toast__focus-guard"
+        data-ef-toast-guard="end"
+        tabindex="0"
+        aria-hidden="true"
+        @focus="onFocusGuard($event, 'end')"
+      />
     </div>
 
     <!-- 警告与失败：未聚焦时根节点隐藏，另用这份读屏副本立刻播报 -->
     <div v-if="!regionFocused && urgentItems.length > 0" class="ef-toast__announcer">
       <div v-for="item in urgentItems" :key="item.id" role="alert" aria-atomic="true">
-        {{ plainText(messageFor(item.id)) }}
+        <VNodeContent :content="announcerFor(item.id)" />
       </div>
     </div>
   </Teleport>
@@ -811,10 +1137,8 @@ onBeforeUnmount(() => {
 
 /* --- 视口：固定的一条，本身不挡点击 -------------------------------- */
 
-.ef-toast__viewport:focus-visible {
-  outline: 2px solid var(--ef-focus);
-  outline-offset: 2px;
-}
+/* 焦点守卫：只在 Tab 链里占位，视觉上完全隐藏 */
+.ef-toast__focus-guard { @include sr-only; }
 
 .ef-toast__viewport {
   pointer-events: none;
@@ -867,7 +1191,11 @@ onBeforeUnmount(() => {
 
 .ef-toast__viewport--bottom .ef-toast { bottom: 0; }
 
-.ef-toast__viewport--center .ef-toast { top: 0; }
+.ef-toast__viewport--center .ef-toast {
+  top: 0;
+  /* 正中用自身高度的 -50% 抬起来，纯 CSS 完成，不再依赖 JS 量出的高度 */
+  translate: 0 -50%;
+}
 
 /* --- 内容 ---------------------------------------------------------- */
 
@@ -927,13 +1255,15 @@ onBeforeUnmount(() => {
 .ef-toast-enter-from,
 .ef-toast-leave-to { opacity: 0; }
 
-/* 底部的从下面来；正中没有“从哪来”，只淡入 */
+/* 底部的从下面来；正中没有“从哪来”，只淡入，但保持 -50% 的居中位移 */
 .ef-toast-enter-from { translate: 0 var(--ef-motion-shift-lg); }
-.ef-toast__viewport--center .ef-toast-enter-from { translate: none; }
+.ef-toast__viewport--center .ef-toast-enter-from { translate: 0 -50%; }
 
 /* 减少动态效果：去掉位移，只留几乎瞬间的透明度变化 */
 @media (prefers-reduced-motion: reduce) {
   .ef-toast-enter-from { translate: none; }
+  /* 正中靠 translate 居中，不能一起清掉，否则进场会先跳半条高度 */
+  .ef-toast__viewport--center .ef-toast-enter-from { translate: 0 -50%; }
 
   .ef-toast { transition-duration: var(--ef-duration-instant); }
 }

@@ -87,7 +87,7 @@ h3 {
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
 .row--end { align-items: flex-end; }
-.row--spaced { gap: 1.75rem; padding: 0.5rem; }
+.row--spaced { gap: 1.5rem; padding: 0.5rem; }
 .crew { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
 .crew li { display: flex; align-items: center; gap: 0.75rem; }
 .crew__text { display: flex; flex-direction: column; }

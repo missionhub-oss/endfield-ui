@@ -9,6 +9,7 @@
  *   field.id / field.invalid / field.describedBy
  */
 import { computed, inject, provide, type ComputedRef, type InjectionKey } from "vue";
+import { resolveHostFieldContext } from "./fieldHost";
 
 export type FieldContext = {
   /** 单个控件的 id；group 字段里有多个控件，不提供。 */
@@ -30,7 +31,10 @@ export function provideField(context: ComputedRef<FieldContext>) {
 
 /** 读取所在 Field 的状态；不在 Field 里时返回 null。 */
 export function useFieldContext(): ComputedRef<FieldContext> | null {
-  return inject(FIELD_KEY, null);
+  const injected = inject(FIELD_KEY, null);
+  if (injected) return injected;
+  /* 原生自定义元素里 provide 跨不过 app；web 入口会挂宿主链 resolver */
+  return resolveHostFieldContext();
 }
 
 type LocalControl = {

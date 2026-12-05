@@ -5,6 +5,14 @@ import { mount } from "@vue/test-utils";
 import { h } from "vue";
 import { describe, expect, it } from "vitest";
 import Navigator from "./Navigator.vue";
+import type { NavigatorProps } from "./Navigator.vue";
+import source from "./Navigator.vue?raw";
+
+/* 只取 <style> 段做源码契约检查；vitest 配了 css:false，样式不会进 jsdom */
+const style = source.slice(
+  source.indexOf("<style"),
+  source.lastIndexOf("</style>"),
+);
 
 const zones = ["谷地", "第七勘探区", "荒原", "旧输料口"];
 
@@ -37,6 +45,18 @@ describe("Navigator", () => {
     });
     expect(prev(wrapper).attributes("aria-label")).toBe("上一项");
     expect(next(wrapper).attributes("aria-label")).toBe("下一项");
+  });
+
+  it("按钮里只有图标，名称不重复塞进可见的子树", () => {
+    const wrapper = mount(Navigator, {
+      props: { items: zones },
+      attrs: { "aria-label": "勘探区" },
+    });
+    /* 参考只用 IconButton 的 aria-label；再放同名文本会被读屏读两遍 */
+    expect(prev(wrapper).text()).toBe("");
+    expect(next(wrapper).text()).toBe("");
+    expect(prev(wrapper).find("span").exists()).toBe(false);
+    expect(next(wrapper).find("span").exists()).toBe(false);
   });
 
   it("条目可以是节点，不只是字符串", () => {
@@ -149,5 +169,28 @@ describe("Navigator", () => {
     });
     expect(wrapper.attributes("data-size")).toBe("sm");
     expect(wrapper.text()).toContain("Item 2 of 4");
+  });
+
+  it("公开 Props 类型接受原生 data-* 钩子", () => {
+    // NavigatorProps 缺 data-* 索引时，这一句无法通过类型检查。
+    const props = {
+      items: zones,
+      "data-testid": "zones",
+      "data-theme": "dark",
+    } satisfies NavigatorProps;
+    expect(props["data-testid"]).toBe("zones");
+
+    /* 类型之外，运行时属性也要原样落到根节点 */
+    const wrapper = mount(Navigator, {
+      props: { items: zones },
+      attrs: { "data-testid": "zones" },
+    });
+    expect(wrapper.attributes("data-testid")).toBe("zones");
+  });
+
+  it("高对比模式不再给整颗胶囊多画一圈描边", () => {
+    /* 参考没有 forced-colors 规则；系统自己会替换根底色和两端圆钮的边框 */
+    expect(style).not.toContain("forced-colors");
+    expect(style).not.toContain("outline: 1px solid CanvasText");
   });
 });

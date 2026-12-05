@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /*
  * ContextMenu 演示：普通面板、固定深色面板，以及带复选/子菜单/危险项的完整菜单；
- * 最后一节把同一组操作同时挂在行右键和行尾“更多”上。
+ * 最后一节按参考把同一组操作同时挂在表格行右键和行尾“更多”上，
+ * 勾“置顶”让整行进入选中态，页面读得到同一份状态。
  */
 import { h, ref } from "vue";
 import { createIcon } from "../../icons/create-icon";
@@ -12,6 +13,12 @@ import DropdownMenuGroup from "./DropdownMenuGroup.vue";
 import DropdownMenuSeparator from "./DropdownMenuSeparator.vue";
 import DropdownMenuCheckboxItem from "./DropdownMenuCheckboxItem.vue";
 import DropdownMenuSub from "./DropdownMenuSub.vue";
+import Table from "../display/Table.vue";
+import TableBody from "../display/TableBody.vue";
+import TableCell from "../display/TableCell.vue";
+import TableHead from "../display/TableHead.vue";
+import TableHeaderCell from "../display/TableHeaderCell.vue";
+import TableRow from "../display/TableRow.vue";
 import IconButton from "../action/IconButton.vue";
 import Kbd from "../display/Kbd.vue";
 import { Lock } from "../../icons/Lock";
@@ -25,8 +32,19 @@ const MoreIcon = createIcon("MoreIcon", () =>
   }),
 );
 
+type Shipment = { id: string; cargo: string; station: string };
+
+/* 参考取前五行；这里用同一份数据同时驱动行右键与行尾“更多” */
+const shipments: Shipment[] = [
+  { id: "TR-2041", cargo: "滤芯组件", station: "四号采掘站" },
+  { id: "TR-2044", cargo: "密封环", station: "北岸中转站" },
+  { id: "TR-2048", cargo: "冷却液", station: "协作枢纽" },
+  { id: "TR-2051", cargo: "校准仪", station: "四号采掘站" },
+  { id: "TR-2055", cargo: "备用电池", station: "南岸码头" },
+];
+
 const pinned = ref(false);
-const rowPinned = ref(false);
+const pinnedRows = ref(new Set<string>());
 const last = ref("还没有操作");
 const drag = ref(40);
 const pointerMoves = ref(0);
@@ -40,9 +58,17 @@ function onPinned(value: boolean) {
   run(value ? "已置顶" : "已取消置顶");
 }
 
-function onRowPinned(value: boolean) {
-  rowPinned.value = value;
-  run(value ? "已置顶 TR-2041" : "已取消置顶 TR-2041");
+function isPinned(id: string) {
+  return pinnedRows.value.has(id);
+}
+
+/* 勾选即选中整行：参考里行选中和“置顶”是同一份状态 */
+function toggleRowPinned(id: string, value: boolean) {
+  const next = new Set(pinnedRows.value);
+  if (value) next.add(id);
+  else next.delete(id);
+  pinnedRows.value = next;
+  run(value ? `已置顶 ${id}` : `已取消置顶 ${id}`);
 }
 </script>
 
@@ -125,71 +151,86 @@ function onRowPinned(value: boolean) {
 
     <section>
       <h3>行右键与行尾的更多，是同一组操作</h3>
-      <div class="row">
-        <ContextMenu>
-          <template #trigger>
-            <div
-              class="row__area"
-              tabindex="0"
-              aria-haspopup="menu"
-              aria-label="运输批次 TR-2041，按 Shift+F10 打开菜单"
-            >
-              <span class="row__id">TR-2041</span>
-              <span>滤芯组件</span>
-              <span class="row__station">四号采掘站</span>
-
-              <!-- 行尾的“更多”也在右键区里：右击它和右击行是同一份菜单 -->
-              <DropdownMenu align="end">
-                <template #trigger>
-                  <IconButton size="sm" aria-label="TR-2041 的更多操作">
-                    <MoreIcon />
-                  </IconButton>
-                </template>
-                <DropdownMenuItem @click="run('复制了 TR-2041 的链接')">
-                  复制链接
-                </DropdownMenuItem>
-                <DropdownMenuItem @click="run('打印了 TR-2041 的单据')">
-                  打印单据
-                </DropdownMenuItem>
-                <DropdownMenuCheckboxItem
-                  :model-value="rowPinned"
-                  @update:model-value="onRowPinned"
-                >
-                  置顶
-                </DropdownMenuCheckboxItem>
-                <DropdownMenuSub label="改派到">
-                  <DropdownMenuItem @click="run('TR-2041 改派到北区')">北区</DropdownMenuItem>
-                  <DropdownMenuItem @click="run('TR-2041 改派到南岸')">南岸</DropdownMenuItem>
-                </DropdownMenuSub>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem tone="danger" @click="run('撤回了 TR-2041')">
-                  撤回
-                </DropdownMenuItem>
-              </DropdownMenu>
-            </div>
-          </template>
-          <DropdownMenuItem @click="run('复制了 TR-2041 的链接')">
-            复制链接
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="run('打印了 TR-2041 的单据')">
-            打印单据
-          </DropdownMenuItem>
-          <DropdownMenuCheckboxItem
-            :model-value="rowPinned"
-            @update:model-value="onRowPinned"
+      <Table label="运输批次" size="sm">
+        <TableHead>
+          <TableRow>
+            <TableHeaderCell>批次</TableHeaderCell>
+            <TableHeaderCell>货物</TableHeaderCell>
+            <TableHeaderCell>目标站</TableHeaderCell>
+            <TableHeaderCell>操作</TableHeaderCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          <ContextMenu
+            v-for="row in shipments"
+            :key="row.id"
           >
-            置顶
-          </DropdownMenuCheckboxItem>
-          <DropdownMenuSub label="改派到">
-            <DropdownMenuItem @click="run('TR-2041 改派到北区')">北区</DropdownMenuItem>
-            <DropdownMenuItem @click="run('TR-2041 改派到南岸')">南岸</DropdownMenuItem>
-          </DropdownMenuSub>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem tone="danger" @click="run('撤回了 TR-2041')">
-            撤回
-          </DropdownMenuItem>
-        </ContextMenu>
-      </div>
+            <template #trigger>
+              <TableRow
+                :selected="isPinned(row.id)"
+                :data-choice="isPinned(row.id) ? 'diamond' : undefined"
+              >
+                <TableCell row-header class="row__id">{{ row.id }}</TableCell>
+                <TableCell>{{ row.cargo }}</TableCell>
+                <TableCell>{{ row.station }}</TableCell>
+                <TableCell reveal align="end">
+                  <!-- 行尾的“更多”也在右键区里：右击它和右击行是同一份菜单 -->
+                  <DropdownMenu align="end">
+                    <template #trigger>
+                      <IconButton size="sm" :aria-label="`${row.id} 的更多操作`">
+                        <MoreIcon />
+                      </IconButton>
+                    </template>
+                    <DropdownMenuItem @click="run(`复制了 ${row.id} 的链接`)">
+                      复制链接
+                    </DropdownMenuItem>
+                    <DropdownMenuItem @click="run(`打印了 ${row.id} 的单据`)">
+                      打印单据
+                    </DropdownMenuItem>
+                    <DropdownMenuCheckboxItem
+                      :model-value="isPinned(row.id)"
+                      @update:model-value="(value) => toggleRowPinned(row.id, value)"
+                    >
+                      置顶
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuSub label="改派到">
+                      <DropdownMenuItem @click="run(`${row.id} 改派到北区`)">北区</DropdownMenuItem>
+                      <DropdownMenuItem @click="run(`${row.id} 改派到南岸`)">南岸</DropdownMenuItem>
+                    </DropdownMenuSub>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      tone="danger"
+                      @click="run(`撤回了 ${row.id}`)"
+                    >
+                      撤回
+                    </DropdownMenuItem>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            </template>
+            <DropdownMenuItem @click="run(`复制了 ${row.id} 的链接`)">
+              复制链接
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="run(`打印了 ${row.id} 的单据`)">
+              打印单据
+            </DropdownMenuItem>
+            <DropdownMenuCheckboxItem
+              :model-value="isPinned(row.id)"
+              @update:model-value="(value) => toggleRowPinned(row.id, value)"
+            >
+              置顶
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSub label="改派到">
+              <DropdownMenuItem @click="run(`${row.id} 改派到北区`)">北区</DropdownMenuItem>
+              <DropdownMenuItem @click="run(`${row.id} 改派到南岸`)">南岸</DropdownMenuItem>
+            </DropdownMenuSub>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem tone="danger" @click="run(`撤回了 ${row.id}`)">
+              撤回
+            </DropdownMenuItem>
+          </ContextMenu>
+        </TableBody>
+      </Table>
     </section>
 
     <p class="status" role="status">{{ last }}</p>
@@ -233,38 +274,8 @@ h3 {
   place-items: center;
 }
 .area__range { width: 100%; accent-color: var(--ef-action); }
-.row {
-  display: flex;
-  max-width: 40rem;
-  align-items: center;
-  gap: 1rem;
-  border: 1px solid var(--ef-line);
-  background: var(--ef-surface);
-}
-.row__area {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  font-size: var(--ef-text-sm);
-  cursor: default;
-  user-select: none;
-}
-.row__area:hover {
-  background: color-mix(in srgb, var(--ef-ink) 5%, transparent);
-}
-.row__area:focus-visible {
-  outline: 2px solid var(--ef-ink);
-  outline-offset: -2px;
-}
 .row__id {
   font-family: var(--ef-font-tech);
-  color: var(--ef-ink-secondary);
-}
-.row__station {
-  margin-left: auto;
   color: var(--ef-ink-secondary);
 }
 .status { margin: 0; color: var(--ef-ink-secondary); font-size: var(--ef-text-sm); }

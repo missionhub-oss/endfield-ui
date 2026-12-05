@@ -1,15 +1,24 @@
 <script lang="ts">
 /*
- * ItemCard 的公开类型。
+ * ItemCard 的公开类型；用法示例写在下面 <script setup> 的文件头。
  *
  * kind 决定底纹；variant 决定底条上放名称还是库存数量。
  * action 传入后整张卡变成原生 button；非空 href 或 as 传入后变成链接。
  */
-import type { Component, VNode } from "vue";
-import type { ItemIconLayers } from "./ItemIcon.vue";
+import type { Component, StyleValue, VNode } from "vue";
+import type {
+  ItemIconImageProps,
+  ItemIconImageRenderer,
+  ItemIconLayers,
+} from "./ItemIcon.vue";
 
 export type ItemCardKind = "weapon" | "item" | "enemy" | "";
 export type ItemCardVariant = "banner" | "inventory";
+/*
+ * 原生 HTML 的布尔属性只能表达“有/无”：写 show-name="false" 时 Vue 的
+ * Boolean 转换会保留字符串，仍是真值。这里显式接受字符串，把 "false" 当关闭。
+ */
+export type ItemCardShowName = boolean | "" | "true" | "false";
 
 /** 选择行为。图标卡不传 action 时，物品卡会带上悬停预览标记。 */
 export interface ItemCardAction {
@@ -23,10 +32,10 @@ export interface ItemCardAction {
 /** 参考仓库的名字；旧名 ItemCardAction 继续可用。 */
 export type ItemCardSelectionAction = ItemCardAction;
 
-/** 参考仓库的链接适配器属性；children 是卡片本体节点。 */
+/** 参考仓库的链接适配器属性；children 是卡片本体节点，始终提供。 */
 export interface ItemCardLinkProps {
   href: string;
-  children?: VNode[];
+  children: VNode[];
   className: string;
   "aria-label": string;
   "data-item-tooltip-id"?: string;
@@ -35,7 +44,12 @@ export interface ItemCardLinkProps {
 /** 自定义链接渲染器；返回的根节点自行应用 className、ARIA 与 tooltip 属性。 */
 export type ItemCardLinkRenderer = (props: ItemCardLinkProps) => VNode;
 
-export interface ItemCardProps {
+/*
+ * 组件自有的 props。运行时只注册这一层；公开类型在下面再叠 style。
+ * 按 Input.vue 的范式拆两层：defineProps 的类型不 extends 导入类型，
+ * 否则编译器会整段丢掉运行时 props，rarity / count 在原生入口永远是 undefined。
+ */
+export interface ItemCardOwnProps {
   kind: ItemCardKind;
   name: string;
   /** 主图地址。空串或加载失败都显示 #fallback。 */
@@ -45,6 +59,8 @@ export interface ItemCardProps {
   itemId?: string;
   /** 实际链接地址；组件不转换 Wiki 标题。 */
   href?: string;
+  /** 卡面附加类名；Vue 里也可以直接用 class。 */
+  className?: string;
   /**
    * 换成路由库的链接组件，例如 RouterLink；传了 as 就按链接处理，
    * 可以不传 href，to / replace 等路由参数经 attrs 转给链接组件。
@@ -54,11 +70,30 @@ export interface ItemCardProps {
   renderLink?: ItemCardLinkRenderer;
   variant?: ItemCardVariant;
   count?: number;
-  showName?: boolean;
+  /** 名称为 false 或字符串 "false" 时不显示；原生 HTML 布尔属性用字符串表达。 */
+  showName?: ItemCardShowName;
   /** 额外图层；imageUrl 始终覆盖 iconUrl。 */
   icon?: ItemIconLayers;
   action?: ItemCardSelectionAction;
   ariaLabel?: string;
+  /** 参考的 badges 节点；Vue 里用 #badges 插槽，槽位优先。 */
+  badges?: VNode | string | number;
+  /**
+   * 参考的 fallback 节点；null 抑制默认 NO IMAGE，#fallback 插槽优先。
+   * 不含 boolean：Vue 会把缺省的可选布尔 prop 投成 false，反而盖掉默认回退。
+   */
+  fallback?: VNode | string | number | null;
+  /** 参考的 renderImage；Vue 里用 #image 插槽，渲染器仍可逐层接管。 */
+  renderImage?: ItemIconImageRenderer;
+  /** 参考的 renderName；Vue 里用 #name 插槽。 */
+  renderName?: (name: string) => VNode | string;
+  /** 参考的 renderCount；Vue 里用 #count 插槽。 */
+  renderCount?: (count: number) => VNode | string;
+}
+
+/** 公开类型：自有 props + 卡面内联样式（Vue 里通常直接写 style）。 */
+export interface ItemCardProps extends ItemCardOwnProps {
+  style?: StyleValue;
 }
 
 export type { ItemIconLayers };
@@ -84,9 +119,13 @@ export type { ItemIconLayers };
  *
  * 槽位（都可选）：
  *   #badges   右上角标
- *   #fallback 主图缺失时的占位，默认 “NO IMAGE”
+ *   #fallback 主图缺失时的占位，默认 “NO IMAGE”；传 :fallback="null" 可整体关掉
  *   #name     名称富文本；#count 数量富文本
- *   #image    透传给 ItemIcon 的图片渲染插槽
+ *   #image    透传给 ItemIcon 的图片渲染插槽（动态增删会跟着更新）
+ *
+ * 从参考迁移时也认 badges / fallback / renderImage / renderName / renderCount /
+ * className 这些 props，槽位与 props 同时存在时槽位优先；className 与 class 合并到卡面。
+ * 原生 HTML 写 show-name="false" 也会隐藏名称，和 Panel / Sparkline 的处理一致。
  *
  * 纹理由使用方提供；在任意祖先写 data-ef-game-images="off" 会关掉背景图，
  * 稀有度底边退回 3px 色带。
@@ -97,36 +136,20 @@ import {
   computed,
   defineComponent,
   getCurrentInstance,
+  h,
   useAttrs,
   useSlots,
+  type PropType,
 } from "vue";
 import ItemIcon, { EMPTY_ITEM_ICON_LAYERS } from "./ItemIcon.vue";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    kind: ItemCardKind;
-    name: string;
-    imageUrl: string;
-    rarity: number;
-    itemId?: string;
-    href?: string;
-    as?: string | Component;
-    renderLink?: ItemCardLinkRenderer;
-    variant?: ItemCardVariant;
-    count?: number;
-    showName?: boolean;
-    icon?: ItemIconLayers;
-    action?: ItemCardSelectionAction;
-    ariaLabel?: string;
-  }>(),
-  {
-    variant: "banner",
-    count: 0,
-    showName: true,
-  },
-);
+const props = withDefaults(defineProps<ItemCardOwnProps>(), {
+  variant: "banner",
+  count: 0,
+  showName: true,
+});
 
 const emit = defineEmits<{
   /** 选择卡被按下：先调 action.onSelect，再冒这个事件。 */
@@ -148,15 +171,19 @@ const isItemKind = computed(
   () => props.kind === "weapon" || props.kind === "item" || props.kind === "enemy",
 );
 
+/* 原生自定义元素把属性当字符串传来；统一转数值，Vue 与原生入口共用一套判断 */
+const rarityNumber = computed(() => Number(props.rarity));
+const countNumber = computed(() => Number(props.count));
+
 /* 只有正有限值才画边框；iconShowRarity=false 时整体关掉 */
 const hasRarity = computed(
   () =>
-    Number.isFinite(props.rarity) &&
-    props.rarity > 0 &&
+    Number.isFinite(rarityNumber.value) &&
+    rarityNumber.value > 0 &&
     (props.icon?.iconShowRarity ?? true),
 );
 const rarityLevel = computed(() =>
-  Math.min(Math.max(Math.trunc(props.rarity), 1), 6),
+  Math.min(Math.max(Math.trunc(rarityNumber.value), 1), 6),
 );
 
 /* imageUrl 永远覆盖 icon.iconUrl；其余层保留 */
@@ -184,6 +211,74 @@ const actionLabel = computed(() =>
 const renderedName = computed(() => props.name || "—");
 
 /*
+ * 原生 HTML 的布尔属性只有“有/无”，show-name="false" 到组件里是字符串。
+ * 和 Panel / Sparkline 一样，把字符串 "false" 也当作关闭。
+ */
+const isNameVisible = computed(
+  () => props.showName !== false && props.showName !== "false",
+);
+
+/*
+ * 参考仓库的函数式 props：槽位优先，没有槽时用这里的小渲染器接手。
+ * fallback 传 null 时与参考的 fallback={null} 一样抑制默认 NO IMAGE。
+ */
+const NameContent = defineComponent({
+  name: "ItemCardNameContent",
+  setup() {
+    return () =>
+      props.renderName ? props.renderName(props.name) : renderedName.value;
+  },
+});
+
+const BadgesContent = defineComponent({
+  name: "ItemCardBadgesContent",
+  setup() {
+    return () => props.badges ?? null;
+  },
+});
+
+/*
+ * renderImage 是参考的逐层适配器；ItemIcon 只认 #image 插槽。
+ * 这层小壳把插槽收到的图片参数原样转交给使用方的渲染函数。
+ */
+const ImageLayer = defineComponent({
+  name: "ItemCardImageLayer",
+  props: {
+    image: {
+      type: Object as PropType<ItemIconImageProps>,
+      required: true,
+    },
+  },
+  setup(layerProps) {
+    return () => props.renderImage?.(layerProps.image) ?? null;
+  },
+});
+
+const CountContent = defineComponent({
+  name: "ItemCardCountContent",
+  setup() {
+    return () => {
+      if (props.renderCount) return props.renderCount(countNumber.value);
+      return countNumber.value > 0 ? String(countNumber.value) : "\u00a0";
+    };
+  },
+});
+
+/*
+ * fallback 传了就用使用方的节点；null 表示连默认占位也不要。
+ * 未传（undefined）时才画默认的 NO IMAGE。
+ */
+const FallbackContent = defineComponent({
+  name: "ItemCardFallbackContent",
+  setup() {
+    return () => {
+      if (props.fallback !== undefined) return props.fallback;
+      return h("span", { class: "ef-item-card-fallback" }, "NO IMAGE");
+    };
+  },
+});
+
+/*
  * 名称宽度按“半角 0.5、全角 1”估算，再用容器宽度反推字号。
  * 长名字自动缩，最多 14px，最少 9px；短名字保持 14px。
  */
@@ -202,7 +297,18 @@ const nameStyle = computed(() =>
 const nameSlotProps = computed(() => ({ name: props.name }));
 
 /* 原生自定义元素里插槽晚到，交给 ItemIcon 的是显式布尔，而不是在模板里读 $slots */
-const hasImageSlot = computed(() => Boolean(slots.image));
+/* 插槽对象不是响应式的；必须在渲染时读，动态增删 #image 才会跟着更新 */
+function hasImageSlot() {
+  return Boolean(slots.image);
+}
+
+/* 使用方传了 renderImage 时，也要打开 ItemIcon 的图片适配器出口 */
+function usesImageSlot() {
+  return hasImageSlot() || Boolean(props.renderImage);
+}
+
+/* badges prop 与槽位一致：假值不渲染空盒，槽位优先 */
+const hasBadges = computed(() => Boolean(props.badges));
 
 /* 选择卡不上悬停标记；普通物品卡与链接都带上 itemId 供 ItemHoverCardLayer 使用 */
 const tooltipId = computed(() =>
@@ -228,7 +334,7 @@ const LinkHost = defineComponent({
       if (!renderLink) return null;
       return renderLink({
         href: props.href ?? "",
-        children: slots.default?.(),
+        children: slots.default?.() ?? [],
         className: "ef-item-card-link",
         "aria-label": label.value,
         "data-item-tooltip-id": tooltipId.value,
@@ -271,23 +377,21 @@ const rootClass = computed(() =>
 );
 
 /*
- * 这些属性描述卡片本体，留在 .ef-item-card 上；
- * 其余属性（to、replace、target、rel、prefetch…）是链接组件的参数。
+ * 参考只把 className / style / data-* 交给内层卡片；
+ * id、aria-*、hidden、tabindex 这些描述可聚焦控件的属性留在外层按钮/链接上。
  */
 const CARD_ATTRS = new Set<string>([
-  "accesskey", "autocapitalize", "autofocus", "contenteditable", "dir",
-  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
-  "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype",
-  "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "tabindex",
-  "title", "translate", "writingsuggestions",
+  "autocapitalize", "contenteditable", "dir", "draggable", "enterkeyhint",
+  "exportparts", "inputmode", "is", "itemid", "itemprop", "itemref",
+  "itemscope", "itemtype", "lang", "nonce", "part", "popover", "slot",
+  "spellcheck", "title", "translate", "writingsuggestions",
 ]);
 
+/* 外层焦点根收语义属性；class/style/data-* 和普通卡面属性归内层 */
 const isCardAttr = (name: string) =>
   name === "class" ||
   name === "style" ||
   name.startsWith("data-") ||
-  /* aria-current-value 是 RouterLink 的参数，交给外层链接 */
-  (name !== "aria-current-value" && name.startsWith("aria-")) ||
   name.startsWith("on") ||
   CARD_ATTRS.has(name);
 
@@ -303,11 +407,28 @@ function linkAttrs() {
   };
 }
 
+/* 按钮没有链接参数，但 id / aria-* / hidden / tabindex 同样要落在焦点根 */
+function buttonAttrs() {
+  if (!isButton.value) return {};
+  return Object.fromEntries(
+    Object.entries(attrs).filter(([name]) => !isCardAttr(name)),
+  );
+}
+
+/* 普通卡根就是卡面；交互卡只把卡面属性交给内层 .ef-item-card */
 function cardAttrs() {
-  if (!isLink.value || usesRenderLink.value) return attrs;
+  if (!isInteractive.value) return attrs;
+  if (usesRenderLink.value) return attrs;
   return Object.fromEntries(
     Object.entries(attrs).filter(([name]) => isCardAttr(name)),
   );
+}
+
+/* 根节点按形态取对应的一摞属性 */
+function rootAttrs() {
+  if (isButton.value) return buttonAttrs();
+  if (isLink.value) return linkAttrs();
+  return cardAttrs();
 }
 
 function handleSelect() {
@@ -321,8 +442,8 @@ function handleSelect() {
   <component
     :is="rootTag"
     v-if="isItemKind"
-    v-bind="isInteractive ? linkAttrs() : cardAttrs()"
-    :class="rootClass"
+    v-bind="rootAttrs()"
+    :class="isInteractive ? rootClass : [rootClass, className]"
     :type="isButton ? 'button' : undefined"
     :disabled="isButton ? action?.disabled : undefined"
     :aria-label="isButton ? actionLabel : isLink ? label : undefined"
@@ -340,6 +461,7 @@ function handleSelect() {
       <div
         v-bind="cardAttrs()"
         class="ef-item-card"
+        :class="className"
         :data-kind="kind"
         :data-variant="variant"
         :data-rarity="hasRarity ? rarityLevel : undefined"
@@ -354,14 +476,16 @@ function handleSelect() {
               :alt="name"
               class="ef-item-card-icon"
               :loading="'lazy'"
-              :image-slot="hasImageSlot"
+              :image-slot="usesImageSlot()"
             >
-              <template v-if="hasImageSlot" #image="image">
-                <slot name="image" v-bind="image" />
+              <template v-if="usesImageSlot()" #image="image">
+                <slot name="image" v-bind="image">
+                  <ImageLayer :image="image" />
+                </slot>
               </template>
               <template #fallback>
                 <slot name="fallback">
-                  <span class="ef-item-card-fallback">NO IMAGE</span>
+                  <FallbackContent />
                 </slot>
               </template>
             </ItemIcon>
@@ -369,10 +493,12 @@ function handleSelect() {
 
           <!-- 没有角标就不落空盒子；原生自定义元素的插槽晚到，那边保留容器 -->
           <div
-            v-if="slots.badges || isCustomElement"
+            v-if="slots.badges || hasBadges || isCustomElement"
             class="ef-item-card-badges"
           >
-            <slot name="badges" />
+            <slot name="badges">
+              <BadgesContent />
+            </slot>
           </div>
 
           <div class="ef-item-card-strip">
@@ -380,8 +506,8 @@ function handleSelect() {
             <span aria-hidden="true" class="ef-item-card-edge" />
             <div class="ef-item-card-strip-content">
               <span v-if="variant === 'inventory'" class="ef-item-card-count">
-                <slot name="count" :count="count">
-                  {{ count > 0 ? count : "\u00a0" }}
+                <slot name="count" :count="countNumber">
+                  <CountContent />
                 </slot>
               </span>
               <span
@@ -390,8 +516,10 @@ function handleSelect() {
                 :style="nameStyle"
                 :title="name"
               >
-                <template v-if="showName">
-                  <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+                <template v-if="isNameVisible">
+                  <slot name="name" v-bind="nameSlotProps">
+                    <NameContent />
+                  </slot>
                 </template>
                 <template v-else>&nbsp;</template>
               </span>
@@ -401,11 +529,13 @@ function handleSelect() {
 
         <!-- 库存卡的名字在卡片外面，最多两行 -->
         <span
-          v-if="variant === 'inventory' && showName"
+          v-if="variant === 'inventory' && isNameVisible"
           class="ef-item-card-caption"
           :title="name"
         >
-          <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+          <slot name="name" v-bind="nameSlotProps">
+            <NameContent />
+          </slot>
         </span>
       </div>
 
@@ -425,29 +555,36 @@ function handleSelect() {
             :alt="name"
             class="ef-item-card-icon"
             :loading="'lazy'"
-            :image-slot="hasImageSlot"
+            :image-slot="usesImageSlot()"
           >
-            <template v-if="hasImageSlot" #image="image">
-              <slot name="image" v-bind="image" />
+            <template v-if="usesImageSlot()" #image="image">
+              <slot name="image" v-bind="image">
+                <ImageLayer :image="image" />
+              </slot>
             </template>
             <template #fallback>
               <slot name="fallback">
-                <span class="ef-item-card-fallback">NO IMAGE</span>
+                <FallbackContent />
               </slot>
             </template>
           </ItemIcon>
         </div>
 
-        <div v-if="slots.badges || isCustomElement" class="ef-item-card-badges">
-          <slot name="badges" />
+        <div
+          v-if="slots.badges || hasBadges || isCustomElement"
+          class="ef-item-card-badges"
+        >
+          <slot name="badges">
+            <BadgesContent />
+          </slot>
         </div>
 
         <div class="ef-item-card-strip">
           <span aria-hidden="true" class="ef-item-card-edge" />
           <div class="ef-item-card-strip-content">
             <span v-if="variant === 'inventory'" class="ef-item-card-count">
-              <slot name="count" :count="count">
-                {{ count > 0 ? count : "\u00a0" }}
+              <slot name="count" :count="countNumber">
+                <CountContent />
               </slot>
             </span>
             <span
@@ -456,8 +593,10 @@ function handleSelect() {
               :style="nameStyle"
               :title="name"
             >
-              <template v-if="showName">
-                <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+              <template v-if="isNameVisible">
+                <slot name="name" v-bind="nameSlotProps">
+                  <NameContent />
+                </slot>
               </template>
               <template v-else>&nbsp;</template>
             </span>
@@ -466,11 +605,13 @@ function handleSelect() {
       </div>
 
       <span
-        v-if="variant === 'inventory' && showName"
+        v-if="variant === 'inventory' && isNameVisible"
         class="ef-item-card-caption"
         :title="name"
       >
-        <slot name="name" v-bind="nameSlotProps">{{ renderedName }}</slot>
+        <slot name="name" v-bind="nameSlotProps">
+          <NameContent />
+        </slot>
       </span>
     </template>
   </component>
@@ -501,7 +642,6 @@ function handleSelect() {
   width: 7rem;
   max-width: 100%;
   margin-inline: auto;
-  color: var(--ef-game-itemcard-ink, var(--ef-game-item-ink));
 }
 
 /* 库存卡窄一档，名字在下面 */

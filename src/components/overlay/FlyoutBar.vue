@@ -21,6 +21,7 @@ export type FlyoutBarProps = {
   /** 展开在触发按钮的哪一侧；放不下时自动翻到另一侧。默认 right */
   side?: FlyoutBarSide;
   /** 横条的可访问名称；不传时读触发按钮的名称（aria-label、aria-labelledby 或可见文字） */
+  "aria-label"?: string;
   label?: string;
   open?: boolean;
   defaultOpen?: boolean;
@@ -68,6 +69,11 @@ const emit = defineEmits<{
 
 const attrs = useAttrs();
 
+/* defineProps 里的 "aria-label" 在运行时是 camelCase 的 ariaLabel */
+const declaredLabel = computed(
+  () => (props as unknown as { ariaLabel?: string }).ariaLabel,
+);
+
 const [open, setOpen] = useControllableState({
   value: () => props.open,
   defaultValue: props.defaultOpen ?? false,
@@ -86,8 +92,8 @@ const panelRef = ref<ComponentPublicInstance | null>(null);
 const anchor = computed(() => elementOf(triggerRef.value));
 const panel = computed(() => elementOf(panelRef.value));
 
-/* 至少留 8px，和浮层库的碰撞间距一致 */
-const VIEWPORT_GAP = 8;
+/* 和参考的 Base UI Positioner 默认 collisionPadding 一致 */
+const VIEWPORT_GAP = 5;
 
 /* 实际展开的方向：传入的一侧放不下时，会翻到另一侧 */
 const currentSide = ref<FlyoutBarSide>(props.side);
@@ -104,9 +110,22 @@ const anchorLabel = ref<string | undefined>();
 
 const label = computed(() => {
   const attrLabel = attrs["aria-label"];
-  const declared = typeof attrLabel === "string" ? attrLabel : undefined;
-  return firstText(props.label, declared, anchorLabel.value);
+  const forwarded = typeof attrLabel === "string" ? attrLabel : undefined;
+  return firstText(props.label, declaredLabel.value, forwarded, anchorLabel.value);
 });
+
+/*
+ * 外层 DialogContent 只负责定位和焦点管理，不再承担 menu/dialog 语义：
+ * 菜单本身是里面那条横条，项才是它的直接子节点。带 aria-* 或 tabindex 的
+ * role="none" 会被 AT 忽略，所以这些属性也要摘掉。
+ */
+const panelAttrs = computed(() => ({
+  ...attrs,
+  "aria-label": undefined,
+  "aria-labelledby": undefined,
+  "aria-describedby": undefined,
+  tabindex: undefined,
+}));
 
 function firstText(...values: Array<string | null | undefined>) {
   for (const value of values) {
@@ -192,18 +211,35 @@ function updatePosition() {
     ),
   );
 
-  position.value = { top, left, height };
+  /* 同样的坐标不再写回，避免 ResizeObserver 被自己的布局改动反复触发 */
+  if (
+    position.value.top !== top ||
+    position.value.left !== left ||
+    position.value.height !== height
+  ) {
+    position.value = { top, left, height };
+  }
   anchorLabel.value = accessibleName(el);
 }
+
+let resizeObserver: ResizeObserver | undefined;
 
 function bindPosition() {
   window.addEventListener("resize", updatePosition);
   window.addEventListener("scroll", updatePosition, true);
+
+  /* 字体替换、文本缩放、插槽内容变宽都会改尺寸，不只窗口 resize */
+  if (typeof ResizeObserver === "undefined") return;
+  resizeObserver = new ResizeObserver(updatePosition);
+  if (anchor.value) resizeObserver.observe(anchor.value);
+  if (panel.value) resizeObserver.observe(panel.value);
 }
 
 function unbindPosition() {
   window.removeEventListener("resize", updatePosition);
   window.removeEventListener("scroll", updatePosition, true);
+  resizeObserver?.disconnect();
+  resizeObserver = undefined;
 }
 
 /* 打开后再量：触发按钮可能刚刚才被布局出来 */
@@ -234,6 +270,8 @@ watch(
 
 /* 按字母跳到以它开头的项：有 aria-label 用 aria-label，没有用可见文字。禁用项也在顺序里 */
 const typeahead = ref("");
+/* Base UI 的 TYPEAHEAD_RESET_MS 默认值 */
+const TYPEAHEAD_RESET_MS = 750;
 let typeaheadTimer: ReturnType<typeof setTimeout> | undefined;
 
 function resetTypeahead() {
@@ -289,10 +327,18 @@ function onTypeahead(event: KeyboardEvent) {
   }
 
   if (typeaheadTimer !== undefined) clearTimeout(typeaheadTimer);
-  typeaheadTimer = setTimeout(resetTypeahead, 500);
-  typeahead.value += event.key.toLocaleLowerCase();
+  typeaheadTimer = setTimeout(resetTypeahead, TYPEAHEAD_RESET_MS);
 
-  const from = index + 1;
+  const key = event.key.toLocaleLowerCase();
+  const previous = typeahead.value;
+  /* 同一个字连按：保持单字前缀并从当前项往后找，等于在匹配项之间循环 */
+  const repeated =
+    previous.length > 0 && [...previous].every((char) => char === key);
+  typeahead.value = repeated ? key : previous + key;
+
+  /* 追加第二字时从当前项开始（它可能正是目标）；单字检索从下一项开始 */
+  const from =
+    index === -1 ? 0 : repeated || !previous ? index + 1 : index;
   for (let offset = 0; offset < items.length; offset += 1) {
     const item = items[(from + offset) % items.length]!;
     const name = firstText(
@@ -306,6 +352,27 @@ function onTypeahead(event: KeyboardEvent) {
       return;
     }
   }
+}
+
+/*
+ * Dialog 的 FocusScope 会把 Tab 困在菜单里；菜单惯例是 Tab 关闭并离开。
+ * 这里先于焦点陷阱处理，关闭后由 Dialog 把焦点还给触发按钮。
+ */
+function onPanelKeydown(event: KeyboardEvent) {
+  if (event.key !== "Tab") return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  close();
+}
+
+/* 菜单按钮惯例：ArrowDown / ArrowUp 也能打开，焦点仍落在第一项 */
+function onTriggerKeydown(event: KeyboardEvent) {
+  if (open.value) return;
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  event.preventDefault();
+  setOpen(true);
 }
 
 onBeforeUnmount(() => {
@@ -327,7 +394,12 @@ function onOpenAutoFocus(event: Event) {
 <template>
   <DialogRoot :open="open" modal @update:open="setOpen">
     <span ref="triggerRef" class="ef-flyout__anchor">
-      <DialogTrigger as-child aria-haspopup="menu">
+      <DialogTrigger
+        as-child
+        aria-haspopup="menu"
+        :data-popup-open="open ? '' : undefined"
+        @keydown="onTriggerKeydown"
+      >
         <slot name="trigger" />
       </DialogTrigger>
     </span>
@@ -337,25 +409,28 @@ function onOpenAutoFocus(event: Event) {
       <DialogOverlay class="ef-flyout__scrim" />
       <DialogContent
         ref="panelRef"
-        v-bind="{ ...$attrs, 'aria-describedby': undefined }"
+        v-bind="panelAttrs"
         class="ef-flyout"
-        role="menu"
-        aria-orientation="horizontal"
-        :aria-label="label || undefined"
+        role="none"
         :data-side="currentSide"
         data-theme="dark"
         :style="positionStyle"
+        @keydown.capture="onPanelKeydown"
         @open-auto-focus="onOpenAutoFocus"
       >
-        <!-- 菜单借 Dialog 的关闭/焦点管理；名称和触发按钮一致，读屏只读这一句 -->
-        <VisuallyHidden v-if="label">
+        <!-- 菜单借 Dialog 的关闭/焦点管理；标题只用来满足 Reka 的告警，不再暴露成菜单子项 -->
+        <VisuallyHidden v-if="label" feature="fully-hidden">
           <DialogTitle>{{ label }}</DialogTitle>
         </VisuallyHidden>
 
+        <!-- role=menu 放在横条本身：直接子节点只有 menuitem，符合 aria-required-children -->
         <RovingFocusGroup
           class="ef-flyout__bar"
           orientation="horizontal"
           loop
+          role="menu"
+          aria-orientation="horizontal"
+          :aria-label="label || undefined"
           @keydown.capture="onTypeahead"
         >
           <slot />
@@ -387,6 +462,27 @@ function onOpenAutoFocus(event: Event) {
   /* 常驻 12px 的裁切余量，给阴影留位置；开合只改裁切，不缩放图标 */
   clip-path: inset(-12px);
   transform: translateY(-50%);
+  transition: clip-path var(--ef-duration-base) var(--ef-ease-exit);
+
+  /* Presence 只按 animationend 卸载；用看不见的动画托住卸载时机，
+     真正的开合交给可中断的 clip-path 过渡。进出场动画名必须不同，
+     Presence 才会把退场当成一次新的动画。 */
+  &[data-state="open"] {
+    animation: ef-flyout-hold-in var(--ef-duration-base) linear;
+  }
+
+  &[data-state="closed"] {
+    animation: ef-flyout-hold-out var(--ef-duration-base) linear;
+  }
+
+  /* 退场裁到触发按钮那一侧；和 @starting-style 共用同一个终点 */
+  &[data-state="closed"][data-side="right"] {
+    clip-path: inset(-12px 100% -12px -12px);
+  }
+
+  &[data-state="closed"][data-side="left"] {
+    clip-path: inset(-12px -12px -12px 100%);
+  }
 
   /* 普通定位：贴边、按触发按钮中线垂直居中；左侧展开时整体向左移一条 */
   &[data-side="left"] {
@@ -396,24 +492,6 @@ function onOpenAutoFocus(event: Event) {
 
   &[data-side="right"] {
     border-left: 4px solid var(--ef-action);
-  }
-
-  /* 从触发按钮一侧拉开。Reka 的 Presence 只等动画结束，不收过渡；
-     关键帧两端都写满，不从缺省的 none 插值 */
-  &[data-side="right"][data-state="open"] {
-    animation: ef-flyout-in-right var(--ef-duration-base) var(--ef-ease-exit);
-  }
-
-  &[data-side="right"][data-state="closed"] {
-    animation: ef-flyout-out-right var(--ef-duration-base) var(--ef-ease-exit);
-  }
-
-  &[data-side="left"][data-state="open"] {
-    animation: ef-flyout-in-left var(--ef-duration-base) var(--ef-ease-exit);
-  }
-
-  &[data-side="left"][data-state="closed"] {
-    animation: ef-flyout-out-left var(--ef-duration-base) var(--ef-ease-exit);
   }
 
   @media (forced-colors: active) {
@@ -427,43 +505,29 @@ function onOpenAutoFocus(event: Event) {
   align-items: stretch;
 }
 
-@keyframes ef-flyout-in-right {
-  from {
+/* 进场起点：从触发按钮那一侧裁开。只在新元素插入时生效，翻边不会重播 */
+@starting-style {
+  .ef-flyout[data-state="open"][data-side="right"] {
     clip-path: inset(-12px 100% -12px -12px);
   }
 
-  to {
-    clip-path: inset(-12px);
-  }
-}
-
-@keyframes ef-flyout-out-right {
-  from {
-    clip-path: inset(-12px);
-  }
-
-  to {
-    clip-path: inset(-12px 100% -12px -12px);
-  }
-}
-
-@keyframes ef-flyout-in-left {
-  from {
+  .ef-flyout[data-state="open"][data-side="left"] {
     clip-path: inset(-12px -12px -12px 100%);
   }
+}
 
+/* 只让 Presence 收到 animationend，不改任何可见属性 */
+@keyframes ef-flyout-hold-in {
+  from,
   to {
-    clip-path: inset(-12px);
+    outline-color: transparent;
   }
 }
 
-@keyframes ef-flyout-out-left {
-  from {
-    clip-path: inset(-12px);
-  }
-
+@keyframes ef-flyout-hold-out {
+  from,
   to {
-    clip-path: inset(-12px -12px -12px 100%);
+    outline-color: transparent;
   }
 }
 </style>

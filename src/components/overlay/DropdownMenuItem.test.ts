@@ -1,12 +1,22 @@
 /*
  * DropdownMenuItem 的行为测试：ARIA、禁用、链接、危险标记、方向键与空插槽。
+ * 另锁参考的几处契约：行尾 1.25 行高、公开属性面、class 覆盖特异性、
+ * 禁用点击仍冒泡、空格选择会被吞掉。
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { compileScript, parse } from "@vue/compiler-sfc";
 import { h, type VNode } from "vue";
 import DropdownMenu from "./DropdownMenu.vue";
 import DropdownMenuItem from "./DropdownMenuItem.vue";
 import Button from "../action/Button.vue";
+
+const sfc = readFileSync(
+  resolve(process.cwd(), "src/components/overlay/DropdownMenuItem.vue"),
+  "utf8",
+);
 
 const mounted: ReturnType<typeof mount>[] = [];
 
@@ -21,6 +31,12 @@ function mountAttached(
 
 function menu() {
   return document.querySelector<HTMLElement>(".ef-menu");
+}
+
+function menuItems() {
+  return [
+    ...(document.querySelectorAll<HTMLElement>(".ef-menu [data-reka-collection-item]") ?? []),
+  ];
 }
 
 /* 行尾的快捷键/计数也算在文字里，所以按前缀找 */
@@ -180,5 +196,110 @@ describe("DropdownMenuItem", () => {
     await flushPromises();
     expect(onClick).not.toHaveBeenCalled();
     expect(menu()).not.toBeNull();
+  });
+
+  it("行尾用 text-xs 的 1.25 行高，不继承面板的 1.4", () => {
+    const style = sfc.slice(sfc.indexOf("<style"), sfc.lastIndexOf("</style>"));
+    const start = style.indexOf(".ef-menu-item__end");
+    const block = style.slice(start, style.indexOf("\n}", start));
+    expect(block).toContain("line-height: 1.25");
+  });
+
+  it("基础排版用零特异性的 :where 包住，使用方 class 能覆盖", () => {
+    const style = sfc.slice(sfc.indexOf("<style"), sfc.lastIndexOf("</style>"));
+    expect(style).toContain(":where(.ef-menu-item) {");
+    /* 危险色同样压进 :where，使用方 text-* 能盖过；禁用灰由 mixin 的属性选择器守住 */
+    expect(style).toContain(':where(.ef-menu-item[data-tone="danger"])');
+    expect(style).not.toMatch(/\.ef-menu-item\s*\{\s*@include menu-item/);
+  });
+
+  it("禁用项点击仍向上冒泡，祖先的点击委托能收到", async () => {
+    const bubbled = vi.fn();
+    await openMenu(() =>
+      h(
+        "div",
+        { onClick: bubbled },
+        h(DropdownMenuItem, { disabled: true }, () => "移动到…"),
+      ),
+    );
+
+    const disabled = itemByText("移动到…")!;
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    disabled.dispatchEvent(event);
+    await flushPromises();
+
+    /* 参考只 preventDefault、不 stopPropagation */
+    expect(event.defaultPrevented).toBe(true);
+    expect(bubbled).toHaveBeenCalledTimes(1);
+    expect(menu()).not.toBeNull();
+  });
+
+  it("空格在可用项上触发选择并阻止页面滚动；禁用项上不执行", async () => {
+    const onClick = vi.fn();
+    await openMenu(() => [h(DropdownMenuItem, { onClick }, () => "复制一份")]);
+
+    const item = itemByText("复制一份")!;
+    const event = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    item.dispatchEvent(event);
+    await flushPromises();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("项自身也处理 Home / End，并跨禁用端点回绕", async () => {
+    await openMenu(() => [
+      h(DropdownMenuItem, { disabled: true }, () => "首项"),
+      h(DropdownMenuItem, null, () => "中间"),
+      h(DropdownMenuItem, null, () => "末项"),
+    ]);
+
+    const items = menuItems();
+    expect(items).toHaveLength(3);
+
+    items[1]?.focus();
+    press(items[1]!, "End");
+    await flushPromises();
+    expect(document.activeElement).toBe(items[2]);
+
+    /* 末项按 ArrowDown 回绕到禁用的首项：Reka 会跳过，项自己做模运算 */
+    press(items[2]!, "ArrowDown");
+    await flushPromises();
+    expect(document.activeElement).toBe(items[0]);
+
+    press(items[0]!, "Home");
+    await flushPromises();
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it("原生属性（id 除外）经 $attrs 落到项根，类型面允许 aria-* / data-* / title", async () => {
+    await openMenu(() =>
+      h(
+        DropdownMenuItem,
+        {
+          title: "复制到剪贴板",
+          "aria-label": "复制一份",
+          "data-testid": "copy",
+        },
+        () => "复制一份",
+      ),
+    );
+
+    const item = itemByText("复制一份")!;
+    expect(item.getAttribute("title")).toBe("复制到剪贴板");
+    expect(item.getAttribute("aria-label")).toBe("复制一份");
+    expect(item.getAttribute("data-testid")).toBe("copy");
+
+    /* 公开类型里列出了原生属性；运行时 props 只注册自有字段 */
+    expect(sfc).toContain("HTMLAttributes");
+    const { descriptor } = parse(sfc, { filename: "DropdownMenuItem.vue" });
+    const compiled = compileScript(descriptor, { id: "probe" }).content;
+    expect(compiled).not.toMatch(/title:\s*\{\s*type:\s*String/);
+    expect(compiled).toMatch(/tone:\s*\{/);
   });
 });

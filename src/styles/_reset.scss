@@ -60,31 +60,39 @@ a {
   text-decoration: inherit;
 }
 
-button,
-input,
-select,
-textarea {
-  margin: 0;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-}
+/*
+ * 表单元素的归零规则放进 @layer base：
+ * Tailwind v4 的 utilities 层排在 base 之后，使用方的 `bg-*` / `text-*`
+ * 才能压过这里的 transparent / inherit。没有层的项目里本文件仍先加载，
+ * 普通类选择器依然能覆盖元素选择器。
+ */
+@layer base {
+  button,
+  input,
+  select,
+  textarea {
+    margin: 0;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+  }
 
-/* 原生控件统一去掉 appearance；指针由具体组件决定 */
-button,
-input:where([type="button"], [type="reset"], [type="submit"]),
-::file-selector-button {
-  appearance: button;
-}
+  /* 原生控件统一去掉 appearance；指针由具体组件决定 */
+  button,
+  input:where([type="button"], [type="reset"], [type="submit"]),
+  ::file-selector-button {
+    appearance: button;
+  }
 
-button,
-[role="button"] {
-  cursor: default;
-}
+  button,
+  [role="button"] {
+    cursor: default;
+  }
 
-button:disabled {
-  cursor: default;
+  button:disabled {
+    cursor: default;
+  }
 }
 
 img,
@@ -129,7 +137,11 @@ summary {
   display: list-item;
 }
 
-[hidden] {
+/*
+ * 只关普通 hidden。hidden="until-found" 要留给浏览器做页内查找：
+ * 写成 [hidden] 会连它一起 display:none，Ctrl+F 就找不到收起的内容。
+ */
+[hidden]:not([hidden="until-found"]) {
   display: none !important;
 }
 

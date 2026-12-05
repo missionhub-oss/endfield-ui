@@ -58,6 +58,7 @@ import {
   type ComponentPublicInstance,
 } from "vue";
 import { TriangleRight } from "../../icons/TriangleRight";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 const props = withDefaults(defineProps<NavActionProps>(), {
   disabled: false,
@@ -65,6 +66,7 @@ const props = withDefaults(defineProps<NavActionProps>(), {
 });
 
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
+const isCustomElement = useIsCustomElement();
 
 /* 没写 layout 时听容器的：顶栏给 inline，侧轨给 stacked，全屏菜单底部给 block */
 const inherited = inject(navActionLayoutKey, null);
@@ -89,7 +91,8 @@ function handleClick(event: MouseEvent) {
     event.preventDefault();
     return;
   }
-  emit("click", event);
+  /* 自定义元素下原生冒泡已足够，再 emit 会让宿主收到两次 */
+  if (!isCustomElement) emit("click", event);
 }
 
 /*

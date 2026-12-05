@@ -28,8 +28,14 @@ export type ScrollAreaProps = {
  * 高度（或高度上限）由使用方写在 class / style 上。只有真的溢出时才有滚动条，
  * 也才是一个能聚焦、有名称的区域；不溢出时不多占一个 Tab 停靠点。
  * 焦点、拖动、键盘滚动交给 reka-ui 的滚动区原语。
+ *
+ * 用法：
+ *   <ScrollArea aria-label="值守日志" class="h-56"><Timeline>…</Timeline></ScrollArea>
+ *
+ * 外框与可视区都带 data-has-overflow-* 与 data-overflow-*-start/end，
+ * 使用方可以按“这边还有内容”做渐隐或提示。
  */
-import { computed, onBeforeUnmount, onMounted, ref, useAttrs } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useAttrs, watch } from "vue";
 import {
   ScrollAreaCorner,
   ScrollAreaRoot,
@@ -46,15 +52,24 @@ const props = withDefaults(defineProps<ScrollAreaProps>(), {
 
 const attrs = useAttrs();
 
-/* class / style 给外框，其余属性（onScroll、id、data-*）给真正在滚的可视区 */
+/* class / style / dir 给外框，其余属性（onScroll、id、data-*）给真正在滚的可视区。
+   dir 必须落在 reka 的根上，横向滑块的位置与拖动方向才知道往哪边算；
+   其他取值（auto）没有对应类型，继续留在可视区上 */
+const rootDirection = computed<"ltr" | "rtl" | undefined>(() =>
+  attrs.dir === "ltr" || attrs.dir === "rtl" ? attrs.dir : undefined,
+);
+
 const rootAttrs = computed(() => ({
   class: attrs.class,
   style: attrs.style,
+  dir: rootDirection.value,
 }));
 
 const viewportAttrs = computed(() => {
-  const { class: _class, style: _style, ...rest } = attrs;
-  return rest;
+  const { class: _class, style: _style, dir, ...rest } = attrs;
+  return rootDirection.value === undefined && dir !== undefined
+    ? { ...rest, dir }
+    : rest;
 });
 
 const vertical = computed(() => props.orientation !== "horizontal");
@@ -65,6 +80,14 @@ const ariaLabel = computed(
 
 const overflowY = ref(false);
 const overflowX = ref(false);
+/* 原始溢出与“允许滚”分开：data 钩子跟参考一样只看内容是否超出，
+   不论这个方向允不允许滚 */
+const rawOverflowY = ref(false);
+const rawOverflowX = ref(false);
+const overflowXStart = ref(false);
+const overflowXEnd = ref(false);
+const overflowYStart = ref(false);
+const overflowYEnd = ref(false);
 const scrollable = computed(
   () =>
     (vertical.value && overflowY.value) || (horizontal.value && overflowX.value),
@@ -73,6 +96,17 @@ const scrollable = computed(
 const viewportComponent = ref<{ viewportElement?: HTMLDivElement } | null>(null);
 const rootComponent = ref<{ $el?: unknown } | null>(null);
 const rootElement = ref<HTMLDivElement | null>(null);
+
+/* 从行首量起的位置：RTL 的 scrollLeft 是 0 到 -max，先翻成 0 到 max */
+function normalizeOffset(value: number, max: number) {
+  return Math.min(max, Math.max(0, value));
+}
+
+/* 方向可能来自祖先（页面整体切 RTL），每次测量与滚轮都读一次计算值，
+   避免缓存一份随主题/语言切换就过期的方向 */
+function isHorizontalRtl(viewport: HTMLElement) {
+  return getComputedStyle(viewport).direction === "rtl";
+}
 
 function getRootElement(): HTMLDivElement | null {
   const element = rootComponent.value?.$el;
@@ -85,33 +119,99 @@ function getViewport(): HTMLDivElement | null {
 }
 
 /* 横向条只认横向滚轮：参考用 deltaX，reka 内部用 deltaY 改 scrollLeft。
-   在根元素捕获阶段拦下，换成 deltaX，再把事件留在页面（不在条上时照旧） */
-function onRootWheel(event: WheelEvent) {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  if (!target.closest(".ef-scroll-area__bar--horizontal")) return;
+   挂在横条自己的捕获阶段，用 currentTarget 认领：嵌套时内层的条不会再被外层根截走。
+   只有 reka 会误用 deltaY 的手势（ctrl 缩放、带竖向分量）才收掉传播——
+   stopImmediatePropagation 同时挡住祖先，纯横向手势不受影响；
+   等 reka 支持 deltaX 语义后可以整体去掉 */
+function onHorizontalBarWheel(event: WheelEvent) {
+  if (!(event.currentTarget instanceof HTMLElement)) return;
 
   const viewport = getViewport();
   if (!viewport) return;
 
-  event.stopPropagation();
+  // reka 用 deltaY 改 scrollLeft：竖向分量或 ctrl+滚轮（缩放）在手势里时先挡住它，
+  // 只挡同元素上的 reka 监听，默认行为仍交给浏览器
+  if (event.ctrlKey || event.deltaY) event.stopImmediatePropagation();
+
+  // ctrl + 滚轮是缩放，不归横向条管
+  if (event.ctrlKey) return;
 
   const delta = event.deltaX;
   if (!delta) return;
 
   const max = viewport.scrollWidth - viewport.clientWidth;
-  const next = viewport.scrollLeft + delta;
-  // 和参考一样：只有真的滚得动时才拦默认行为，到头了把滚动还给页面
-  if (next > 0 && next < max) event.preventDefault();
-  viewport.scrollLeft = next;
+  if (max <= 0) return;
+
+  // RTL 的 scrollLeft 用 0 到 -max 的负区间，按参考夹取
+  const scroll = viewport.scrollLeft;
+  const rtl = isHorizontalRtl(viewport);
+  const minScroll = rtl ? -max : 0;
+  const maxScroll = rtl ? 0 : max;
+
+  // 到头了把滚动还给页面：不 preventDefault，也不改 scrollLeft
+  if ((scroll <= minScroll && delta < 0) || (scroll >= maxScroll && delta > 0)) return;
+
+  event.preventDefault();
+  viewport.scrollLeft = Math.min(maxScroll, Math.max(minScroll, scroll + delta));
+}
+
+function updateOverflowEdges() {
+  const viewport = getViewport();
+  if (!viewport) return;
+
+  // 原始溢出量：scrollWidth 永远不小于 clientWidth，RTL 只改 scrollLeft 的正负区间
+  const maxX = rawOverflowX.value ? viewport.scrollWidth - viewport.clientWidth : 0;
+  const maxY = rawOverflowY.value ? viewport.scrollHeight - viewport.clientHeight : 0;
+  // 横向从行首算起在 RTL 下是 -scrollLeft；竖直方向直接读 scrollTop
+  const fromStartX = normalizeOffset(
+    isHorizontalRtl(viewport) ? -viewport.scrollLeft : viewport.scrollLeft,
+    maxX,
+  );
+  const fromStartY = normalizeOffset(viewport.scrollTop, maxY);
+
+  overflowXStart.value = rawOverflowX.value && fromStartX > 0;
+  overflowXEnd.value = rawOverflowX.value && fromStartX < maxX;
+  overflowYStart.value = rawOverflowY.value && fromStartY > 0;
+  overflowYEnd.value = rawOverflowY.value && fromStartY < maxY;
 }
 
 function measure() {
   const viewport = getViewport();
   if (!viewport) return;
   // 让出滚动条的判断只看被允许的方向；和参考一样不容 1px 的误差
-  overflowY.value = vertical.value && viewport.scrollHeight > viewport.clientHeight;
-  overflowX.value = horizontal.value && viewport.scrollWidth > viewport.clientWidth;
+  rawOverflowY.value = viewport.scrollHeight > viewport.clientHeight;
+  rawOverflowX.value = viewport.scrollWidth > viewport.clientWidth;
+  overflowY.value = vertical.value && rawOverflowY.value;
+  overflowX.value = horizontal.value && rawOverflowX.value;
+  updateOverflowEdges();
+}
+
+/* reka 按当前方向门控 overflow，切换后条与内容包装一起换；等 DOM 更新完再量 */
+watch([vertical, horizontal], () => measure(), { flush: "post" });
+
+/* dir 在运行时切换也要重算行首方向与四边钩子 */
+watch(
+  () => attrs.dir,
+  () => measure(),
+  { flush: "post" },
+);
+
+let savedScrollSnapType: string | null = null;
+
+/* 拖滑块、点轨道时先关掉 scroll-snap：否则页面设了吸附后滑块会一格一格跳 */
+function onBarPointerDown(event: PointerEvent) {
+  if (event.button !== 0) return;
+  const viewport = getViewport();
+  if (!viewport || savedScrollSnapType !== null) return;
+  savedScrollSnapType = viewport.style.scrollSnapType;
+  viewport.style.scrollSnapType = "none";
+}
+
+function restoreScrollSnapType() {
+  if (savedScrollSnapType === null) return;
+  const viewport = getViewport();
+  if (viewport) viewport.style.scrollSnapType = savedScrollSnapType;
+  savedScrollSnapType = null;
 }
 
 let resizeObserver: ResizeObserver | undefined;
@@ -128,6 +228,11 @@ onMounted(() => {
   // 子组件的 ref 在父组件 mounted 时已经就位：同步交出，父组件的 mounted 里就能读
   props.viewportRef?.(viewport);
   measure();
+
+  // 滚动位置变了，四边的“还有内容”钩子要跟着变
+  viewport.addEventListener("scroll", updateOverflowEdges, { passive: true });
+  window.addEventListener("pointerup", restoreScrollSnapType);
+  window.addEventListener("pointercancel", restoreScrollSnapType);
 
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(measure);
@@ -150,6 +255,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   mutationObserver?.disconnect();
+  getViewport()?.removeEventListener("scroll", updateOverflowEdges);
+  window.removeEventListener("pointerup", restoreScrollSnapType);
+  window.removeEventListener("pointercancel", restoreScrollSnapType);
+  restoreScrollSnapType();
   props.viewportRef?.(null);
   props.rootRef?.(null);
   rootElement.value = null;
@@ -164,9 +273,15 @@ defineExpose({ rootElement, getRootElement, getViewport, measure });
     v-bind="rootAttrs"
     type="auto"
     class="ef-scroll-area"
+    role="presentation"
     data-scroll-area=""
     :data-orientation="orientation"
-    @wheel.capture="onRootWheel"
+    :data-has-overflow-y="rawOverflowY ? '' : undefined"
+    :data-has-overflow-x="rawOverflowX ? '' : undefined"
+    :data-overflow-x-start="overflowXStart ? '' : undefined"
+    :data-overflow-x-end="overflowXEnd ? '' : undefined"
+    :data-overflow-y-start="overflowYStart ? '' : undefined"
+    :data-overflow-y-end="overflowYEnd ? '' : undefined"
   >
     <ScrollAreaViewport
       ref="viewportComponent"
@@ -179,8 +294,12 @@ defineExpose({ rootElement, getRootElement, getViewport, measure });
       :tabindex="scrollable ? 0 : -1"
       :role="scrollable ? 'region' : undefined"
       :aria-label="scrollable ? ariaLabel : undefined"
-      :data-has-overflow-y="overflowY ? '' : undefined"
-      :data-has-overflow-x="overflowX ? '' : undefined"
+      :data-has-overflow-y="rawOverflowY ? '' : undefined"
+      :data-has-overflow-x="rawOverflowX ? '' : undefined"
+      :data-overflow-x-start="overflowXStart ? '' : undefined"
+      :data-overflow-x-end="overflowXEnd ? '' : undefined"
+      :data-overflow-y-start="overflowYStart ? '' : undefined"
+      :data-overflow-y-end="overflowYEnd ? '' : undefined"
     >
       <slot />
     </ScrollAreaViewport>
@@ -190,7 +309,14 @@ defineExpose({ rootElement, getRootElement, getViewport, measure });
       orientation="vertical"
       class="ef-scroll-area__bar ef-scroll-area__bar--vertical"
       aria-hidden="true"
+      :data-has-overflow-y="rawOverflowY ? '' : undefined"
+      :data-has-overflow-x="rawOverflowX ? '' : undefined"
+      :data-overflow-x-start="overflowXStart ? '' : undefined"
+      :data-overflow-x-end="overflowXEnd ? '' : undefined"
+      :data-overflow-y-start="overflowYStart ? '' : undefined"
+      :data-overflow-y-end="overflowYEnd ? '' : undefined"
       @mousedown.prevent
+      @pointerdown.capture="onBarPointerDown"
     >
       <ScrollAreaThumb class="ef-scroll-area__thumb" />
     </ScrollAreaScrollbar>
@@ -200,7 +326,15 @@ defineExpose({ rootElement, getRootElement, getViewport, measure });
       orientation="horizontal"
       class="ef-scroll-area__bar ef-scroll-area__bar--horizontal"
       aria-hidden="true"
+      :data-has-overflow-y="rawOverflowY ? '' : undefined"
+      :data-has-overflow-x="rawOverflowX ? '' : undefined"
+      :data-overflow-x-start="overflowXStart ? '' : undefined"
+      :data-overflow-x-end="overflowXEnd ? '' : undefined"
+      :data-overflow-y-start="overflowYStart ? '' : undefined"
+      :data-overflow-y-end="overflowYEnd ? '' : undefined"
       @mousedown.prevent
+      @pointerdown.capture="onBarPointerDown"
+      @wheel.capture="onHorizontalBarWheel"
     >
       <ScrollAreaThumb class="ef-scroll-area__thumb" />
     </ScrollAreaScrollbar>

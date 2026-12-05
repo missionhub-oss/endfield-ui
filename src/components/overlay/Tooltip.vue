@@ -11,9 +11,9 @@
  *     <Button variant="text">说明</Button>
  *   </Tooltip>
  *
- * 默认插槽 = 触发元素（一个能接收 ref 与事件的元素）。内容也可以写成 #content。
- * 提示内容会作为补充说明关联给读屏；和触发元素的 aria-label 一致时不重复关联。
- * 触屏上没有悬停；必要的信息不要只放在这里。
+ * 默认插槽 = 触发元素（只能是一个能接收 ref 与事件的元素）。内容也可以写成 #content。
+ * 提示内容会作为补充说明关联给读屏；和触发元素的可访问名（aria-label / ariaLabel）
+ * 一致时不重复关联。触屏上没有悬停；必要的信息不要只放在这里。
  */
 export type TooltipSide = "top" | "bottom" | "left" | "right";
 export type TooltipAlign = "start" | "center" | "end";
@@ -123,7 +123,7 @@ function flattenTriggerNodes(nodes: VNode[]): VNode[] {
 
 /*
  * 触发元素外面包一层，把 aria-describedby 合到真正的子元素上。
- * Vue 没有 cloneElement；这一层也负责在提示与 aria-label 一字不差时
+ * Vue 没有 cloneElement；这一层也负责在提示与可访问名一字不差时
  * 显式写 null，压掉基元打开后补上的隐藏描述 id。
  */
 const TooltipTriggerChild = defineComponent({
@@ -140,9 +140,29 @@ const TooltipTriggerChild = defineComponent({
       const index = children.findIndex((child) => child.type !== Comment);
       if (index === -1) return children;
 
+      /*
+       * 参考在类型层只接受一个 ReactElement；Vue 插槽能塞多个根节点，
+       * 这里只把第一个接进提示链路，其余节点会静默失效，所以开发时提示一次。
+       */
+      if (import.meta.env.DEV) {
+        const extra = children.filter(
+          (child, childIndex) => childIndex > index && child.type !== Comment,
+        );
+        if (extra.length > 0) {
+          console.warn(
+            "[Tooltip] 默认插槽只能放一个触发元素；其余节点不会获得提示和 aria-describedby。",
+          );
+        }
+      }
+
       const child = children[index];
       if (!child) return children;
-      const label = child.props?.["aria-label"];
+      /*
+       * 可访问名有两种写法：原生 aria-label，以及本库 ToolbarButton 的
+       * ariaLabel prop（它最终会渲染成 aria-label）。两种都要认，否则
+       * Tooltip 包 ToolbarButton 时同一句话会被读屏播两遍。
+       */
+      const label = child.props?.["aria-label"] ?? child.props?.ariaLabel;
       const repeatsLabel =
         typeof props.contentText === "string" &&
         typeof label === "string" &&
@@ -162,10 +182,18 @@ const TooltipTriggerChild = defineComponent({
             : props.descriptionId;
       }
 
-      const cloned = cloneVNode(
-        child,
-        mergeProps(attrs, child.props ?? {}, { "aria-describedby": describedBy }),
+      /*
+       * cloneVNode 自己还会把 child.props 再合并一次；先把副本的 props 清空，
+       * 只合并这一份，否则同名事件（例如 onClick）会被挂两遍、触发两次。
+       * ref 留在原 vnode 上，不从 props 里再合并，避免覆盖子元素自己的引用。
+       */
+      const merged = mergeProps(
+        attrs,
+        child.props ?? {},
+        { "aria-describedby": describedBy },
       );
+      delete merged.ref;
+      const cloned = cloneVNode({ ...child, props: {} }, merged);
       if (children.length === 1) return cloned;
       const next = children.slice();
       next[index] = cloned;
@@ -181,6 +209,8 @@ const delayDuration = computed(() => props.delay ?? providerDelay?.value ?? 300)
 /*
  * Reka 的 TooltipRoot 必须有 Provider。已经在我们自己的 TooltipProvider 里时
  * 直接透传（保住相邻提示的 skipDelay）；单独用时就地补一个默认 Provider。
+ * skipDelay 设为 0：参考的单条提示不分组，每次悬停都重新等 delay，
+ * 只有显式放进 TooltipProvider 才共享相邻免延迟。
  */
 const SlotOnly = defineComponent({
   name: "EfTooltipSlot",
@@ -190,14 +220,100 @@ const SlotOnly = defineComponent({
 });
 const inProvider = !!injectTooltipProviderContext(null);
 const shell = inProvider ? SlotOnly : RekaTooltipProvider;
-const shellProps = inProvider ? {} : { delayDuration: 300, skipDelayDuration: 400 };
+const shellProps = inProvider ? {} : { delayDuration: 300, skipDelayDuration: 0 };
 
-/* 提示是一块和页面相反的颜色：把触发处的主题取反后带到 body 下 */
+/*
+ * 提示是一块和页面相反的颜色：把触发处的主题取反后带到 body 下
+ */
 const triggerRef = ref<ComponentPublicInstance | null>(null);
 const anchor = computed(() => elementOf(triggerRef.value));
 const { theme, choice, sync } = useOverlayScope(anchor, true);
+
+/*
+ * Esc 和点击触发元素时参考会立即收起，不走 200ms 淡出；悬停移开、受控关闭
+ * 仍然淡出。Reka 不暴露 instantType，这里在关闭动作发生的同一拍记一个标记，
+ * 面板上的 [data-instant] 据此跳过过渡。属性名与参考的 data-instant 对齐。
+ *
+ * 关闭动作可能晚一拍（点击在 pointerdown 之后的 click 才真正关），所以标记
+ * 保留约 300ms；过了窗口还没关，说明 Esc 被上层浮层吃掉，标记作废，
+ * 后续悬停移开的正常关闭不会被误跳过淡出。
+ */
+const INSTANT_WINDOW = 300;
+
+const closingInstant = ref(false);
+let instantTimer: ReturnType<typeof setTimeout> | undefined;
+
 watch(renderedOpen, (next) => {
-  if (next) sync(); // 每次打开前重新取主题，页面切换后不会残留旧值
+  if (!next) return;
+  closingInstant.value = false;
+  sync(); // 每次打开前重新取主题，页面切换后不会残留旧值
+});
+
+function armInstant() {
+  closingInstant.value = true;
+  if (instantTimer !== undefined) clearTimeout(instantTimer);
+  instantTimer = setTimeout(() => {
+    instantTimer = undefined;
+    if (renderedOpen.value) closingInstant.value = false;
+  }, INSTANT_WINDOW);
+}
+
+function onDocumentPointerDown(event: Event) {
+  if (!renderedOpen.value) return; // 关着的时候点触发元素不产生关闭动作
+  const trigger = anchor.value;
+  if (trigger && event.target instanceof Node && trigger.contains(event.target)) {
+    armInstant();
+  }
+}
+
+function onDocumentKeydown(event: KeyboardEvent) {
+  /* 只有开着的提示才可能被 Esc 收起；别的提示不该留下标记 */
+  if (event.key !== "Escape" || !renderedOpen.value) return;
+  armInstant();
+}
+
+watch(
+  renderedOpen,
+  (isOpen) => {
+    if (typeof document === "undefined") return;
+    if (isOpen) {
+      document.addEventListener("pointerdown", onDocumentPointerDown, true);
+      document.addEventListener("keydown", onDocumentKeydown, true);
+      return;
+    }
+    document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+    document.removeEventListener("keydown", onDocumentKeydown, true);
+    /*
+     * 不能在这一拍就撤标记：这次 watcher 先于 DOM 更新跑，面板还需要带着
+     * [data-instant] 渲染出关闭态，Presence 才会立刻卸载、不播淡出。
+     */
+    void nextTick(() => {
+      closingInstant.value = false;
+    });
+  },
+  { immediate: true },
+);
+
+/*
+ * 参考按最近的裁剪祖先做碰撞检测（clipping ancestors），Reka 默认只看视口。
+ * 这里把触发元素上方真正会裁剪的祖先找出来传给基元；sticky 只有 partial /
+ * always 两档，无法复刻参考的 sticky=false，属于基元限制。
+ */
+const clippingAncestors = computed<Element[]>(() => {
+  if (typeof window === "undefined") return [];
+  const ancestors: Element[] = [];
+  let node = anchor.value?.parentElement ?? null;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = getComputedStyle(node);
+    const clips = /auto|scroll|overlay|hidden|clip/.test(
+      `${style.overflow}${style.overflowX}${style.overflowY}`,
+    );
+    if (clips && style.display !== "inline" && style.display !== "contents") {
+      ancestors.push(node);
+    }
+    node = node.parentElement;
+  }
+  return ancestors;
 });
 
 /*
@@ -206,6 +322,15 @@ watch(renderedOpen, (next) => {
  * 中间件，这里用两边的实际矩形算一个偏移，写进 CSS 变量。
  */
 const contentEl = ref<HTMLElement | null>(null);
+
+/* 面板可能被基元包在 data-reka-popper-content-wrapper 里，取真正的面板节点 */
+function setContent(value: Element | ComponentPublicInstance | null) {
+  const el = elementOf(value);
+  contentEl.value =
+    el && el.hasAttribute("data-reka-popper-content-wrapper")
+      ? (el.firstElementChild as HTMLElement | null)
+      : el;
+}
 
 const ARROW_HALF_REM = 0.25; // 0.5rem 三角的一半，和 CSS 的负偏移同单位
 const ARROW_PADDING = 5; // 与基元默认的 arrowPadding 一致，三角不贴面板边
@@ -322,6 +447,10 @@ watch(
 onBeforeUnmount(() => {
   arrowDisposed = true;
   stopArrowSync();
+  if (instantTimer !== undefined) clearTimeout(instantTimer);
+  if (typeof document === "undefined") return;
+  document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+  document.removeEventListener("keydown", onDocumentKeydown, true);
 });
 </script>
 
@@ -352,23 +481,22 @@ onBeforeUnmount(() => {
 
       <TooltipPortal>
         <TooltipContent
-          as-child
+          :ref="setContent"
           v-bind="$attrs"
+          class="ef-tooltip"
+          tabindex="-1"
           :side="side"
           :align="align"
           :side-offset="arrow ? 8 : 2"
           :collision-padding="5"
+          :collision-boundary="clippingAncestors"
           :arrow-padding="5"
+          :data-theme="theme"
+          :data-choice="choice"
+          :data-instant="closingInstant ? '' : undefined"
         >
-          <div
-            ref="contentEl"
-            class="ef-tooltip"
-            :data-theme="theme"
-            :data-choice="choice"
-          >
-            <span v-if="arrow" class="ef-tooltip__arrow" aria-hidden="true" />
-            <slot name="content">{{ content }}</slot>
-          </div>
+          <span v-if="arrow" class="ef-tooltip__arrow" aria-hidden="true" />
+          <slot name="content">{{ content }}</slot>
         </TooltipContent>
       </TooltipPortal>
     </TooltipRoot>
@@ -376,9 +504,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
-@use "../../styles/mixins" as *;
-
-.ef-tooltip {
+/*
+ * 面板根是 TooltipContent 自己渲染的元素，拿不到本组件的 scoped 标记；
+ * 所有面板规则走 :global，类名写两遍压过 _overlay-roots.scss 的同名规则。
+ * 动画/过渡与参考一致：进场 200ms 位移 + 淡入，退场只淡出；用过渡而不是
+ * 关键帧，开关反向时能从当前值折回，不跳回起点。
+ */
+:global(.ef-tooltip.ef-tooltip) {
   /* 透明的边线：高对比模式下背景被系统覆盖，边线会自己显形 */
   position: relative;
   z-index: var(--ef-z-overlay);
@@ -391,110 +523,132 @@ onBeforeUnmount(() => {
   line-height: 1.4;
   overflow-wrap: anywhere;
 
-  /* 进场从触发元素那一侧挪过来 4px；退场通常只淡出，组内交接见下方标记 */
+  /* 进场从触发元素那一侧挪过来 4px；退场不再位移 */
   --ef-tooltip-shift-x: 0px;
   --ef-tooltip-shift-y: 0px;
 
-  &[data-side="top"] {
-    --ef-tooltip-shift-y: 4px;
-  }
+  opacity: 1;
+  translate: 0 0;
+  /* 共享样表里还留着旧的 ef-overlay-* 关键帧，这里用过渡 + @starting-style 取代它 */
+  animation: none;
+  transition:
+    opacity var(--ef-duration-fast) var(--ef-ease-standard),
+    translate var(--ef-duration-fast) var(--ef-ease-standard);
+}
 
-  &[data-side="bottom"] {
-    --ef-tooltip-shift-y: -4px;
-  }
+:global(.ef-tooltip.ef-tooltip[data-side="top"]) {
+  --ef-tooltip-shift-y: 4px;
+}
 
-  &[data-side="left"] {
-    --ef-tooltip-shift-x: 4px;
-  }
+:global(.ef-tooltip.ef-tooltip[data-side="bottom"]) {
+  --ef-tooltip-shift-y: -4px;
+}
 
-  &[data-side="right"] {
-    --ef-tooltip-shift-x: -4px;
-  }
+:global(.ef-tooltip.ef-tooltip[data-side="left"]) {
+  --ef-tooltip-shift-x: 4px;
+}
 
-  &[data-state="delayed-open"] {
-    animation:
-      ef-tooltip-fade-in var(--ef-duration-fast) var(--ef-ease-standard),
-      ef-tooltip-shift-in var(--ef-duration-fast) var(--ef-ease-standard);
-  }
+:global(.ef-tooltip.ef-tooltip[data-side="right"]) {
+  --ef-tooltip-shift-x: -4px;
+}
 
-  /* 键盘聚焦、移到相邻提示时基元要它立刻出现，整个不过渡 */
-  &[data-state="instant-open"] {
-    animation: none;
-  }
+/* 键盘聚焦、移到相邻提示时基元要它立刻出现，整个不过渡 */
+:global(.ef-tooltip.ef-tooltip[data-state="instant-open"]) {
+  animation: none;
+  transition: none;
+}
 
-  &[data-state="closed"] {
-    animation: ef-tooltip-fade-out var(--ef-duration-fast) var(--ef-ease-standard);
-  }
+/*
+ * 正常关闭：可见的透明度走过渡，另挂一段不可见动画让 Reka 的 Presence
+ * 等到 200ms 再卸载节点。Esc / 点击 / 组内交接带 [data-instant]，直接消失。
+ */
+:global(.ef-tooltip.ef-tooltip[data-state="closed"]) {
+  opacity: 0;
+  animation: ef-tooltip-presence var(--ef-duration-fast) linear both;
+}
 
-  /* 组内相邻交接：旧提示立刻让位，不播 200ms 退场 */
-  &[data-state="closed"][data-ef-tooltip-instant] {
-    animation: none;
-  }
+:global(.ef-tooltip.ef-tooltip[data-instant]) {
+  opacity: 0;
+  transition: none;
+  animation: none;
+}
 
-  @media (forced-colors: active) {
+@starting-style {
+  :global(.ef-tooltip.ef-tooltip) {
+    opacity: 0;
+    translate: var(--ef-tooltip-shift-x) var(--ef-tooltip-shift-y);
+  }
+}
+
+@media (forced-colors: active) {
+  :global(.ef-tooltip.ef-tooltip) {
     border-color: CanvasText;
+  }
+
+  :global(.ef-tooltip__arrow) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(.ef-tooltip.ef-tooltip) {
+    transition: none;
+  }
+
+  :global(.ef-tooltip.ef-tooltip[data-state="closed"]) {
+    animation: none;
+  }
+
+  /* 不再有过渡后，Reka 的 Presence 需要立刻卸载节点 */
+  :global(.ef-tooltip.ef-tooltip[data-state="closed"][data-instant]) {
+    animation: none;
   }
 }
 
 /*
- * 小三角：0.5rem 方块转 45°，只露出贴边的一半。
- * 沿边方向的坐标由脚本按触发元素中心写进 --ef-tooltip-arrow-offset。
+ * Reka 在面板里额外渲染一个 role="tooltip" 的隐藏副本，参考没有这个节点。
+ * 触发元素的 aria-describedby 已经指向常驻描述，这份副本只会让读屏多读一遍，
+ * 所以从可访问树里移除。
  */
-.ef-tooltip__arrow {
+:global(.ef-tooltip.ef-tooltip > [role="tooltip"]) {
+  display: none;
+}
+
+/* 三角本体的尺寸与材质；装饰层不接鼠标 */
+:global(.ef-tooltip__arrow) {
   position: absolute;
   width: 0.5rem;
   height: 0.5rem;
   background: var(--ef-surface-raised);
   transform: rotate(45deg);
   pointer-events: none;
-
-  @media (forced-colors: active) {
-    display: none;
-  }
 }
 
-.ef-tooltip[data-side="top"] .ef-tooltip__arrow {
+:global(.ef-tooltip.ef-tooltip[data-side="top"] .ef-tooltip__arrow) {
   bottom: -0.25rem;
-}
-
-.ef-tooltip[data-side="bottom"] .ef-tooltip__arrow {
-  top: -0.25rem;
-}
-
-.ef-tooltip[data-side="left"] .ef-tooltip__arrow {
-  right: -0.25rem;
-}
-
-.ef-tooltip[data-side="right"] .ef-tooltip__arrow {
-  left: -0.25rem;
-}
-
-/* 上下面板的三角横向移动；左右面板的三角纵向移动 */
-.ef-tooltip[data-side="top"] .ef-tooltip__arrow,
-.ef-tooltip[data-side="bottom"] .ef-tooltip__arrow {
   left: calc(var(--ef-tooltip-arrow-offset, 50%) - 0.25rem);
 }
 
-.ef-tooltip[data-side="left"] .ef-tooltip__arrow,
-.ef-tooltip[data-side="right"] .ef-tooltip__arrow {
+:global(.ef-tooltip.ef-tooltip[data-side="bottom"] .ef-tooltip__arrow) {
+  top: -0.25rem;
+  left: calc(var(--ef-tooltip-arrow-offset, 50%) - 0.25rem);
+}
+
+:global(.ef-tooltip.ef-tooltip[data-side="left"] .ef-tooltip__arrow) {
+  right: -0.25rem;
   top: calc(var(--ef-tooltip-arrow-offset, 50%) - 0.25rem);
 }
 
-@keyframes ef-tooltip-fade-in {
-  from {
-    opacity: 0;
-  }
+:global(.ef-tooltip.ef-tooltip[data-side="right"] .ef-tooltip__arrow) {
+  left: -0.25rem;
+  top: calc(var(--ef-tooltip-arrow-offset, 50%) - 0.25rem);
 }
 
-@keyframes ef-tooltip-fade-out {
+/* 只在 Presence 退场时用到，不改变任何可见属性 */
+@keyframes ef-tooltip-presence {
+  from,
   to {
-    opacity: 0;
-  }
-}
-
-@keyframes ef-tooltip-shift-in {
-  from {
-    translate: var(--ef-tooltip-shift-x) var(--ef-tooltip-shift-y);
+    outline-color: transparent;
   }
 }
 </style>

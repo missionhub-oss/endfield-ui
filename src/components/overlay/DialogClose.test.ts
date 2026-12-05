@@ -112,13 +112,15 @@ describe("DialogClose", () => {
     expect(document.querySelector(".ef-animated-dialog")).toBeNull();
   });
 
-  it("AnimatedDialog 关闭后 keepMounted 保留正文里的输入", async () => {
-    mountAttached(AnimatedDialog, {
+  it("AnimatedDialog 关闭后 keepMounted 保留正文里的输入，重新打开后同一个 DialogClose 仍能关", async () => {
+    const onClose = vi.fn().mockReturnValue(true);
+    const wrapper = mount(AnimatedDialog, {
+      attachTo: document.body,
       props: {
         title: "保留修改",
-        defaultOpen: true,
+        open: true,
         keepMounted: true,
-        onClose: () => true,
+        onClose,
       },
       slots: {
         default: () => [
@@ -127,6 +129,7 @@ describe("DialogClose", () => {
         ],
       },
     });
+    mounted.push(wrapper);
 
     await flush();
     const input = document.querySelector<HTMLInputElement>("#draft");
@@ -135,9 +138,43 @@ describe("DialogClose", () => {
     findButton(document.querySelector(".ef-animated-dialog"), "关闭")?.click();
     await flush();
 
+    /* keepMounted：面板还在 DOM 里，输入也没丢 */
     expect(document.querySelector(".ef-animated-dialog")).not.toBeNull();
     expect(document.querySelector<HTMLInputElement>("#draft")?.value).toBe(
       "还没提交",
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    /* 受控 open 重新打开；同一个 DialogClose 再点一次仍走 onClose */
+    await wrapper.setProps({ open: false });
+    await flush();
+    await wrapper.setProps({ open: true });
+    await flush();
+
+    findButton(document.querySelector(".ef-animated-dialog"), "关闭")?.click();
+    await flush();
+
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(input?.value).toBe("还没提交");
+  });
+
+  it("多根或空插槽时开发期给出提示", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mountAttached(Dialog, {
+      props: { defaultOpen: true, title: "多根" },
+      slots: {
+        footer: () =>
+          h(DialogClose, null, () => [
+            h(Button, null, () => "取消"),
+            h(Button, null, () => "保存"),
+          ]),
+      },
+    });
+
+    await flushPromises();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("DialogClose 只接受一个可点击子元素"),
     );
   });
 });

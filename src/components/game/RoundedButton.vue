@@ -34,6 +34,7 @@ export type RoundedButtonClassNames = {
  */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useReducedMotion } from "../../composables/useReducedMotion";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 /* aria-* 要和调用方传的值合并后单独绑定，属性不再自动落到根上 */
 defineOptions({ inheritAttrs: false });
@@ -78,6 +79,7 @@ const emit = defineEmits<{
 
 const button = ref<HTMLButtonElement>();
 const reducedMotion = useReducedMotion();
+const isCustomElement = useIsCustomElement();
 let animation: Animation | null = null;
 
 const isPrimary = computed(() => props.variant === "primary");
@@ -181,7 +183,8 @@ function handleClick(event: MouseEvent) {
     event.preventDefault();
     return;
   }
-  emit("click", event);
+  /* 自定义元素里 emit 会在宿主再派发一次，和原生冒泡叠成两次 */
+  if (!isCustomElement) emit("click", event);
 }
 
 /* 状态一变就停掉正在跑的闪动，避免禁用或切换减少动态效果后还在闪 */

@@ -6,6 +6,7 @@
 import { computed, ref } from "vue";
 import OtpInput from "./OtpInput.vue";
 import Field from "./Field.vue";
+import Button from "../action/Button.vue";
 
 const code = ref("");
 const state = ref<"idle" | "wrong" | "right">("idle");
@@ -69,7 +70,7 @@ function submit(event: Event) {
 
     <section>
       <h3>放进字段</h3>
-      <form class="stack" @submit="submit">
+      <form class="stack form-narrow" novalidate @submit="submit">
         <Field
           label="交接口令"
           help="六位数字，在交接单的右上角。演示里对的是 204157。也可以直接粘贴。"
@@ -85,13 +86,13 @@ function submit(event: Event) {
           />
         </Field>
         <div class="row">
-          <button
+          <Button
             type="submit"
-            class="demo-button"
+            variant="action"
             :disabled="state !== 'right'"
           >
             确认交接
-          </button>
+          </Button>
           <output class="status">
             {{ submitted === null ? "// 还没有提交" : `// 提交的是 ${submitted}` }}
           </output>
@@ -145,29 +146,15 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .stack { display: grid; gap: 1rem; }
+/* 参考 story 是 max-w-sm；表单只占一列，别跟着整页的 34rem 走 */
+.form-narrow { max-width: 24rem; align-items: start; }
 .stack-start { display: grid; justify-items: start; gap: 1rem; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .status {
   font-family: var(--ef-font-tech);
-  font-size: var(--ef-text-xs);
+  font-size: var(--ef-text-sm);
   color: var(--ef-ink-secondary);
 }
 .sunken { background: var(--ef-surface-sunken); padding: 1rem; }
 .narrow { width: 14rem; border: 1px dashed var(--ef-line-strong); padding: 0.75rem; }
-.demo-button {
-  height: 2.5rem;
-  padding-inline: 1.5rem;
-  border: 0;
-  background: var(--ef-button);
-  color: var(--ef-on-button);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-}
-.demo-button:hover { background: var(--ef-button-hover); }
-.demo-button:disabled {
-  cursor: not-allowed;
-  background: var(--ef-line);
-  color: var(--ef-ink-disabled);
-}
 </style>

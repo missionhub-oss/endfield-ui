@@ -3,7 +3,7 @@
  */
 import { mount, enableAutoUnmount, flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { h, nextTick } from "vue";
+import { h, nextTick, ref } from "vue";
 import Combobox from "./Combobox.vue";
 import Field from "./Field.vue";
 
@@ -117,7 +117,7 @@ describe("Combobox", () => {
     expect(wrapper.emitted("update:modelValue")).toBeUndefined();
   });
 
-  it("有值时出现清除钮：点了清空并通知 null", async () => {
+  it("有值时出现清除钮：点了清空并通知 null，面板保留", async () => {
     const wrapper = mount(Combobox, {
       props: { items: stations, defaultValue: "n07" },
       attrs: { "aria-label": "站点" },
@@ -128,12 +128,18 @@ describe("Combobox", () => {
 
     await wrapper.get('button[aria-label="清除"]').trigger("click");
     await flushPromises();
+    await nextTick();
     expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([null]);
+    // 一次点击只能清一次，Reka 的 Cancel 自己已经写了值
+    expect(wrapper.emitted("update:modelValue")).toHaveLength(1);
     expect((input.element as HTMLInputElement).value).toBe("");
     expect(wrapper.find('button[aria-label="清除"]').exists()).toBe(false);
 
-    // 清空后重新聚焦：检索词也一起清掉，列出全部选项而不是上一轮的筛选结果
+    // 清空后再打开：列出全部选项而不是上一轮的筛选结果
     await input.trigger("focus");
+    await flushPromises();
+    await nextTick();
+    await input.trigger("keydown", { key: "ArrowDown" });
     await flushPromises();
     await nextTick();
     expect(options()).toHaveLength(stations.length);
@@ -164,6 +170,10 @@ describe("Combobox", () => {
     });
     const input = wrapper.get('input[role="combobox"]');
     await input.trigger("focus");
+    await flushPromises();
+    await nextTick();
+    // 聚焦不再自动开面板（与参考一致），先按 ↓ 打开
+    await input.trigger("keydown", { key: "ArrowDown" });
     await flushPromises();
     await nextTick();
     await clickOption("北区七号站");
@@ -220,6 +230,13 @@ describe("Combobox", () => {
     await openWith(wrapper, "北");
     expect(document.body.textContent).toContain("正在查找…");
     expect(document.body.textContent).not.toContain("没有匹配的选项");
+
+    // busy 挂在列表根上，而不是中性的 presentation 容器
+    const listbox = document.querySelector('[role="listbox"]');
+    expect(listbox?.getAttribute("aria-busy")).toBe("true");
+    expect(
+      document.querySelector(".ef-combobox__viewport")?.getAttribute("aria-busy"),
+    ).toBeNull();
   });
 
   it("filter=false：items 给什么就显示什么", async () => {
@@ -241,6 +258,253 @@ describe("Combobox", () => {
     expect(
       wrapper.get('input[role="combobox"]').attributes("disabled"),
     ).toBeDefined();
+  });
+
+  it("挂载后改 disabled / invalid / required / inputId 立即生效", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const input = wrapper.get('input[role="combobox"]');
+
+    await wrapper.setProps({ disabled: true });
+    expect(input.attributes("disabled")).toBeDefined();
+    await wrapper.setProps({ disabled: false });
+    expect(input.attributes("disabled")).toBeUndefined();
+
+    await wrapper.setProps({ invalid: true });
+    expect(input.attributes("aria-invalid")).toBe("true");
+    await wrapper.setProps({ invalid: false });
+    expect(input.attributes("aria-invalid")).toBeUndefined();
+
+    await wrapper.setProps({ required: true });
+    expect(input.attributes("aria-required")).toBe("true");
+
+    await wrapper.setProps({ inputId: "station-input" });
+    expect(input.attributes("id")).toBe("station-input");
+  });
+
+  it("直接传的 aria-describedby 在挂载后也跟着更新", async () => {
+    const described = ref("hint-a");
+    const wrapper = mount(
+      {
+        setup: () => () =>
+          h(Combobox, {
+            items: stations,
+            "aria-label": "站点",
+            "aria-describedby": described.value,
+          }),
+      },
+      { attachTo: document.body },
+    );
+    const input = wrapper.get('input[role="combobox"]');
+    expect(input.attributes("aria-describedby")).toBe("hint-a");
+    described.value = "hint-b";
+    await nextTick();
+    expect(input.attributes("aria-describedby")).toBe("hint-b");
+  });
+
+  it("禁用时清除钮是 disabled 的，点了也不改值", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations, defaultValue: "n07", disabled: true },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const clear = wrapper.get('button[aria-label="清除"]');
+    expect(clear.attributes("disabled")).toBeDefined();
+    // 与参考一致：清除钮不在 Tab 顺序里
+    expect(clear.attributes("tabindex")).toBe("-1");
+    await clear.trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    expect((wrapper.get('input[role="combobox"]').element as HTMLInputElement).value).toBe(
+      "北区七号站",
+    );
+  });
+
+  it("面板开着时清除：输入框里的旧文字也要清掉", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations, defaultValue: "n07" },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const input = wrapper.get('input[role="combobox"]');
+    await input.trigger("keydown", { key: "ArrowDown" });
+    await flushPromises();
+    await nextTick();
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+
+    await wrapper.get('button[aria-label="清除"]').trigger("click");
+    await flushPromises();
+    await nextTick();
+    await flushPromises();
+
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([null]);
+    expect((input.element as HTMLInputElement).value).toBe("");
+    // 参考不清面板：清完还能接着选
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+  });
+
+  it("把输入文字删空会清掉单选的模型", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations, defaultValue: "n07" },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const input = wrapper.get('input[role="combobox"]');
+    await input.trigger("keydown", { key: "ArrowDown" });
+    await flushPromises();
+    await input.setValue("");
+    await flushPromises();
+    await nextTick();
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([null]);
+    expect(wrapper.emitted("input-value-change")?.at(-1)).toEqual([""]);
+  });
+
+  it("面板关着时按 Esc 清掉文字和值", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations, defaultValue: "n07" },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const input = wrapper.get('input[role="combobox"]');
+    await input.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    await nextTick();
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([null]);
+    expect((input.element as HTMLInputElement).value).toBe("");
+  });
+
+  it("IME 组字期间不筛选，组字结束才更新", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const input = wrapper.get('input[role="combobox"]');
+    await input.trigger("keydown", { key: "ArrowDown" });
+    await flushPromises();
+    await nextTick();
+    expect(options()).toHaveLength(stations.length);
+
+    await input.trigger("compositionstart");
+    const el = input.element as HTMLInputElement;
+    el.value = "bei";
+    await input.trigger("input");
+    await flushPromises();
+    await nextTick();
+    // 拼音阶段选项不能消失
+    expect(options()).toHaveLength(stations.length);
+
+    el.value = "北";
+    await input.trigger("compositionend", { data: "北" });
+    await flushPromises();
+    await nextTick();
+    expect(options().length).toBe(2);
+  });
+
+  it("聚焦不自动开面板；↑ / ↓ 可以循环到最后一项之后", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const input = wrapper.get('input[role="combobox"]');
+    await input.trigger("focus");
+    await flushPromises();
+    await nextTick();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+
+    await input.trigger("keydown", { key: "ArrowDown" });
+    await flushPromises();
+    await nextTick();
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+
+    // 四个选项（含一个禁用项）：走到底再按 ↓ 会绕回
+    for (let step = 0; step < 5; step += 1) {
+      await input.trigger("keydown", { key: "ArrowDown" });
+      await flushPromises();
+      await nextTick();
+    }
+    const active = input.attributes("aria-activedescendant");
+    expect(active).toBeTruthy();
+  });
+
+  it("输入框带上拼写检查关闭与弹出层状态钩子", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const input = wrapper.get('input[role="combobox"]');
+    expect(input.attributes("spellcheck")).toBe("false");
+    expect(input.attributes("autocorrect")).toBe("off");
+    expect(input.attributes("autocapitalize")).toBe("none");
+    expect(input.attributes("aria-haspopup")).toBe("listbox");
+    expect(input.attributes("data-popup-open")).toBeUndefined();
+
+    await input.trigger("keydown", { key: "ArrowDown" });
+    await flushPromises();
+    await nextTick();
+    expect(input.attributes("data-popup-open")).toBe("");
+
+    // 没匹配上的打开态要写 data-list-empty
+    await input.setValue("西");
+    await flushPromises();
+    await nextTick();
+    expect(input.attributes("data-list-empty")).toBe("");
+  });
+
+  it("多选小块：Enter / 方向键回输入框，鼠标删块后焦点回输入框", async () => {
+    const wrapper = mount(Combobox, {
+      props: { items: stations, multiple: true, defaultValue: ["n07", "s03"] },
+      attrs: { "aria-label": "站点" },
+      attachTo: document.body,
+    });
+    const chip = wrapper.get(".ef-combobox__chip");
+    await chip.trigger("keydown", { key: "Enter" });
+    expect(document.activeElement).toBe(wrapper.get('input[role="combobox"]').element);
+
+    await wrapper.get('button[aria-label="移除南岸三号站"]').trigger("click");
+    await flushPromises();
+    await nextTick();
+    expect(document.activeElement).toBe(wrapper.get('input[role="combobox"]').element);
+  });
+
+  it("单选空值 required 会被浏览器约束校验拦下", async () => {
+    const wrapper = mount({
+      render: () =>
+        h("form", [
+          h(Combobox, {
+            items: stations,
+            name: "station",
+            required: true,
+            "aria-label": "站点",
+          }),
+        ]),
+    });
+    await flushPromises();
+    const form = wrapper.get("form").element as HTMLFormElement;
+    expect(form.checkValidity()).toBe(false);
+
+    // 有值时通过，并且值随表单提交
+    const filled = mount({
+      render: () =>
+        h("form", [
+          h(Combobox, {
+            items: stations,
+            name: "station",
+            required: true,
+            defaultValue: "n07",
+            "aria-label": "站点",
+          }),
+        ]),
+    });
+    await flushPromises();
+    const filledForm = filled.get("form").element as HTMLFormElement;
+    expect(filledForm.checkValidity()).toBe(true);
+    expect(new FormData(filledForm).get("station")).toBe("n07");
   });
 
   it("放进 Field：错误态与帮助文字关联到输入框", () => {

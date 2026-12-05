@@ -35,10 +35,13 @@ export type TagInputOwnProps = {
   invalid?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
+  /** 原生 HTML 的小写写法；与 readOnly 等价。 */
+  readonly?: boolean;
   required?: boolean;
   removeLabel?: (tag: string) => string;
   labels?: Partial<TagInputLabels>;
-  id?: string;
+  /** 里面 <input> 的 id。别用 `id`：自定义元素上会和宿主撞 id。 */
+  inputId?: string;
   placeholder?: string;
 };
 
@@ -46,7 +49,13 @@ export type TagInputOwnProps = {
 export type TagInputProps = TagInputOwnProps &
   Omit<
     InputHTMLAttributes,
-    keyof TagInputOwnProps | "defaultValue" | "max" | "size" | "type" | "value"
+    | keyof TagInputOwnProps
+    | "defaultValue"
+    | "max"
+    | "size"
+    | "type"
+    | "value"
+    | "readonly"
   >;
 </script>
 
@@ -61,7 +70,8 @@ export type TagInputProps = TagInputOwnProps &
  *   <TagInput v-model="tags" :validate="check" @reject="showReason" />
  *
  * 校验只在“提交一个词”的边界做一次：重复、上限、validate 的结论都从那里出。
- * class / style 给外框，其余属性给里面的 input；ref 暴露 input / focus / blur / select。
+ * class 给外框，style 与其余属性给里面的 input；里面的 input 用 inputId 命名。
+ * ref 拿到的是组件实例：命令式操作用 ref.value.input，或 ref.value.focus / blur / select。
  */
 import {
   computed,
@@ -97,10 +107,11 @@ const props = withDefaults(
     invalid?: boolean;
     disabled?: boolean;
     readOnly?: boolean;
+    readonly?: boolean;
     required?: boolean;
     removeLabel?: (tag: string) => string;
     labels?: Partial<TagInputLabels>;
-    id?: string;
+    inputId?: string;
     placeholder?: string;
   }>(),
   {
@@ -109,6 +120,8 @@ const props = withDefaults(
     separators: () => [",", "，"],
     commitOnBlur: true,
     readOnly: false,
+    /* 原生小写写法不设默认，交给 readOnly 决定 */
+    readonly: undefined,
     /* 没传时保持 undefined，Field 的 invalid / disabled / required 才接得进来 */
     invalid: undefined,
     disabled: undefined,
@@ -133,12 +146,28 @@ const defaultLabels: TagInputLabels = {
 };
 
 const attrs = useAttrs();
+
+/*
+ * 用 getter 把当前 props / attrs 交给 useFieldControl：它内部的 computed
+ * 每次求值都会重新读这些 getter，挂载后切换 disabled / invalid / required
+ * 或换 inputId / aria-describedby 才会跟着变。
+ */
 const control = useFieldControl({
-  id: props.id,
-  disabled: props.disabled,
-  required: props.required,
-  invalid: props.invalid,
-  describedBy: attrs["aria-describedby"] as string | undefined,
+  get id() {
+    return props.inputId;
+  },
+  get disabled() {
+    return props.disabled;
+  },
+  get required() {
+    return props.required;
+  },
+  get invalid() {
+    return props.invalid;
+  },
+  get describedBy() {
+    return attrs["aria-describedby"] as string | undefined;
+  },
 });
 
 const [tags, setTags] = useControllableState<string[]>({
@@ -431,16 +460,18 @@ const pendingFocus = ref<number | "input" | null>(null);
 const full = computed(
   () => props.max !== undefined && tags.value.length >= props.max,
 );
+/* readOnly 是组件写法，readonly 是原生 HTML 写法；两个都认 */
+const isReadOnly = computed(() => props.readOnly || Boolean(props.readonly));
 const editable = computed(
-  () => !control.disabled.value && !props.readOnly,
+  () => !control.disabled.value && !isReadOnly.value,
 );
 
-const boxAttrs = computed(() => ({ class: attrs.class, style: attrs.style }));
+/* class 给外框；style 与其余属性原样给里面的 input（和参考一致） */
+const boxAttrs = computed(() => ({ class: attrs.class }));
 
 const inputAttrs = computed(() => {
   const {
     class: _class,
-    style: _style,
     "aria-describedby": _describedBy,
     ...rest
   } = attrs;
@@ -463,6 +494,8 @@ let flashTimer: number | undefined;
 
 /* 重复的词闪一下：填充反转。不用黄色——这不是“选中” */
 function flashTag(tag: string) {
+  // 同一个词还在闪：让第一次的 400ms 走完，不重新起算
+  if (flash.value === tag) return;
   flash.value = tag;
   window.clearTimeout(flashTimer);
   flashTimer = window.setTimeout(() => (flash.value = undefined), 400);
@@ -678,12 +711,21 @@ onUnmounted(() => {
   leaveWaiters.clear();
 });
 
-/* 父组件拿到的 ref 能直接操作里面的 <input> */
+/*
+ * 父组件拿到的 ref 是组件实例，不是元素：里面的 <input> 在 .input 上，
+ * 常用命令（focus / blur / select / setSelectionRange）直接转发过去。
+ * 原生 <ef-tag-input> 上同样能用 el.input / el.focus(options)。
+ */
 defineExpose({
   input: inputRef,
-  focus: () => inputRef.value?.focus(),
+  focus: (options?: FocusOptions) => inputRef.value?.focus(options),
   blur: () => inputRef.value?.blur(),
   select: () => inputRef.value?.select(),
+  setSelectionRange: (
+    start: number,
+    end: number,
+    direction?: "forward" | "backward" | "none",
+  ) => inputRef.value?.setSelectionRange(start, end, direction),
 });
 </script>
 
@@ -697,7 +739,7 @@ defineExpose({
     :data-size="size"
     :data-invalid="control.invalid.value ? '' : undefined"
     :data-disabled="control.disabled.value ? '' : undefined"
-    :data-readonly="readOnly && !control.disabled.value ? '' : undefined"
+    :data-readonly="isReadOnly ? '' : undefined"
     @mousedown="onBoxMouseDown"
   >
     <div ref="rowRef" class="ef-tag-input__row">
@@ -737,7 +779,7 @@ defineExpose({
         type="text"
         :value="text"
         :disabled="control.disabled.value"
-        :readonly="readOnly"
+        :readonly="isReadOnly"
         :required="control.required.value && tags.length === 0"
         :aria-required="control.required.value || undefined"
         :placeholder="tags.length === 0 ? placeholder : undefined"
@@ -765,6 +807,7 @@ defineExpose({
       />
       <span
         v-if="max !== undefined"
+        data-count=""
         class="ef-tag-input__count"
         :class="{
           'is-full': full,
@@ -781,7 +824,7 @@ defineExpose({
     </span>
     <span class="ef-tag-input__sr" aria-live="polite">{{ message }}</span>
 
-    <template v-if="name">
+    <template v-if="name !== undefined">
       <input
         v-for="tag in tags"
         :key="tag"
@@ -1002,7 +1045,7 @@ defineExpose({
 
 /* 新加的那一块淡入；一开始就有的不参与 */
 .ef-tag-input__chip.is-entering {
-  animation: ef-fade-in var(--ef-duration-fast) var(--ef-ease-standard) both;
+  animation: ef-fade-in var(--ef-duration-fast) var(--ef-ease-exit) both;
 }
 
 /* 走的那一块：脱离排版，钉在原处淡出；点不到、读屏也读不到 */
@@ -1047,7 +1090,8 @@ defineExpose({
 .ef-tag-input__sr { @include sr-only; }
 
 @media (forced-colors: active) {
-  .ef-tag-input:focus-within::before { background: Highlight; }
+  /* 只有 sunken 的聚焦线是一条铺满的底边；outline 的 ::before 是整圈边框，不能铺底 */
+  .ef-tag-input--sunken:focus-within::before { background: Highlight; }
   /* 只读的透明边线会被系统重新画出来：写成页面色，和能填的区分开 */
   .ef-tag-input[data-readonly]:not([data-disabled]):not([data-invalid]) {
     border-color: Canvas;

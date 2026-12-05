@@ -43,10 +43,16 @@ const components = walk(componentsRoot).sort((a, b) =>
 const aliases = [];
 for (const component of components) {
   const text = readFileSync(component.path, "utf8");
-  const hasOwn =
-    new RegExp(`export\\s+(?:type|interface)\\s+${component.name}Props\\b`).test(
-      text,
-    );
+  /*
+   * 组件自己导出同名 Props 时不要再生成别名，否则 src/index.ts 的两条
+   * `export *` 会撞出 TS2308。
+   *
+   * 必须允许换行：`export interface AvatarProps\n  extends …` 是常见写法，
+   * 只匹配同一行会漏掉，导致重复导出。
+   */
+  const hasOwn = new RegExp(
+    `export\\s+(?:type|interface)\\s+${component.name}Props\\b`,
+  ).test(text);
   if (hasOwn) continue;
   aliases.push(component);
 }

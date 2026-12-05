@@ -14,7 +14,7 @@ export type ScrollHintVariant = "line" | "chevron";
  *
  * 纯装饰，对读屏隐藏；位置由使用方定（首屏底部居中或右下）。
  */
-import { ref, watchEffect } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ChevronDown } from "../../icons/ChevronDown";
 
 const props = withDefaults(
@@ -33,51 +33,63 @@ const props = withDefaults(
 
 const visible = ref(false);
 
+/* 绑在哪个对象上：目标容器，或整个窗口 */
+let bound: EventTarget | null = null;
+let observer: ResizeObserver | null = null;
+
+/* 量一次：确实还能往下滚，并且还没开始滚 */
 function measure() {
+  const element = props.target ?? null;
+  const box = element ?? document.documentElement;
+  const scrolled = element ? element.scrollTop : window.scrollY;
+  const room = box.scrollHeight - box.clientHeight;
+  visible.value = room > props.threshold && scrolled <= props.threshold;
+}
+
+function unbind() {
+  if (bound) {
+    bound.removeEventListener("scroll", measure);
+    bound = null;
+  }
+  window.removeEventListener("resize", measure);
+  observer?.disconnect();
+  observer = null;
+}
+
+function bind() {
+  unbind();
+
   const element = props.target ?? null;
   // 指定了容器但它还没挂上：先不显示，等它挂上再量
   if (props.target !== undefined && !element) {
     visible.value = false;
     return;
   }
-  const box = element ?? document.documentElement;
-  const scrolled = element ? element.scrollTop : window.scrollY;
-  const room = box.scrollHeight - box.clientHeight;
-  // 确实还能往下滚，并且还没开始滚
-  visible.value = room > props.threshold && scrolled <= props.threshold;
-}
 
-watchEffect((onCleanup) => {
-  const element = props.target ?? null;
-  if (props.target !== undefined && !element) {
-    visible.value = false;
-    return;
-  }
-
-  measure();
-
-  const source: EventTarget = element ?? window;
-  source.addEventListener("scroll", measure, { passive: true });
+  bound = element ?? window;
+  bound.addEventListener("scroll", measure, { passive: true });
   window.addEventListener("resize", measure);
-
-  let observer: ResizeObserver | undefined;
+  // 内容晚到（图片、字体）时容器高度会变，同样要重量一次
   if (typeof ResizeObserver !== "undefined") {
     observer = new ResizeObserver(measure);
     observer.observe(element ?? document.body);
   }
+  measure();
+}
 
-  onCleanup(() => {
-    source.removeEventListener("scroll", measure);
-    window.removeEventListener("resize", measure);
-    observer?.disconnect();
-  });
-});
+/*
+ * 测量与订阅放到 mounted：服务端没有 document / window，首帧保持隐藏，
+ * 和参考把逻辑放进 useEffect 一致，也避免 hydration 时首帧对不上。
+ * target / threshold 运行时变了要重新绑定并立刻重算，不用等下一次滚动。
+ */
+onMounted(bind);
+watch([() => props.target, () => props.threshold], bind);
+onBeforeUnmount(unbind);
 </script>
 
 <template>
   <div
     aria-hidden="true"
-    style="pointer-events: none"
     :data-visible="visible ? '' : undefined"
     :class="['ef-scroll-hint', { 'is-visible': visible }]"
   >
@@ -102,14 +114,23 @@ watchEffect((onCleanup) => {
   transition: opacity var(--ef-duration-base) var(--ef-ease-standard);
 }
 
+/*
+ * 点击穿透放进 :where，特异性 0：使用方写 pointer-events: auto 的普通 class
+ * 或主题 CSS 就能改回可点击，等价参考 tailwind-merge 删掉 pointer-events-none。
+ */
+:where(.ef-scroll-hint) {
+  pointer-events: none;
+}
+
 .ef-scroll-hint.is-visible { opacity: 1; }
 
 .ef-scroll-hint__label {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-micro);
-  line-height: 1;
+  /* 参考 text-micro 行高固定 1：10px 标签行盒不跟正文 1.5 走 */
+  line-height: var(--ef-text-micro--line-height, 1);
   font-feature-settings: "tnum" 1;
-  letter-spacing: 0.05em;
+  letter-spacing: var(--ef-tracking-label, 0.05em);
   text-transform: uppercase;
 }
 
@@ -136,12 +157,18 @@ watchEffect((onCleanup) => {
   animation: ef-scroll-hint 1.4s ease-in-out infinite;
 }
 
+/*
+ * 强制色：系统色替代令牌色。
+ * 竖线、光点、箭头都是画出来的图形，背景 / 描边统一成 CanvasText；
+ * 箭头只改 color（描边走 currentColor），不能再给背景，否则整个 svg 盒
+ * 会被 16×16 的实心块盖住。标签是文字，用 CanvasText 而不是 GrayText，
+ * 和参考由 UA 强制出的亮度一致。
+ */
 @media (forced-colors: active) {
-  .ef-scroll-hint { color: GrayText; }
-  .ef-scroll-hint__dot,
-  .ef-scroll-hint__chevron {
-    background: CanvasText;
-    color: CanvasText;
-  }
+  .ef-scroll-hint { color: CanvasText; }
+  .ef-scroll-hint__label { color: CanvasText; }
+  .ef-scroll-hint__line { background: CanvasText; }
+  .ef-scroll-hint__dot { background: CanvasText; }
+  .ef-scroll-hint__chevron { color: CanvasText; }
 }
 </style>

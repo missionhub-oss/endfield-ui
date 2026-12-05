@@ -35,8 +35,8 @@ const props = withDefaults(
     size?: ProgressSize;
     /** 在右侧显示数值：百分比，分段时是 `3 / 6`。 */
     showValue?: boolean;
-    /** 自定义数值的写法。要带颜色、图标时用 #value 插槽。 */
-    formatValue?: (value: number, max: number) => string;
+    /** 自定义数值的写法；返回 null 表示不显示数值列。要带颜色、图标时用 #value 插槽。 */
+    formatValue?: (value: number, max: number) => string | null;
     /** 入场时从左侧充填一次。 */
     animate?: boolean;
   }>(),
@@ -50,21 +50,56 @@ defineSlots<{
 
 const attrs = useAttrs();
 
+/*
+ * 原生自定义元素的生产构建会丢掉 props 的 Number 类型，max="128" 到组件里
+ * 是字符串：formatValue 拿到字符串会没法调用数字方法，aria-valuemax 也会
+ * 变成 "128"。统一经这里收成数字；空串/非数字按“没传”处理。
+ */
+function toNumber(input: unknown): number | undefined {
+  if (typeof input === "number") return Number.isFinite(input) ? input : undefined;
+  if (typeof input === "string" && input.trim() !== "") {
+    const parsed = Number(input);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+/*
+ * Vue CE 的 _setAttr 会先 camelize 再透传，原生页面里的 data-testid /
+ * aria-describedby 到这里变成 dataTestid / ariaDescribedby，直接 v-bind
+ * 会落成错误的属性名。这两族键还原成 kebab：camelize 可逆，HTML 属性名
+ * 本来就不区分大小写，Vue 入口传来的已经是 kebab，正则不会命中。
+ */
+function kebabDataAria(key: string): string {
+  if (!/^(?:data|aria)[A-Z]/.test(key)) return key;
+  return key.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+}
+
 /* 轨道只接 aria-*、role 这类语义属性；class / style 留给外层 */
 const trackAttrs = computed(() => {
   const { class: _class, style: _style, ...rest } = attrs;
-  return rest;
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rest)) {
+    normalized[kebabDataAria(key)] = value;
+  }
+  return normalized;
 });
 
-const segmented = computed(() => props.segments !== undefined && props.segments > 0); // 段数大于 0 才切段
-const total = computed(() => props.max ?? (segmented.value ? (props.segments as number) : 100)); // 分段时总数就是段数
-const indeterminate = computed(() => props.value === undefined); // 不传值 = 不知道进度
+/* 段数先收成整数：原生属性可能是 "6"，Array.from 的长度也要数字 */
+const segmentCount = computed(() => {
+  const count = Math.floor(toNumber(props.segments) ?? 0);
+  return count > 0 ? count : 0; // 段数大于 0 才切段
+});
+const segmented = computed(() => segmentCount.value > 0);
+const total = computed(() => toNumber(props.max) ?? (segmented.value ? segmentCount.value : 100)); // 分段时总数就是段数
+/* 没传 value 才是不确定；传了但转不成数字（如空串）按 0 处理，和参考的夹值一致 */
+const indeterminate = computed(() => props.value === undefined);
 const current = computed(() =>
-  indeterminate.value ? 0 : Math.min(Math.max(props.value as number, 0), total.value),
+  indeterminate.value ? 0 : Math.min(Math.max(toNumber(props.value) ?? 0, 0), total.value),
 ); // 夹在 0 与 max 之间
 const ratio = computed(() => (total.value > 0 ? current.value / total.value : 0)); // 分母为 0 时按空处理
-const doneEdges = computed(() => Math.round(ratio.value * (props.segments ?? 0))); // 已完成的段数，四舍五入
-const segmentList = computed(() => Array.from({ length: props.segments ?? 0 }, (_, index) => index));
+const doneEdges = computed(() => Math.round(ratio.value * segmentCount.value)); // 已完成的段数，四舍五入
+const segmentList = computed(() => Array.from({ length: segmentCount.value }, (_, index) => index));
 
 /* 数值文字：自定义写法优先，其次分段计数，最后百分比 */
 const text = computed(() => {
@@ -116,8 +151,15 @@ const text = computed(() => {
       />
     </div>
 
-    <!-- 留出 100% 的宽度：几条并排时数值位数不同，轨道也能对齐 -->
-    <span v-if="showValue && !indeterminate" class="ef-progress__value">
+    <!--
+      留出 100% 的宽度：几条并排时数值位数不同，轨道也能对齐。
+      formatValue 返回 null 表示这次不要数值：参考不渲染数值列，
+      所以连 4ch 的列和 12px 的 gap 一起收掉；#value 插槽存在时仍以插槽为准。
+    -->
+    <span
+      v-if="showValue && !indeterminate && (text !== null || $slots.value)"
+      class="ef-progress__value"
+    >
       <slot name="value" :value="current" :max="total">{{ text }}</slot>
     </span>
   </div>

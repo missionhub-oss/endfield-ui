@@ -51,9 +51,25 @@ const run = ref(0);
     </section>
 
     <section>
-      <h3>无边框、无图形；标题层级可调</h3>
+      <h3>无边框、无图形</h3>
       <div class="box">
-        <EmptyState title="这里还没有东西" :bordered="false" :icon="null" :level="2" />
+        <EmptyState
+          title="暂无记录"
+          description="完成一次测绘后，这里会出现记录。"
+          :bordered="false"
+          :icon="null"
+        />
+      </div>
+    </section>
+
+    <section>
+      <h3>标题层级</h3>
+      <div class="box">
+        <EmptyState
+          title="暂无记录"
+          description="标题层级跟着所在版块走，页面级版块可以用 h2。"
+          :level="2"
+        />
       </div>
     </section>
 
@@ -74,9 +90,15 @@ const run = ref(0);
     <section>
       <h3>入场动画</h3>
       <div class="box">
-        <EmptyState :key="run" class="full" title="暂无记录" description="挂上时淡入一次，不加位移。" />
+        <EmptyState
+          :key="run"
+          class="full"
+          title="暂无记录"
+          description="完成一次测绘后，这里会出现记录。"
+        />
       </div>
       <div><Button size="sm" @click="run += 1">重播</Button></div>
+      <p class="note">挂上的时候淡入一次：只是为了不“啪”地一下出现，不加位移。</p>
     </section>
   </div>
 </template>
@@ -92,11 +114,17 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .box { max-width: 30rem; }
-/* 参考故事：@container + gap-6，@2xl（42rem）后并排两列 */
-.cases { max-width: 44rem; container-type: inline-size; }
+/* 参考故事：@container + gap-6，@2xl（42rem）后并排两列；不额外封顶宽度 */
+.cases { container-type: inline-size; }
 .grid { display: grid; gap: 1.5rem; }
 @container (min-width: 42rem) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .full { width: 100%; }
+.note {
+  margin: 0;
+  font-size: var(--ef-text-sm);
+  line-height: 1.4;
+  color: var(--ef-ink-secondary);
+}
 </style>

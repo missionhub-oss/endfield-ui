@@ -1,6 +1,11 @@
 <script lang="ts">
 import type { ComponentPublicInstance } from "vue";
 
+/*
+ * 文件上传的公开类型与运行时 props。
+ * 用法示例见下面 <script setup> 的头注释。
+ */
+
 /* 两档尺寸：md 两行，sm 是一行 40px 高。 */
 export type FileUploadSize = "sm" | "md";
 
@@ -20,6 +25,57 @@ export type FileUploadLabels = {
   size: (limit: string) => string;
   count: (max: number) => string;
 };
+
+/*
+ * 组件自己的运行时 props。
+ * 类型里带 "aria-label" / "aria-describedby"：声明成 props 后，普通 Vue 和
+ * 原生 <ef-file-upload> 两条入口都会把它们交给内部 input，而不是落在根上。
+ * 这里只写自有字段、不 extends 导入类型，运行时声明才不会被编译器丢掉。
+ */
+export interface FileUploadOwnProps {
+  /** 受控的值（v-model）。 */
+  modelValue?: File[];
+  /** 非受控时的初始值。 */
+  defaultValue?: File[];
+  /** 可以选几个。不开时新选的替掉原来的。 */
+  multiple?: boolean;
+  /** 收哪些类型，写法和原生的一样：`.pdf,image/*`。 */
+  accept?: string;
+  /** 单个文件最大多少字节。 */
+  maxSize?: number;
+  /** 最多几个（multiple 时）。 */
+  maxFiles?: number;
+  /** 表单字段名：列表里的文件随表单提交。 */
+  name?: string;
+  /** 投放区的第一行字，后面跟着 browseLabel。 */
+  title?: string;
+  /** 带下划线的那几个字。 */
+  browseLabel?: string;
+  /** 文件拖到上面时换成的字。 */
+  dropLabel?: string;
+  /** 第二行：把限制写清楚——“PDF 或图片，单个不超过 10 MB”。 */
+  description?: string;
+  /** md 两行，默认；sm 是 40px 高的一行。 */
+  size?: FileUploadSize;
+  /** 错误态。放在 Field 里时跟随它的 error。 */
+  invalid?: boolean;
+  disabled?: boolean;
+  required?: boolean;
+  /** 移除钮的可访问名称，拿到的是文件名。默认“移除某某”。 */
+  removeLabel?: (name: string) => string;
+  /** 文件列表的名称、没收时的那几句话，换哪句传哪句。 */
+  labels?: Partial<FileUploadLabels>;
+  id?: string;
+  /**
+   * 内部文件输入框的 id。普通 Vue 用法也可以直接写 `id`；
+   * 原生自定义元素上 `id` 是宿主自己的，内部 input 用这个 prop 命名。
+   */
+  inputId?: string;
+  /** 内部文件输入框的可访问名称。 */
+  "aria-label"?: string;
+  /** 内部文件输入框的描述；和 Field 的帮助文字合并。 */
+  "aria-describedby"?: string;
+}
 </script>
 
 <script setup lang="ts">
@@ -43,14 +99,18 @@ export type FileUploadLabels = {
  *
  * 里面是一个真的 <input type="file">，铺满整个投放区：点哪儿都是打开系统的文件框。
  * 每个文件上传都要有标签：放进 Field，或者自己传 aria-label。
+ * 原生 <ef-file-upload> 上 aria-label / aria-describedby 同样进到 input；
+ * 宿主的 id 不会被复制进去（避免重复 id），要命名 input 用 input-id。
  * 校验只在边界做一次：类型、大小、个数不合格的文件不进列表，原因写在下面一行。
  */
 import {
   computed,
   defineComponent,
+  getCurrentInstance,
   nextTick,
   onBeforeUnmount,
   onMounted,
+  onUpdated,
   ref,
   useAttrs,
   watch,
@@ -78,50 +138,13 @@ const FileRowContent = defineComponent({
   },
 });
 
-const props = withDefaults(
-  defineProps<{
-    /** 受控的值（v-model）。 */
-    modelValue?: File[];
-    /** 非受控时的初始值。 */
-    defaultValue?: File[];
-    /** 可以选几个。不开时新选的替掉原来的。 */
-    multiple?: boolean;
-    /** 收哪些类型，写法和原生的一样：`.pdf,image/*`。 */
-    accept?: string;
-    /** 单个文件最大多少字节。 */
-    maxSize?: number;
-    /** 最多几个（multiple 时）。 */
-    maxFiles?: number;
-    /** 表单字段名：列表里的文件随表单提交。 */
-    name?: string;
-    /** 投放区的第一行字，后面跟着 browseLabel。 */
-    title?: string;
-    /** 带下划线的那几个字。 */
-    browseLabel?: string;
-    /** 文件拖到上面时换成的字。 */
-    dropLabel?: string;
-    /** 第二行：把限制写清楚——“PDF 或图片，单个不超过 10 MB”。 */
-    description?: string;
-    /** md 两行，默认；sm 是 40px 高的一行。 */
-    size?: FileUploadSize;
-    /** 错误态。放在 Field 里时跟随它的 error。 */
-    invalid?: boolean;
-    disabled?: boolean;
-    required?: boolean;
-    /** 移除钮的可访问名称，拿到的是文件名。默认“移除某某”。 */
-    removeLabel?: (name: string) => string;
-    /** 文件列表的名称、没收时的那几句话，换哪句传哪句。 */
-    labels?: Partial<FileUploadLabels>;
-    id?: string;
-  }>(),
-  {
-    multiple: false,
-    title: "把文件拖到这里，或者",
-    browseLabel: "选择文件",
-    dropLabel: "松开，放进来",
-    size: "md",
-  },
-);
+const props = withDefaults(defineProps<FileUploadOwnProps>(), {
+  multiple: false,
+  title: "把文件拖到这里，或者",
+  browseLabel: "选择文件",
+  dropLabel: "松开，放进来",
+  size: "md",
+});
 
 const emit = defineEmits<{
   "update:modelValue": [files: File[]];
@@ -154,28 +177,50 @@ const defaultLabels: FileUploadLabels = {
 };
 
 const attrs = useAttrs();
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
+);
 const labels = computed<FileUploadLabels>(() => ({ ...defaultLabels, ...props.labels }));
 
-/* 根元素接 data-* 这类属性；aria-* 跟着输入框走 */
+/* 根元素接 data-* 这类属性；aria-* 只给输入框，由 props 单独读取 */
 const rootAttrs = computed(() => {
-  const {
-    class: _class,
-    style: _style,
-    "aria-label": _label,
-    "aria-describedby": _describedBy,
-    ...rest
-  } = attrs;
+  const { class: _class, style: _style, ...rest } = attrs;
   return rest;
 });
-const ariaLabel = computed(() => attrs["aria-label"] as string | undefined);
+
+/*
+ * 运行时把 "aria-label" 存成 camelCase 的 ariaLabel（"aria-describedby" 同理），
+ * 类型层面没有这两个键，只能显式断言后读。
+ */
+const own = props as unknown as {
+  ariaLabel?: string;
+  ariaDescribedby?: string;
+};
+const ariaLabel = computed(() => own.ariaLabel);
+const describedBy = computed(() => own.ariaDescribedby);
 
 const control = useFieldControl({
-  id: props.id,
+  get id() {
+    /*
+     * 原生自定义元素上 `id` 是宿主自己的：再复制给内部 input 会出现重复 id，
+     * `label[for]` 也会先命中宿主。那边只认 inputId（和 Input.vue 一致）。
+     */
+    return props.inputId ?? (isCustomElement ? undefined : props.id);
+  },
   // Boolean prop 缺省会被 Vue 收成 false；用 undefined 把“没传”让给 Field 决定
-  disabled: props.disabled || undefined,
-  required: props.required || undefined,
-  invalid: props.invalid || undefined,
-  describedBy: attrs["aria-describedby"] as string | undefined,
+  get disabled() {
+    return props.disabled || undefined;
+  },
+  get required() {
+    return props.required || undefined;
+  },
+  get invalid() {
+    return props.invalid || undefined;
+  },
+  get describedBy() {
+    return describedBy.value;
+  },
 });
 const inputId = computed(() => control.id.value);
 const inputDisabled = computed(() => control.disabled.value);
@@ -408,6 +453,45 @@ const inputRef = ref<HTMLInputElement | null>(null);
 const listRef = ref<HTMLUListElement | null>(null);
 const revision = ref(0);
 
+/* --- 描述插槽：空白内容不该留下 21px 的空行 ------------------------ */
+
+const descriptionRef = ref<HTMLSpanElement | null>(null);
+const descriptionBlank = ref(false);
+
+/*
+ * 空白文本节点不算内容：`:empty` 抓不到它，使用方传纯换行/空格时会多出一行。
+ * 原生自定义元素的插槽可能晚于挂载到达，用 MutationObserver 再量一次（同 Input）。
+ */
+function slotIsBlank(element: HTMLElement | null) {
+  if (!element) return false;
+  return !Array.from(element.childNodes).some(
+    (node) =>
+      node.nodeType === Node.ELEMENT_NODE ||
+      (node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== ""),
+  );
+}
+
+function syncDescriptionBlank() {
+  descriptionBlank.value = slotIsBlank(descriptionRef.value);
+}
+
+let descriptionObserver: MutationObserver | undefined;
+
+onMounted(() => {
+  syncDescriptionBlank();
+  descriptionObserver = new MutationObserver(syncDescriptionBlank);
+  if (descriptionRef.value) {
+    descriptionObserver.observe(descriptionRef.value, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  }
+});
+
+onUpdated(syncDescriptionBlank);
+onBeforeUnmount(() => descriptionObserver?.disconnect());
+
 function syncInput() {
   const input = inputRef.value;
   if (!input || typeof DataTransfer === "undefined") return;
@@ -533,8 +617,9 @@ defineExpose({ input: inputRef });
           </template>
         </span>
         <span
+          ref="descriptionRef"
           class="ef-file-upload__description"
-          :class="{ 'is-disabled': inputDisabled }"
+          :class="{ 'is-disabled': inputDisabled, 'is-blank': descriptionBlank }"
         >
           <slot name="description"><template v-if="description">{{ description }}</template></slot>
         </span>
@@ -650,6 +735,8 @@ defineExpose({ input: inputRef });
   column-gap: 0.75rem;
   padding: 0.5rem 0.75rem;
   font-size: var(--ef-text-sm);
+  /* 参考的 text-sm 行高是 1.4；不写会继承全局 1.5 */
+  line-height: var(--ef-text-sm--line-height);
 }
 
 .ef-file-upload__zone--md {
@@ -658,8 +745,11 @@ defineExpose({ input: inputRef });
   font-size: var(--ef-text-base);
 }
 
-.ef-file-upload__zone:hover:not(.is-dragging, .is-disabled, .is-invalid) {
-  border-color: var(--ef-ink-secondary);
+/* 悬停只属于能悬停的设备：触屏点按后不会把边框留在 ink-secondary */
+@media (hover: hover) and (pointer: fine) {
+  .ef-file-upload__zone:hover:not(.is-dragging, .is-disabled, .is-invalid) {
+    border-color: var(--ef-ink-secondary);
+  }
 }
 
 /* 错误线仍是虚线；拖入时由下面的实线 ink 盖过去 */
@@ -694,6 +784,8 @@ defineExpose({ input: inputRef });
 .ef-file-upload__text--sm {
   flex: 1;
   flex-direction: row;
+  /* 参考只写 gap-x-3：折行时行与行之间不再多 2px */
+  row-gap: 0;
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 0.75rem;
@@ -709,10 +801,14 @@ defineExpose({ input: inputRef });
 
 .ef-file-upload__description {
   font-size: var(--ef-text-sm);
+  line-height: var(--ef-text-sm--line-height);
   color: var(--ef-ink-secondary);
 }
 
 .ef-file-upload__description:empty { display: none; }
+
+/* 只有空白文本的插槽：:empty 不成立，显式折掉 */
+.ef-file-upload__description.is-blank { display: none; }
 
 .ef-file-upload__description.is-disabled { color: var(--ef-ink-disabled); }
 
@@ -758,6 +854,7 @@ defineExpose({ input: inputRef });
   align-items: flex-start;
   gap: 0.375rem;
   font-size: var(--ef-text-sm);
+  line-height: var(--ef-text-sm--line-height);
   color: var(--ef-danger);
 }
 

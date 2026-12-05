@@ -3,7 +3,7 @@
  * 行的公开类型与展开上下文。
  * TableExpander 从注入里拿到这一行开没开、怎么切换、明细的 id。
  */
-import type { ComputedRef, InjectionKey } from "vue";
+import type { ComputedRef, HTMLAttributes, InjectionKey } from "vue";
 
 export type TableRowContext = {
   expanded: boolean;
@@ -14,6 +14,23 @@ export type TableRowContext = {
 export const TableRowContextKey: InjectionKey<
   ComputedRef<TableRowContext | null>
 > = Symbol("ef-table-row");
+
+/*
+ * 公开 props：组件自己的四项 + 原生 <tr> 属性。
+ * 原生属性不注册成运行时 props，继续作为 attrs 落到行上。
+ */
+interface TableRowOwnProps extends /* @vue-ignore */ HTMLAttributes {
+  /** 选中：浅灰底 + 左缘黄条，输出 aria-selected。 */
+  selected?: boolean;
+  /** 明细文字；要放组件用 #detail 槽。null / false 视作没有明细。 */
+  detail?: string | null | false;
+  /** 受控的展开状态。 */
+  expanded?: boolean;
+  /** 非受控时一开始是否展开。 */
+  defaultExpanded?: boolean;
+  /** 原生 data-* 钩子。 */
+  [key: `data-${string}`]: unknown;
+}
 </script>
 
 <script setup lang="ts">
@@ -51,19 +68,11 @@ import { TableSectionKey } from "./Table.vue";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    /** 选中：浅灰底 + 左缘黄条，输出 aria-selected。 */
-    selected?: boolean;
-    /** 明细文字；要放组件用 #detail 槽。null / false 视作没有明细。 */
-    detail?: string | null | false;
-    /** 受控的展开状态。 */
-    expanded?: boolean;
-    /** 非受控时一开始是否展开。 */
-    defaultExpanded?: boolean;
-  }>(),
-  { selected: undefined, defaultExpanded: false, expanded: undefined },
-);
+const props = withDefaults(defineProps<TableRowOwnProps>(), {
+  selected: undefined,
+  defaultExpanded: false,
+  expanded: undefined,
+});
 
 const emit = defineEmits<{ expandedChange: [expanded: boolean] }>();
 
@@ -263,6 +272,7 @@ const rowAttrs = computed(() => {
   <!-- 表头里的行只是容器：不加悬停、选中、展开这些表身行为 -->
   <tr
     v-if="section === 'head'"
+    ref="rowEl"
     v-bind="rowAttrs"
     :class="ownClass"
   >
@@ -305,6 +315,7 @@ const rowAttrs = computed(() => {
             'is-leaving': leaving,
             'is-entering': entering,
           }"
+          :data-leaving="leaving ? '' : undefined"
         >
           <div class="ef-table__detail-clip">
             <div class="ef-table__detail-content">
@@ -330,18 +341,21 @@ const rowAttrs = computed(() => {
     --ef-table-reveal: 0;
   }
 
-  &:hover {
-    --row-bg: color-mix(
-      in srgb,
-      var(--ef-ink) 5%,
-      var(--table-surface, var(--ef-surface))
-    );
-    background-color: color-mix(in srgb, var(--ef-ink) 5%, transparent);
-  }
-
   &:hover,
   &:focus-within {
     --ef-table-reveal: 1;
+  }
+
+  /* 触屏没有真悬停：点一下行会留下灰色底，扫不掉 */
+  @media (hover: hover) {
+    &:hover {
+      --row-bg: color-mix(
+        in srgb,
+        var(--ef-ink) 5%,
+        var(--table-surface, var(--ef-surface))
+      );
+      background-color: color-mix(in srgb, var(--ef-ink) 5%, transparent);
+    }
   }
 }
 
@@ -350,10 +364,12 @@ const rowAttrs = computed(() => {
   --row-bg: var(--ef-surface-muted);
   background: var(--ef-surface-muted);
 
-  /* 悬停时冻结的首格也拿同一个底，不能跟行身脱开 */
-  &:hover {
-    --row-bg: var(--ef-surface-muted);
-    background: var(--ef-surface-muted);
+  /* 悬停时冻结的首格也拿同一个底，不能跟行身脱开；触屏不响应悬停 */
+  @media (hover: hover) {
+    &:hover {
+      --row-bg: var(--ef-surface-muted);
+      background: var(--ef-surface-muted);
+    }
   }
 
   :deep(> *:first-child) {
@@ -364,6 +380,15 @@ const rowAttrs = computed(() => {
 /* 后面跟着明细：主行和明细是一块，中间不画线 */
 .ef-table__row--joined {
   --row-border: transparent;
+}
+
+/*
+ * 直接作用在所有直接子格上：混用原生 <td> 或自带边框、不读 --row-border
+ * 的自定义格子时，也能消掉这条线（参考的 &:has(+tr[data-detail])>* 规则）。
+ * 用 :has 而不是只靠内部的 --joined 类：条件就是“后面真的跟着明细行”。
+ */
+.ef-table__row:has(+ tr[data-detail]) :deep(> *) {
+  border-bottom-color: transparent;
 }
 
 /* 明细区：凹陷的底，通栏；横向滚动时钉在容器左缘 */

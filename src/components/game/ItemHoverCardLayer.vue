@@ -151,6 +151,149 @@ const positionerStyle = computed(() => [
   props.style,
 ]);
 
+/*
+ * reka-ui 把 HoverCardContent 的 class/style 合并到里层 Popup，
+ * 真正的定位容器是外层 [data-reka-popper-content-wrapper]。
+ * 参考把位置样式放在 Positioner 上，这里在内容挂载后把类名与 style
+ * 同步到 wrapper；style 变化时重写，卸载时由 wrapper 一起回收。
+ */
+const positionerEl = ref<HTMLElement | null>(null);
+let appliedPositionerProps: string[] = [];
+let forcePositionerMinWidth = true;
+let positionerObserver: MutationObserver | null = null;
+
+/* 数字值只有这些属性不加 px；与 Vue 的 style 行为保持一致 */
+const UNITLESS_STYLE = new Set([
+  "animationIterationCount",
+  "borderImageOutset",
+  "borderImageSlice",
+  "borderImageWidth",
+  "columnCount",
+  "fillOpacity",
+  "flex",
+  "flexGrow",
+  "flexShrink",
+  "floodOpacity",
+  "fontWeight",
+  "gridArea",
+  "gridColumn",
+  "gridColumnEnd",
+  "gridColumnStart",
+  "gridRow",
+  "gridRowEnd",
+  "gridRowStart",
+  "lineHeight",
+  "opacity",
+  "order",
+  "orphans",
+  "scale",
+  "stopOpacity",
+  "strokeDasharray",
+  "strokeDashoffset",
+  "strokeMiterlimit",
+  "strokeOpacity",
+  "strokeWidth",
+  "tabSize",
+  "widows",
+  "zIndex",
+  "zoom",
+]);
+
+function cssPropertyName(name: string) {
+  if (name.startsWith("--")) return name;
+  return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
+}
+
+/* StyleValue 可能是字符串、数组或对象；统一成可写进 CSSStyleDeclaration 的键值 */
+function stylePairs(value: StyleValue | undefined): Array<[string, string]> {
+  if (!value) return [];
+  if (typeof value === "string") {
+    if (typeof document === "undefined") return [];
+    const probe = document.createElement("span");
+    probe.setAttribute("style", value);
+    return Array.from(probe.style).map((name) => [
+      name,
+      probe.style.getPropertyValue(name),
+    ]);
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => stylePairs(item as StyleValue));
+  }
+  return Object.entries(value).flatMap(([name, raw]) => {
+    if (raw == null) return [];
+    const property = cssPropertyName(name);
+    const text =
+      typeof raw === "number" &&
+      raw !== 0 &&
+      !name.startsWith("--") &&
+      !UNITLESS_STYLE.has(name)
+        ? `${raw}px`
+        : String(raw);
+    return [[property, text] as [string, string]];
+  });
+}
+
+function applyPositionerStyle() {
+  const wrapper = positionerEl.value;
+  if (!wrapper) return;
+  const next = new Map<string, string>();
+  for (const [name, value] of stylePairs(positionerStyle.value as StyleValue))
+    next.set(name, value);
+
+  /* 只撤销上一轮由本组件写进去的属性，不动 reka 的 position/transform */
+  for (const name of appliedPositionerProps) {
+    if (!next.has(name)) wrapper.style.removeProperty(name);
+  }
+  for (const [name, value] of next) wrapper.style.setProperty(name, value);
+  appliedPositionerProps = [...next.keys()];
+
+  /*
+   * reka 每次定位都会重写 wrapper 的 min-width:max-content，会顶掉 max-width。
+   * 使用方没显式给 min-width 时，跟着它改回 0；显式给了就尊重使用方。
+   */
+  forcePositionerMinWidth = !next.has("min-width");
+  if (forcePositionerMinWidth) wrapper.style.minWidth = "0";
+}
+
+/* 只观察定位 wrapper 自己的 style；set 到 0 后不会再触发，不会自激 */
+function watchPositioner(wrapper: HTMLElement | null) {
+  positionerObserver?.disconnect();
+  positionerObserver = null;
+  if (!wrapper || !forcePositionerMinWidth) return;
+  positionerObserver = new MutationObserver(() => {
+    if (forcePositionerMinWidth && wrapper.style.minWidth !== "0")
+      wrapper.style.minWidth = "0";
+  });
+  positionerObserver.observe(wrapper, { attributes: true, attributeFilter: ["style"] });
+}
+
+function setContentRef(node: Element | ComponentPublicInstance | null) {
+  applyPortalScope(node);
+  const element = node instanceof Element ? node : node?.$el;
+  const wrapper =
+    element instanceof HTMLElement
+      ? element.closest<HTMLElement>("[data-reka-popper-content-wrapper]")
+      : null;
+  positionerEl.value = wrapper;
+  if (!wrapper) {
+    appliedPositionerProps = [];
+    watchPositioner(null);
+    return;
+  }
+  wrapper.classList.add("ef-item-hover-positioner");
+  applyPositionerStyle();
+  watchPositioner(wrapper);
+}
+
+watch(
+  positionerStyle,
+  () => {
+    applyPositionerStyle();
+    watchPositioner(positionerEl.value);
+  },
+  { deep: true },
+);
+
 let openTimer: number | undefined;
 let closeTimer: number | undefined;
 let activeId: string | null = null;
@@ -194,16 +337,6 @@ function inside(node: EventTarget | null) {
   return inPanel(node) || inHost(node);
 }
 
-/** 任一元素包含目标；dismissed 的清理要用。 */
-function insideElement(element: HTMLElement | null, node: EventTarget | null) {
-  return Boolean(
-    element &&
-      typeof Node !== "undefined" &&
-      node instanceof Node &&
-      element.contains(node),
-  );
-}
-
 function inScope(host: HTMLElement) {
   if (documentWide.value) return true;
   const root = scope.value;
@@ -217,16 +350,30 @@ function hostAvailable(host: HTMLElement | null): host is HTMLElement {
   return Boolean(host.dataset.itemTooltipId);
 }
 
-/* 指针/焦点是否还落在宿主里；不解析数据，数据暂时为空不算离开 */
+/*
+ * 指针/焦点是否还归当前宿主：目标自身或祖先被禁用、inert、aria-disabled，
+ * 移出 root，或出现更近的嵌套宿主，都算离开（对齐参考的 hostOf）。
+ * 这里不解析数据：数据暂时为空仍保持 close() 而不是 dismiss() 的语义。
+ */
 function targetStillInHost(host: HTMLElement, target: EventTarget | null) {
-  if (!host.isConnected || !hostAvailable(host)) return false;
-  return target instanceof Node && host.contains(target);
+  if (!host.isConnected || !hostAvailable(host) || !inScope(host)) return false;
+  if (!(target instanceof Node) || !host.contains(target)) return false;
+  const element =
+    target instanceof Element ? target : target.parentElement;
+  if (!element) return true;
+  if (element.closest("[inert], [aria-disabled='true'], :disabled")) return false;
+  return element.closest("[data-item-tooltip-id]") === host;
 }
 
 function resolveHost(host: HTMLElement): ItemTooltipItem | null {
   const id = host.dataset.itemTooltipId;
   if (!id) return null;
   return props.resolveItem(id, host) ?? null;
+}
+
+/* 同名物品的稀有度/图标/描述也可能变；整份比较，避免只比 name 漏刷新 */
+function itemSignature(value: ItemTooltipItem | null) {
+  return value ? JSON.stringify(value) : "";
 }
 
 /** 指针/焦点事件的目标往上找到最近的宿主；面板内部一律不算。 */
@@ -693,6 +840,16 @@ function onFocusOut(event: FocusEvent) {
   if (inside(event.target) && !inside(event.relatedTarget)) leave();
 }
 
+/*
+ * 参考在 outside-press 时立即收起，不等 160ms；鼠标和触摸都走 pointerdown。
+ * 面板内按下不算，避免点链接/滚动条时把面板收掉。
+ */
+function onPointerDownOutside(event: PointerEvent) {
+  if (!activeHost.value || event.defaultPrevented) return;
+  if (inside(event.target)) return;
+  dismiss();
+}
+
 function onScroll(event: Event) {
   if (activeHost.value && !inPanel(event.target)) close();
 }
@@ -741,7 +898,8 @@ function startPendingWatch() {
     const next = resolveHost(current);
     /* 同一宿主数据暂时为空：只收面板并归还焦点，不记 dismissed */
     if (!next) return close(true);
-    if (activeItem.value?.name !== next.name) activeItem.value = next;
+    if (itemSignature(activeItem.value) !== itemSignature(next))
+      activeItem.value = next;
   });
   mutationObserver.observe(doc, {
     subtree: true,
@@ -854,6 +1012,7 @@ function bindEvents() {
   listeningDoc = doc;
   doc.addEventListener("pointerover", onPointerOver);
   doc.addEventListener("pointerout", onPointerOut);
+  doc.addEventListener("pointerdown", onPointerDownOutside);
   doc.addEventListener("focusin", onFocusIn);
   doc.addEventListener("focusout", onFocusOut);
   /* 冒泡阶段：子控件先处理方向键/Esc，本层不截胡 */
@@ -864,6 +1023,7 @@ function unbindEvents() {
   if (!listeningDoc) return;
   listeningDoc.removeEventListener("pointerover", onPointerOver);
   listeningDoc.removeEventListener("pointerout", onPointerOut);
+  listeningDoc.removeEventListener("pointerdown", onPointerDownOutside);
   listeningDoc.removeEventListener("focusin", onFocusIn);
   listeningDoc.removeEventListener("focusout", onFocusOut);
   listeningDoc.removeEventListener("keydown", onKeydown);
@@ -938,6 +1098,7 @@ onBeforeUnmount(() => {
   stopIntersection();
   unbindEvents();
   restoreAria();
+  watchPositioner(null);
 });
 
 /* reka-ui 的气泡层自己处理 Esc；这里先把焦点还回去，避免焦点落在 body */
@@ -956,15 +1117,17 @@ function onPanelEscape(event: KeyboardEvent) {
     <HoverCardPortal :to="portalTarget">
       <HoverCardContent
         v-if="open && activeItem && activeHost"
-        :ref="applyPortalScope"
+        as-child
+        :ref="setContentRef"
         :reference="activeHost"
         side="right"
         align="start"
         :side-offset="gap"
         :avoid-collisions="true"
         :collision-padding="8"
-        class="ef-item-hover-positioner ef-item-hover-content"
-        :style="positionerStyle"
+        :align-flip="false"
+        :prioritize-position="true"
+        class="ef-item-hover-content"
         @escape-key-down="onPanelEscape"
       >
         <div
@@ -976,6 +1139,7 @@ function onPanelEscape(event: KeyboardEvent) {
           :aria-label="activeItem.name"
           tabindex="-1"
           data-item-tooltip-panel
+          :data-state="open ? 'open' : 'closed'"
         >
           <span
             class="ef-item-hover-guard"
@@ -999,14 +1163,40 @@ function onPanelEscape(event: KeyboardEvent) {
 </template>
 
 <style scoped lang="scss">
-/* 定位层：宽度和样式由使用方覆盖；面板本身透明，详情卡自带底与阴影 */
-.ef-item-hover-positioner {
+/*
+ * reka 把类名和 style 落到里层 Popup，真正定位的是外层 wrapper；
+ * 类名由脚本同步到 wrapper，面板默认值放进 :where()（特异性 0），
+ * 使用方 className 的普通类选择器就能覆盖，不必提高权重。
+ */
+:global(.ef-item-hover-positioner) {
   z-index: var(--ef-z-overlay, 300);
   max-width: calc(100vw - 1rem);
 }
 
-.ef-item-hover-content {
+:global(:where(.ef-item-hover-content)) {
   outline: none;
+}
+
+/* 面板限高并自己滚；滚轮不传给背后的页面 */
+:global(:where(.ef-item-hover-panel)) {
+  position: relative;
+  z-index: var(--ef-z-overlay, 300);
+  width: 100%;
+  max-width: calc(100vw - 1rem);
+  max-height: calc(100dvh - 1rem);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: transparent;
+  text-align: left;
+}
+
+:global(:where(.ef-item-hover-panel):focus-visible) {
+  outline: 2px solid var(--ef-accent-ink, #fffa00);
+  outline-offset: 2px;
 }
 
 /* Tab 接力位：不可见但可聚焦，只负责把焦点送进/送出面板 */
@@ -1022,24 +1212,5 @@ function onPanelEscape(event: KeyboardEvent) {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
-}
-
-/* 面板限高并自己滚；滚轮不传给背后的页面 */
-.ef-item-hover-panel {
-  width: 100%;
-  max-height: calc(100dvh - 1rem);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  background: transparent;
-  text-align: left;
-}
-
-.ef-item-hover-panel:focus-visible {
-  outline: 2px solid var(--ef-accent-ink, #fffa00);
-  outline-offset: 2px;
 }
 </style>

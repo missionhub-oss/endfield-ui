@@ -17,12 +17,17 @@ import PageHeaderBack from "./PageHeaderBack.vue";
 
 const run = ref(0);
 
-/* 演示用“路由链接”：把 attrs 原样交给 <a>，模拟参考里的 render 用法 */
+/* 演示“按钮：自己处理点击”：参考故事里是 history.back()，这里只回退演示页 */
+function goBack() {
+  if (typeof history !== "undefined") history.back();
+}
+
+/* 演示用“路由链接”：把 to 换成 href，模拟参考里的 render 用法 */
 const DemoLink = defineComponent({
   name: "DemoLink",
-  inheritAttrs: false,
-  setup(_, { attrs, slots }) {
-    return () => h("a", attrs, slots.default?.());
+  props: { to: { type: String, required: true } },
+  setup(linkProps, { slots }) {
+    return () => h("a", { href: linkProps.to }, slots.default?.());
   },
 });
 </script>
@@ -172,9 +177,9 @@ const DemoLink = defineComponent({
 
     <section>
       <h3>返回的几种写法</h3>
-      <div class="stack">
+      <div class="back-list">
         <PageHeader title="按钮：自己处理点击">
-          <template #back><PageHeaderBack /></template>
+          <template #back><PageHeaderBack @click="goBack" /></template>
         </PageHeader>
         <PageHeader title="链接：传 href">
           <template #back>
@@ -183,7 +188,7 @@ const DemoLink = defineComponent({
         </PageHeader>
         <PageHeader title="路由库的链接：传 as">
           <template #back>
-            <PageHeaderBack :as="DemoLink" href="#archive" aria-label="返回档案" />
+            <PageHeaderBack :as="DemoLink" to="#archive" aria-label="返回档案" />
           </template>
         </PageHeader>
         <PageHeader title="禁用：没有上一页可回">
@@ -199,7 +204,13 @@ const DemoLink = defineComponent({
 
     <section>
       <h3>吸顶</h3>
-      <div class="frame" tabindex="0" role="region" aria-label="正文">
+      <div
+        class="frame"
+        data-scroller
+        tabindex="0"
+        role="region"
+        aria-label="正文"
+      >
         <PageHeader sticky title="十月第二批">
           <template #back>
             <PageHeaderBack href="#archive" aria-label="返回档案" />
@@ -218,7 +229,7 @@ const DemoLink = defineComponent({
 
     <section>
       <h3>入场动画</h3>
-      <div class="stack" :key="run">
+      <div class="entrance" :key="run">
         <PageHeader
           meta="// TR-2041　2026.10.08"
           title="十月第二批"
@@ -231,9 +242,9 @@ const DemoLink = defineComponent({
             <Button variant="action">签收</Button>
           </template>
         </PageHeader>
+        <Button size="sm" @click="run += 1">重播</Button>
+        <p class="note">微文字行 → 标题 → 说明，各自从左边淡入归位；返回和按钮不动。</p>
       </div>
-      <Button size="sm" @click="run += 1">重播</Button>
-      <p class="note">微文字行 → 标题 → 说明，各自从左边淡入归位；返回和按钮不动。</p>
     </section>
   </div>
 </template>
@@ -250,6 +261,12 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .stack { display: grid; gap: 2.5rem; }
+/* 返回的几种写法：参考故事用 gap-8（32px），比“各格可有可无”的 40px 紧一档 */
+.back-list { display: grid; gap: 2rem; }
+/* 入场区：参考故事是 gap-6（24px），页头与重播按钮之间留得比默认紧；
+   justify-items 左对齐，按钮不会撑满整行（对应参考的 flex-col items-start） */
+.entrance { display: grid; gap: 1.5rem; justify-items: start; }
+.entrance .ef-page-header { width: 100%; }
 .tag-inline { margin-left: 0.75rem; vertical-align: middle; }
 .stats { display: flex; flex-wrap: wrap; column-gap: 3rem; row-gap: 1.5rem; }
 .narrow { max-width: 36rem; }

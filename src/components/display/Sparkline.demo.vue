@@ -44,7 +44,7 @@ function replay() {
 
     <section>
       <h3>入场动画</h3>
-      <div class="stack">
+      <div class="stack stack--entrance">
         <div :key="run" class="pair">
           <Sparkline :data="rising" />
           <Sparkline :data="falling" variant="line" tone="danger" />
@@ -144,6 +144,11 @@ h3 {
   display: grid;
   gap: 1rem;
   max-width: 20rem;
+}
+
+/* 入场故事外层是 gap-6 = 24px；纵向范围那组仍是 gap-4 = 16px */
+.stack--entrance {
+  gap: 1.5rem;
 }
 
 .replay {

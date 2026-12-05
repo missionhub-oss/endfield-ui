@@ -12,6 +12,7 @@ import TagPair from "./TagPair.vue";
     <TagPair name="编号" value="A-042" emphasis />
     <TagPair name="状态" value="已归档" size="sm" />
     <TagPair name="地点" value="终末地工业区" />
+    <TagPair name="批次" :value="42" />
     <TagPair>
       <template #name><span class="pair-icon"><Lock :size="16" />权限</span></template>
       <template #value>仅限<strong>内部</strong></template>

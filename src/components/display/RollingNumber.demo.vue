@@ -48,7 +48,7 @@ function replay() {
 
     <section>
       <h3>小数、负数、自定义写法</h3>
-      <div class="row row--baseline">
+      <div class="row">
         <Stat label="DEPTH" unit="m">
           <template #value><RollingNumber :value="42.5" /></template>
         </Stat>
@@ -146,11 +146,8 @@ h3 {
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem 3rem;
-}
-
-.row--baseline {
-  align-items: flex-end;
+  /* 参考是 gap-x-12 gap-y-8：列间 3rem、换行后行间 2rem */
+  gap: 2rem 3rem;
 }
 
 .data-rows {
@@ -158,7 +155,6 @@ h3 {
 }
 
 .note {
-  max-width: 32rem;
   margin: 0;
   font-size: var(--ef-text-sm);
   color: var(--ef-ink-secondary);

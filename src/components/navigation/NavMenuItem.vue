@@ -64,6 +64,7 @@ export type NavMenuItemProps = {
 import { computed, inject, useAttrs } from "vue";
 import { ArrowRight } from "../../icons/ArrowRight";
 import { navMenuCloseKey } from "./NavMenu.vue";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 defineOptions({ inheritAttrs: false });
 
@@ -74,6 +75,7 @@ const props = withDefaults(defineProps<NavMenuItemProps>(), {
 });
 
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
+const isCustomElement = useIsCustomElement();
 const close = inject(navMenuCloseKey, () => {});
 const attrs = useAttrs();
 
@@ -113,7 +115,8 @@ function handleClick(event: MouseEvent) {
     event.preventDefault();
     return;
   }
-  emit("click", event);
+  /* 自定义元素下原生冒泡已足够，再 emit 会让宿主收到两次 */
+  if (!isCustomElement) emit("click", event);
   if (props.closeOnClick) close();
 }
 

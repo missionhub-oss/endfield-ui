@@ -21,7 +21,7 @@ const plays = ref(0);
       </div>
     </section>
 
-    <section>
+    <section class="section--cover">
       <h3>压在封面上</h3>
       <div class="cover">
         <span class="cover__art cover__art--light" />
@@ -37,7 +37,7 @@ const plays = ref(0);
       </p>
     </section>
 
-    <section>
+    <section class="section--cover">
       <h3>压在深色封面上</h3>
       <div class="cover">
         <span class="cover__art cover__art--dark" />
@@ -49,7 +49,7 @@ const plays = ref(0);
       </div>
     </section>
 
-    <section>
+    <section class="section--mark">
       <h3>只是记号（PlayMark）</h3>
       <div class="row row--end">
         <PlayMark size="sm" />
@@ -67,6 +67,9 @@ const plays = ref(0);
 <style scoped>
 .demo { display: grid; gap: 2rem; }
 section { display: grid; gap: 0.75rem; }
+/* 和参考故事一致：封面组合 gap-2 = 8px，记号组合 gap-4 = 16px */
+.section--cover { gap: 0.5rem; }
+.section--mark { gap: 1rem; }
 h3 {
   font-family: var(--ef-font-tech);
   font-size: var(--ef-text-xs);

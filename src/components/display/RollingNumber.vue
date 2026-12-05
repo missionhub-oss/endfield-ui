@@ -1,3 +1,32 @@
+<script lang="ts">
+/*
+ * 公开属性面：根节点是原生 span，id / aria-* / data-* / 事件都在类型里。
+ * 原生属性只在类型层出现，不进运行时 props，继续经 $attrs 落到根节点。
+ * 公开别名 RollingNumberProps 由 src/types/props.ts 从 $props 导出。
+ */
+import type { HTMLAttributes } from "vue";
+
+/*
+ * 原生属性单独一层：本地别名，不直接把导入类型写进接口的 extends。
+ * 这样编译器只需解析本地名字，运行时只保留接口体里的自有字段。
+ * 注意：说明注释里不能出现编译器的忽略指令原文，否则整个接口会被当成忽略、props 全丢。
+ */
+type RollingNumberNativeProps = Omit<HTMLAttributes, "children"> & {
+  /** 主题覆盖和测试常用的原生 data-* 钩子。 */
+  [key: `data-${string}`]: unknown;
+};
+
+interface RollingNumberProps
+  extends /* @vue-ignore */ RollingNumberNativeProps {
+  /** 终值。 */
+  value: number;
+  /** 把数值写成字；默认带千分位，小数位数跟着 value。每一帧都会调它。 */
+  format?: (value: number) => string;
+  /** 进入视口时从 0 滚到终值，一次；默认开启。 */
+  animate?: boolean;
+}
+</script>
+
 <script setup lang="ts">
 /*
  * 滚动数字：进入视口时从 0 滚到终值，只滚一次。放进 Stat 的 value 里，
@@ -16,17 +45,9 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-const props = withDefaults(
-  defineProps<{
-    /** 终值。 */
-    value: number;
-    /** 把数值写成字；默认带千分位，小数位数跟着 value。每一帧都会调它。 */
-    format?: (value: number) => string;
-    /** 进入视口时从 0 滚到终值，一次；默认开启。 */
-    animate?: boolean;
-  }>(),
-  { animate: true },
-);
+const props = withDefaults(defineProps<RollingNumberProps>(), {
+  animate: true,
+});
 
 const root = ref<HTMLSpanElement>();
 const mounted = ref(false);
@@ -183,7 +204,15 @@ defineExpose({ root });
 </template>
 
 <style scoped lang="scss">
-.ef-rolling-number--rolling {
+/*
+ * 滚动时的定位用 span:where(...)：编译后是 0,0,1。
+ * - scoped 的 .ef-rolling-number--rolling 会带 data-v 抬到 0,2,0，压过使用方 .hidden / .block；
+ * - 这里只保留类型选择器，使用方单个 class（0,1,0）无论加载顺序都能覆盖 display/position，
+ *   和参考 cn() 后传类替换冲突工具类的语义一致；
+ * - 0,0,1 仍高于 reset 的 * 规则（0,0,0），不会被全局重置打断定位。
+ * 与 Stat 的 div:where(.ef-stat) 同一做法。
+ */
+:global(span:where(.ef-rolling-number--rolling)) {
   position: relative;
   display: inline-block;
 }

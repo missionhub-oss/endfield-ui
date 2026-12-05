@@ -137,4 +137,58 @@ describe("Progress", () => {
     expect(wrapper.classes()).toContain("w-40");
     expect(bar(wrapper).classes()).not.toContain("w-40");
   });
+
+  it("formatValue 返回 null 时不渲染数值列，轨道不被 4ch 空列压短", () => {
+    const wrapper = mount(Progress, {
+      props: {
+        value: 40,
+        showValue: true,
+        formatValue: () => null,
+      },
+      attrs: { "aria-label": "进度" },
+    });
+    expect(wrapper.find(".ef-progress__value").exists()).toBe(false);
+    expect(wrapper.text()).toBe("");
+  });
+
+  it("formatValue 返回 null 但提供了 #value 插槽：以插槽为准", () => {
+    const wrapper = mount(Progress, {
+      props: { value: 40, showValue: true, formatValue: () => null },
+      slots: { value: () => h("b", "自定义") },
+      attrs: { "aria-label": "进度" },
+    });
+    expect(wrapper.find(".ef-progress__value b").text()).toBe("自定义");
+  });
+
+  it("原生入口传进来的字符串数值按数字处理", () => {
+    // CE 的生产构建会丢掉 Number 类型，max="128" 到组件里是字符串；
+    // 这里直接模拟那一步：formatValue 必须拿到数字，aria-valuemax 也不能变成字符串。
+    const wrapper = mount(Progress, {
+      props: {
+        value: "96" as unknown as number,
+        max: "128" as unknown as number,
+        showValue: true,
+        formatValue: (value, max) => `${typeof value}:${value} / ${typeof max}:${max}`,
+      },
+      attrs: { "aria-label": "采样点" },
+    });
+    expect(bar(wrapper).attributes("aria-valuemax")).toBe("128");
+    expect(bar(wrapper).attributes("aria-valuenow")).toBe("96");
+    expect(wrapper.find(".ef-progress__value").text()).toBe("number:96 / number:128");
+  });
+
+  it("原生入口被驼峰化的 data-* / aria-* 还原成 kebab 落回轨道", () => {
+    // Vue CE 的 _setAttr 先 camelize：data-testid -> dataTestid，直接透传会写错属性名
+    const wrapper = mount(Progress, {
+      props: { value: 40 },
+      attrs: {
+        "aria-label": "进度",
+        dataTestid: "progress",
+        ariaDescribedby: "help",
+      },
+    });
+    expect(bar(wrapper).attributes("data-testid")).toBe("progress");
+    expect(bar(wrapper).attributes("aria-describedby")).toBe("help");
+    expect(bar(wrapper).attributes("datatestid")).toBeUndefined();
+  });
 });

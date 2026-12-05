@@ -1,6 +1,40 @@
 <script lang="ts">
 /* 方向键落点的纯函数单独导出，方便测试与复用。 */
+import type { HTMLAttributes } from "vue";
+
 export type SlotPosition = { top: number; left: number };
+
+/*
+ * 原生 div 属性面：公开类型里要有 id、role、aria-*、data-* 和其余事件监听器。
+ * 下面三个处理函数已由组件接管，先从原生面摘掉再合并，避免同名类型冲突。
+ * 这些属性只进类型，不注册成 props，继续作为 attrs 落到根节点（同参考的展开写法）。
+ */
+type ItemGridNativeProps = Omit<
+  HTMLAttributes,
+  "onKeydown" | "onKeyDown" | "onFocus" | "children"
+> & {
+  /** 原生 data-* 属性。 */
+  [key: `data-${string}`]: unknown;
+};
+
+/*
+ * defineProps 的完整形状：自有字段写在接口体里，编译器据此生成运行时 props；
+ * 原生面被忽略标记跳过，不注册成 prop，继续走 $attrs。
+ * $props 因此带上原生属性，src/types/props.ts 的 ItemGridProps 别名自动变宽。
+ * 注意：这段说明不能出现忽略标记的字面文本——编译器会把紧邻的接口整份跳过，
+ * 运行时连自有字段都变成 undefined。只保留 extends 前那一处行内标记。
+ */
+interface ItemGridProps extends /* @vue-ignore */ ItemGridNativeProps {
+  /** 外部自己的键盘处理；先于网格逻辑调用。模板里写 keydown 监听会归一到这里。 */
+  onKeydown?: (event: KeyboardEvent) => void;
+  /**
+   * 参考 React 写法的别名：`onKeyDown`。Vue 模板不会归一成这个拼写，
+   * 只有 TSX / h() 直接传 onKeyDown 时才用得上；和 onKeydown 同时存在时各调一次。
+   */
+  onKeyDown?: (event: KeyboardEvent) => void;
+  /** 外部自己的聚焦处理；网格内部任何格子聚焦时都会调用。 */
+  onFocus?: (event: FocusEvent) => void;
+}
 
 /** 同一行的格子顶边应该一样高，留 2px 给小数像素。 */
 const ROW_TOLERANCE = 2;
@@ -98,12 +132,7 @@ export function nextSlotIndex(
  */
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
-const props = defineProps<{
-  /** 外部自己的键盘处理；先于网格逻辑调用。 */
-  onKeydown?: (event: KeyboardEvent) => void;
-  /** 外部自己的聚焦处理；网格内部任何格子聚焦时都会调用。 */
-  onFocus?: (event: FocusEvent) => void;
-}>();
+const props = defineProps<ItemGridProps>();
 
 const CONTROL = "[data-slot-control]";
 /** 禁用的按钮聚焦不了；禁用的链接只是标了 aria-disabled。 */
@@ -156,7 +185,7 @@ onMounted(() => {
 onBeforeUnmount(() => observer?.disconnect());
 
 function handleFocus(event: FocusEvent) {
-  props.onFocus?.(event);
+  callExternal(props.onFocus, event);
   const target = event.target;
   const root = event.currentTarget;
   if (!(target instanceof HTMLElement) || !(root instanceof HTMLElement)) return;
@@ -167,8 +196,21 @@ function handleFocus(event: FocusEvent) {
   }
 }
 
+/*
+ * 原生入口里 onkeydown / onfocus 这类属性传进来的是字符串而不是函数；
+ * 直接调用会抛错，把整个矩阵的键盘导航一起打断，所以只调用真正的函数。
+ */
+function callExternal<T extends Event>(
+  handler: ((event: T) => void) | undefined,
+  event: T,
+) {
+  if (typeof handler === "function") handler(event);
+}
+
 function handleKeyDown(event: KeyboardEvent) {
-  props.onKeydown?.(event);
+  // 两个拼写都调：模板归一成 onKeydown，TSX / h() 照参考写 onKeyDown
+  callExternal(props.onKeydown, event);
+  callExternal(props.onKeyDown, event);
   if (event.defaultPrevented || !KEYS.has(event.key)) return;
   if (event.altKey || event.metaKey || event.shiftKey) return;
   const ctrl = event.ctrlKey;
@@ -218,5 +260,15 @@ defineExpose({ el: gridRef });
   gap: 0.5rem;
   /* 四周留 4px 给选中格的角括号 */
   padding: 0.25rem;
+}
+
+/*
+ * 原生入口的宿主 <ef-item-grid> 默认是 inline；参考里网格根是块级 div。
+ * 块级化之后，宿主自己的 width / margin / border 才按块级盒算，不再多出行盒。
+ * 根因在 src/web.ts 的统一宿主策略，这里先守住本组件（与 Panel / List / Kbd 同样做法）；
+ * 元素选择器 + :where 的特异性为 0，使用方自己的 class 仍然盖得住。
+ */
+:global(:where(ef-item-grid)) {
+  display: block;
 }
 </style>

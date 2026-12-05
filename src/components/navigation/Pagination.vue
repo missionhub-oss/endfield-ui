@@ -64,11 +64,26 @@ const props = withDefaults(defineProps<PaginationOwnProps>(), {
 defineOptions({ inheritAttrs: false });
 
 const attrs = useAttrs();
-const label = computed(() => (attrs["aria-label"] as string | undefined) ?? "分页");
+/*
+ * 原生自定义元素的 _setAttr 会把 aria-label 驼峰化成 ariaLabel；
+ * 两种写法都认，外层宿主属性到不了内层 nav 时至少还能改名。
+ */
+const label = computed(
+  () =>
+    ((attrs["aria-label"] ?? attrs.ariaLabel) as string | undefined) ?? "分页",
+);
 
-/* class 单独合并到根节点最后；其余原生属性直接透传 */
+/*
+ * class 单独合并到根节点最后；其余原生属性直接透传。
+ * 驼峰化的 ariaLabel 要从透传里摘掉，否则会写成非法的 arialabel 属性。
+ */
 const rootAttrs = computed(() => {
-  const { class: _class, ...rest } = attrs;
+  const {
+    class: _class,
+    ["aria-label"]: _label,
+    ariaLabel: _ceLabel,
+    ...rest
+  } = attrs;
   return rest;
 });
 
@@ -110,8 +125,15 @@ const digits = computed(() => Math.max(2, String(total.value).length));
 const pad = (value: number) => String(value).padStart(digits.value, "0");
 
 const pageText = computed(() => {
-  const label = props.pageLabel;
-  return label ? label(current.value, total.value) : `第 ${current.value} 页，共 ${total.value} 页`;
+  /*
+   * 原生入口的 page-label 只能写成字符串属性，函数 prop 到不了这里；
+   * 直接调用会抛 TypeError 让整条分页消失，所以只认函数，其余回退默认文案。
+   * 函数本身仍可用 el.pageLabel = fn 从 JS 设置。
+   */
+  const format = props.pageLabel;
+  return typeof format === "function"
+    ? format(current.value, total.value)
+    : `第 ${current.value} 页，共 ${total.value} 页`;
 });
 
 /* 输入到一半的页码：不为 null 时输入框显示它 */
@@ -150,6 +172,7 @@ function selectAll(event: FocusEvent) {
 
 const classes = computed(() => [
   "ef-pagination",
+  "hatch",
   `ef-pagination--${props.size}`,
 ]);
 </script>
@@ -170,7 +193,6 @@ const classes = computed(() => [
       @click="go(current - 1)"
     >
       <ChevronLeft />
-      <span class="ef-pagination__sr">{{ prevLabel }}</span>
     </IconButton>
 
     <!-- 很窄的容器里页码小一档，三位数的页码才放得下 -->
@@ -211,7 +233,6 @@ const classes = computed(() => [
       @click="go(current + 1)"
     >
       <ChevronRight />
-      <span class="ef-pagination__sr">{{ nextLabel }}</span>
     </IconButton>
   </nav>
 </template>
@@ -229,7 +250,7 @@ const classes = computed(() => [
   padding-inline: 0.25rem;
   background-color: var(--ef-surface-muted);
   color: var(--ef-ink);
-  @include hatch;
+  /* 斜纹走全局 .hatch 工具类：--hatch-color / --hatch-width 能被消费者覆盖 */
 }
 
 :where(.ef-pagination--md) {
@@ -260,14 +281,32 @@ const classes = computed(() => [
   box-shadow: var(--ef-shadow-sm);
 }
 
+/*
+ * 触摸屏没有真正的悬停，点按后 :hover 会一直粘着，方钮停在信号黄。
+ * IconButton 的 accent hover 没有设备门控；这里只把 Pagination 自己的方钮
+ * 收回静止态。按下瞬间仍让 :active 的按压色生效，和参考的触屏观感一致。
+ */
+@media (hover: none) {
+  .ef-pagination__square:not(.is-disabled):hover:not(:active) {
+    background: var(--ef-surface-raised);
+    color: var(--ef-ink-secondary);
+  }
+}
+
 .ef-pagination__page {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
   font-family: var(--ef-font-display);
-  /* Archivo 是可变动字体，页码和输入框都按 125% 宽度轴拉伸 */
-  font-variation-settings: "wdth" 125;
+  /*
+   * Archivo 是可变动字体，页码和输入框都按 125% 宽度轴拉伸；
+   * 读主题令牌，消费者换 display 字体或改宽度轴时跟着走。
+   */
+  font-variation-settings: var(
+    --ef-font-display--font-variation-settings,
+    "wdth" 125
+  );
   font-size: var(--ef-text-base);
   line-height: 1;
   white-space: nowrap;
@@ -285,11 +324,6 @@ const classes = computed(() => [
   @include sr-only;
 }
 
-/* IconButton 目前只读自己的 props，名称放在按钮内容里同样能被读屏读到 */
-.ef-pagination__sr {
-  @include sr-only;
-}
-
 .ef-pagination__current {
   font-weight: 700;
 }
@@ -301,6 +335,7 @@ const classes = computed(() => [
 
 .ef-pagination__input {
   height: 2rem;
+  /* 高对比模式下系统会保留这条底线；不补四周边框，参考也只有一条 2px 下划线 */
   border-bottom: 2px solid var(--ef-line-strong);
   background: var(--ef-surface-raised);
   color: var(--ef-ink);
@@ -309,23 +344,18 @@ const classes = computed(() => [
   transition: border-color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring;
 
-  &:hover:not(:focus) {
-    border-bottom-color: var(--ef-ink-secondary);
+  /*
+   * 触摸屏上 :hover 会在点按后粘住，底线一直停在 hover 色；
+   * 和参考的 hover: 变体一致，只在真有悬停能力的设备上生效。
+   */
+  @media (hover: hover) {
+    &:hover:not(:focus) {
+      border-bottom-color: var(--ef-ink-secondary);
+    }
   }
 
   &:focus {
     border-bottom-color: var(--ef-ink);
-  }
-}
-
-/* 高对比模式下输入框的底线可能被系统吃掉，补一圈线 */
-@media (forced-colors: active) {
-  .ef-pagination__input {
-    border: 1px solid ButtonText;
-  }
-
-  .ef-pagination__square.is-disabled {
-    color: GrayText;
   }
 }
 </style>

@@ -54,7 +54,7 @@ function toggle(id: string, next: boolean) {
 
     <section>
       <h3>数字的四种含义</h3>
-      <DataRowList label="含义" :columns="{ name: '含义', value: '当前' }" class="medium">
+      <DataRowList label="含义" :columns="{ name: '含义', value: '当前' }" class="wide">
         <DataRow name="产出、正向" value="+128" tone="info" />
         <DataRow name="消耗、关注" value="−64" tone="accent" />
         <DataRow name="超支、异常" value="−212" tone="danger" />
@@ -67,7 +67,7 @@ function toggle(id: string, next: boolean) {
       <DataRowList
         label="库存"
         :columns="{ name: '物资', value: '库存', reference: '上限' }"
-        class="medium"
+        class="wide"
       >
         <DataRow
           name="钢材"
@@ -97,7 +97,7 @@ function toggle(id: string, next: boolean) {
     <section>
       <h3>容器变窄：先收走势，再收参考值</h3>
       <div class="stacks">
-        <DataRowList label="窄一点的收支" :columns="columns" class="medium">
+        <DataRowList label="窄一点的收支" :columns="columns" class="narrow">
           <DataRow
             v-for="row in ledger"
             :key="row.id"
@@ -107,6 +107,9 @@ function toggle(id: string, next: boolean) {
             :value="row.value"
             :tone="row.tone"
             :reference="row.reference"
+            :favorite="favorites.includes(row.id)"
+            :favorite-label="`收藏${row.name}`"
+            @favorite-change="toggle(row.id, $event)"
           />
         </DataRowList>
         <DataRowList label="更窄的收支" :columns="columns" class="small">
@@ -119,6 +122,9 @@ function toggle(id: string, next: boolean) {
             :value="row.value"
             :tone="row.tone"
             :reference="row.reference"
+            :favorite="favorites.includes(row.id)"
+            :favorite-label="`收藏${row.name}`"
+            @favorite-change="toggle(row.id, $event)"
           />
         </DataRowList>
         <DataRowList
@@ -151,7 +157,8 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .wide { max-width: 36rem; }
-.medium { max-width: 32rem; }
+/* 参考的中间态：走势还在、参考值还收着，宽 28rem */
+.narrow { max-width: 28rem; }
 .small { max-width: 20rem; }
 .tiny { max-width: 16rem; }
 .stacks { display: grid; gap: 1.5rem; }

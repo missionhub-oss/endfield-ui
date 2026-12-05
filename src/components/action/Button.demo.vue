@@ -3,13 +3,43 @@
  * Button 演示：覆盖六种变体、三种尺寸、图标、加载、禁用、链接与整组排列。
  * 演示页会自动发现这个文件，不需要登记。
  */
-import { ref } from "vue";
+import { defineComponent, h, ref } from "vue";
 import Button from "./Button.vue";
 import ButtonGroup from "./ButtonGroup.vue";
 import IconButton from "./IconButton.vue";
 import { ChevronRight } from "../../icons/ChevronRight";
 import { Close } from "../../icons/Close";
 import { Plus } from "../../icons/Plus";
+
+/* 演示用的“当前路由”，路由链接替身点击后更新它 */
+const route = ref("当前页");
+
+/* 路由链接替身：`to` 由它自己换算成地址，模拟 RouterLink 的 href 与点击 */
+const DemoRouterLink = defineComponent({
+  name: "DemoRouterLink",
+  props: { to: { type: String, required: true } },
+  inheritAttrs: false,
+  setup(props, { attrs, slots }) {
+    return () =>
+      h(
+        "a",
+        {
+          ...attrs,
+          href: `#${props.to}`,
+          "data-router-link": "",
+          /* 和 RouterLink 一样：先导航，再轮到 Button 的 fallthrough 监听 */
+          onClick: (event: MouseEvent) => {
+            if (!event.defaultPrevented) {
+              event.preventDefault();
+              route.value = props.to;
+            }
+            (attrs.onClick as ((event: MouseEvent) => void) | undefined)?.(event);
+          },
+        },
+        slots.default?.(),
+      );
+  },
+});
 
 const saving = ref(false);
 
@@ -125,6 +155,24 @@ function simulateSave() {
     </section>
 
     <section>
+      <h3>路由链接</h3>
+      <div class="row">
+        <Button :as="DemoRouterLink" to="/archive">查看档案</Button>
+        <Button :as="DemoRouterLink" to="/settings" variant="action">打开设置</Button>
+        <Button :as="DemoRouterLink" to="/archive" disabled>禁用的路由链接</Button>
+        <Button :as="DemoRouterLink" to="/settings" :loading="saving" loading-text="提交中">
+          加载中的路由链接
+        </Button>
+        <Button variant="text" @click="saving = !saving">
+          {{ saving ? "结束提交" : "模拟提交中" }}
+        </Button>
+      </div>
+      <p class="hint">
+        当前路由：{{ route }}。禁用与加载中的路由链接点击后不变。
+      </p>
+    </section>
+
+    <section>
       <h3>按钮组对齐</h3>
       <ButtonGroup align="between">
         <Button variant="back">上一页</Button>
@@ -175,5 +223,6 @@ h3 {
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .matrix { display: grid; gap: 0.75rem; justify-items: start; }
 .states { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; justify-items: start; }
+.hint { font-size: var(--ef-text-xs); color: var(--ef-ink-secondary); }
 
 </style>

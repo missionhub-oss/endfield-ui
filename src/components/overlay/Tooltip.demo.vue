@@ -8,6 +8,8 @@ import TooltipProvider from "./TooltipProvider.vue";
 import Button from "../action/Button.vue";
 import IconButton from "../action/IconButton.vue";
 import Kbd from "../display/Kbd.vue";
+import Toolbar from "../display/Toolbar.vue";
+import ToolbarButton from "../display/ToolbarButton.vue";
 import { ChevronLeft } from "../../icons/ChevronLeft";
 import { ChevronRight } from "../../icons/ChevronRight";
 import { Lock } from "../../icons/Lock";
@@ -21,7 +23,8 @@ const sides = ["top", "right", "bottom", "left"] as const;
   <div class="demo">
     <section>
       <h3>四个方向（常驻）</h3>
-      <div class="row row--wide">
+      <!-- 参考是两列 grid：横向 12rem、纵向 4rem -->
+      <div class="grid grid--sides">
         <Tooltip
           v-for="side in sides"
           :key="side"
@@ -37,7 +40,8 @@ const sides = ["top", "right", "bottom", "left"] as const;
     <section>
       <h3>工具栏：相邻的提示共用延迟</h3>
       <TooltipProvider>
-        <div class="row">
+        <!-- 参考工具栏 gap 是 0.25rem（4px），不换行 -->
+        <div class="row row--toolbar">
           <Tooltip content="上一条">
             <IconButton aria-label="上一条"><ChevronLeft /></IconButton>
           </Tooltip>
@@ -56,7 +60,8 @@ const sides = ["top", "right", "bottom", "left"] as const;
 
     <section>
       <h3>补充说明（常驻）</h3>
-      <div class="row">
+      <!-- 参考 gap 是 2rem -->
+      <div class="row row--notes">
         <Tooltip open>
           <template #content>
             锁定后不会被批量销毁 <Kbd size="sm">L</Kbd>
@@ -84,6 +89,18 @@ const sides = ["top", "right", "bottom", "left"] as const;
         </Tooltip>
       </div>
     </section>
+
+    <section>
+      <h3>ToolbarButton：提示与 ariaLabel 一字不差时不重复关联</h3>
+      <!-- 用 ToolbarButton 的 ariaLabel prop 演示：提示文本与可访问名一致，应去掉 aria-describedby -->
+      <Toolbar ariaLabel="内容工具">
+        <Tooltip content="添加一行">
+          <ToolbarButton ariaLabel="添加一行">
+            <template #icon><Plus /></template>
+          </ToolbarButton>
+        </Tooltip>
+      </Toolbar>
+    </section>
   </div>
 </template>
 
@@ -98,5 +115,15 @@ h3 {
   color: var(--ef-ink-secondary);
 }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
-.row--wide { gap: 8rem 12rem; padding: 4rem 2rem; justify-content: center; }
+/* 工具栏保持一行，缝宽跟参考的 gap-1 */
+.row--toolbar { flex-wrap: nowrap; gap: 0.25rem; }
+.row--notes { gap: 2rem; }
+/* 四方向：两列，横向 12rem、纵向 4rem，居中 */
+.grid--sides {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  align-items: center;
+  justify-content: center;
+  gap: 4rem 12rem;
+}
 </style>

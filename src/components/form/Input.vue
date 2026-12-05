@@ -1,7 +1,46 @@
 <script lang="ts">
 /* 公开类型：和设计规范同名，使用方可以从主入口 import。 */
+import type { InputHTMLAttributes } from "vue";
+
 export type InputVariant = "sunken" | "outline";
 export type InputSize = "sm" | "md" | "lg";
+/*
+ * 公开类型：组件自己的 props + 原生 <input> 的属性面。
+ * 运行时只注册自有 props；原生属性不进 props，继续经 $attrs 落到里面的 <input>。
+ * size / readonly 由组件自己接管，从原生属性里去掉。
+ */
+type InputNativeProps = Omit<InputHTMLAttributes, "size" | "readonly"> & {
+  /** 原生 data-* 属性。 */
+  [key: `data-${string}`]: unknown;
+};
+
+export interface InputOwnProps {
+  /** sunken 凹陷底 + 一条底边线（默认），outline 四边描边。 */
+  variant?: InputVariant;
+  /** 32 / 40 / 56px 高。 */
+  size?: InputSize;
+  /** 错误态：底边线变红，右侧出现菱形图标。放在 Field 里时跟随它的 error。 */
+  invalid?: boolean;
+  /**
+   * 里面 <input> 的 id。普通 Vue 用法也可以直接写 `id`；
+   * 原生自定义元素上 `id` 是宿主自己的，内部 input 用这个 prop 命名。
+   */
+  inputId?: string;
+  disabled?: boolean;
+  required?: boolean;
+  readonly?: boolean;
+  /** 只读时是否仍显示底边线（默认不显示）。 */
+  readonlyLine?: boolean;
+  /** 非受控初始值；没有 v-model / 原生 value 时用它起手。 */
+  defaultValue?: string | number;
+}
+
+/** 公开类型：自有 props + v-model + 原生 input 属性，方便 TSX / h() 使用。 */
+export type InputProps = InputOwnProps &
+  InputNativeProps & {
+    /** v-model 的值。 */
+    modelValue?: string | number;
+  };
 </script>
 
 <script setup lang="ts">
@@ -16,12 +55,14 @@ export type InputSize = "sm" | "md" | "lg";
  *   <Input v-model="q" variant="outline" size="sm">
  *     <template #end>单位</template>
  *   </Input>
+ *   <Input default-value="SEVENTH" id="codename" aria-label="代号" />
  *
- * class / style 给外框，其余属性与 v-model 给里面的 <input>。
+ * class 给外框；style 与其余属性、v-model 给里面的 <input>。
  * 每个输入框都要有标签：放进 Field，或者自己传 aria-label。
  */
 import {
   computed,
+  getCurrentInstance,
   onBeforeUnmount,
   onMounted,
   onUpdated,
@@ -34,37 +75,17 @@ import { useFieldControl } from "../../composables/useField";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    /** sunken 凹陷底 + 一条底边线（默认），outline 四边描边。 */
-    variant?: InputVariant;
-    /** 32 / 40 / 56px 高。 */
-    size?: InputSize;
-    /** 错误态：底边线变红，右侧出现菱形图标。放在 Field 里时跟随它的 error。 */
-    invalid?: boolean;
-    /**
-     * 里面 <input> 的 id。不要叫 `id`：自定义元素上 `id` 是原生属性，
-     * Vue 会警告 prop 冲突，原生 Web 页面里也会把宿主自己的 id 抢走。
-     */
-    inputId?: string;
-    disabled?: boolean;
-    required?: boolean;
-    readonly?: boolean;
-    /** 只读时是否仍显示底边线（默认不显示）。 */
-    readonlyLine?: boolean;
-  }>(),
-  {
-    variant: "sunken",
-    size: "md",
-    readonly: false,
-    /* 保持 undefined，Field 的 required/disabled/invalid 才能传进来 */
-    invalid: undefined,
-    disabled: undefined,
-    required: undefined,
-  },
-);
+const props = withDefaults(defineProps<InputOwnProps>(), {
+  variant: "sunken",
+  size: "md",
+  readonly: false,
+  /* 保持 undefined，Field 的 required/disabled/invalid 才能传进来 */
+  invalid: undefined,
+  disabled: undefined,
+  required: undefined,
+});
 
-const model = defineModel<string | number>({ default: "" });
+const model = defineModel<string | number>();
 const attrs = useAttrs();
 
 const rootRef = ref<HTMLDivElement | null>(null);
@@ -108,16 +129,46 @@ onMounted(() => {
 onUpdated(syncBlankSlots);
 onBeforeUnmount(() => slotObserver?.disconnect());
 
+/* isCE 是运行时内部标记，类型没公开；只在自定义元素里为 true */
+const isCustomElement = Boolean(
+  (getCurrentInstance() as unknown as { isCE?: boolean } | null)?.isCE,
+);
+
+/*
+ * 普通 Vue 用法里 id 落到内部 input（和参考一致）；自定义元素上 id 是宿主自己的，
+ * 复制给内部 input 会出现重复 id，所以那边只认 inputId。
+ */
+const nativeId = computed(() => {
+  if (isCustomElement) return undefined;
+  return typeof attrs.id === "string" ? attrs.id : undefined;
+});
+
 const control = useFieldControl({
-  id: props.inputId,
-  disabled: props.disabled,
-  required: props.required,
-  invalid: props.invalid,
-  describedBy: attrs["aria-describedby"] as string | undefined,
+  get id() {
+    return props.inputId ?? nativeId.value;
+  },
+  get disabled() {
+    return props.disabled;
+  },
+  get required() {
+    return props.required;
+  },
+  get invalid() {
+    return props.invalid;
+  },
+  get describedBy() {
+    return attrs["aria-describedby"] as string | undefined;
+  },
 });
 
 const inputAttrs = computed(() => {
-  const { class: _class, style: _style, ...rest } = attrs;
+  const {
+    class: _class,
+    id: _id,
+    value: _value,
+    "aria-describedby": _describedBy,
+    ...rest
+  } = attrs;
   return rest;
 });
 
@@ -138,14 +189,28 @@ const inputDisabled = computed(() => control.disabled.value);
 const inputRequired = computed(() => control.required.value);
 const inputInvalid = computed(() => control.invalid.value);
 
-/* 让 v-model 在没有父级绑定也能输入：defineModel 已处理，这里只把数字转回字符串 */
-const inputValue = ref(model.value);
-watch(model, (next) => (inputValue.value = next));
-function onInput(event: Event) {
-  const raw = (event.target as HTMLInputElement).value;
-  inputValue.value = raw;
-  model.value = raw;
-}
+/* 没有 v-model 时：原生 value 优先于 defaultValue，只作为第一笔内容 */
+const nativeValue =
+  attrs.value === undefined || attrs.value === null
+    ? undefined
+    : String(attrs.value);
+const inputValue = ref(
+  String(model.value ?? nativeValue ?? props.defaultValue ?? ""),
+);
+
+/* 父级 v-model 换值（含清空）时同步到本地 */
+watch(model, (next) => {
+  if (next !== undefined) inputValue.value = String(next);
+});
+
+/* 里面直接用 v-model：中文组合输入由 Vue 的 v-model 指令收口 */
+const value = computed({
+  get: () => inputValue.value,
+  set: (next: string) => {
+    inputValue.value = next;
+    model.value = next;
+  },
+});
 
 /* 命令式 API（focus / select / setSelectionRange）都通过内部的 input 暴露 */
 defineExpose({ input: inputRef });
@@ -155,7 +220,6 @@ defineExpose({ input: inputRef });
   <div
     ref="rootRef"
     :class="[rootClasses, $attrs.class]"
-    :style="$attrs.style"
     :data-variant="variant"
     :data-size="size"
     :data-invalid="inputInvalid ? '' : undefined"
@@ -169,15 +233,14 @@ defineExpose({ input: inputRef });
     <input
       ref="inputRef"
       v-bind="inputAttrs"
+      v-model="value"
       :id="inputId"
-      :value="inputValue"
       :disabled="inputDisabled"
       :required="inputRequired"
       :readonly="readonly"
       :aria-invalid="inputInvalid || undefined"
       :aria-describedby="control.describedBy.value"
       class="ef-input__element"
-      @input="onInput"
     />
 
     <StatusDanger
@@ -205,7 +268,8 @@ defineExpose({ input: inputRef });
   min-width: 0;
   align-items: center;
   color: var(--ef-ink);
-  transition: border-color var(--ef-duration-fast) var(--ef-ease-standard),
+  transition: color var(--ef-duration-fast) var(--ef-ease-standard),
+    border-color var(--ef-duration-fast) var(--ef-ease-standard),
     background-color var(--ef-duration-fast) var(--ef-ease-standard);
   @include focus-ring-within;
 }

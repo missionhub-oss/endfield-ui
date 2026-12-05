@@ -8,7 +8,7 @@ export type OtpInputType = "numeric" | "alphanumeric";
 export type OtpInputSize = "sm" | "md" | "lg";
 export type OtpInputVariant = "sunken" | "outline";
 
-export type OtpInputProps = {
+export type OtpInputOwnProps = {
   length?: number;
   modelValue?: string;
   defaultValue?: string;
@@ -27,9 +27,19 @@ export type OtpInputProps = {
   autoSubmit?: boolean;
   autoFocus?: boolean;
   slotLabel?: (position: number, length: number) => string;
+  /** 第一格的 id；Field 的 label 指向它，点标签会聚焦第一格。 */
+  id?: string;
   ariaLabel?: string;
   ariaLabelledBy?: string;
 };
+
+/**
+ * 公开类型：运行时 props 全量。
+ *
+ * 必须在普通 <script> 块里单独声明、再由 defineProps 引用；把自有字段
+ * 写成 `interface X extends 导入类型` 会让编译器整段丢掉运行时 props。
+ */
+export type OtpInputProps = OtpInputOwnProps;
 </script>
 
 <script setup lang="ts">
@@ -45,55 +55,35 @@ export type OtpInputProps = {
  * 每个都要有标签：放进 Field，或者传 aria-label。
  * class / style 与 ref 给外面那一排。
  */
-import { computed, nextTick, onMounted, ref, useAttrs, useId, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  ref,
+  useAttrs,
+  useId,
+} from "vue";
 import { useControllableState } from "../../composables/useControllableState";
 import { useFieldContext, useFieldControl } from "../../composables/useField";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(
-  defineProps<{
-    length?: number;
-    modelValue?: string;
-    defaultValue?: string;
-    type?: OtpInputType;
-    uppercase?: boolean;
-    mask?: boolean;
-    groupSize?: number;
-    size?: OtpInputSize;
-    variant?: OtpInputVariant;
-    invalid?: boolean;
-    disabled?: boolean;
-    readOnly?: boolean;
-    required?: boolean;
-    name?: string;
-    form?: string;
-    autoSubmit?: boolean;
-    autoFocus?: boolean;
-    slotLabel?: (position: number, length: number) => string;
-    /** 第一格的 id；Field 的 label 指向它，点标签会聚焦第一格。 */
-    id?: string;
-    /** 首选写 aria-label（模板里写 aria-label），这里用 camelCase 才能被 Vue 当 prop 接住。 */
-    ariaLabel?: string;
-    ariaLabelledBy?: string;
-  }>(),
-  {
-    length: 6,
-    type: "numeric",
-    uppercase: false,
-    mask: false,
-    size: "md",
-    variant: "sunken",
-    readOnly: false,
-    autoSubmit: false,
-    autoFocus: false,
-    /* 没传时保持 undefined，Field 的 invalid / disabled / required 才接得进来 */
-    invalid: undefined,
-    disabled: undefined,
-    required: undefined,
-    slotLabel: (position, length) => `第 ${position} 位，共 ${length} 位`,
-  },
-);
+const props = withDefaults(defineProps<OtpInputOwnProps>(), {
+  length: 6,
+  type: "numeric",
+  uppercase: false,
+  mask: false,
+  size: "md",
+  variant: "sunken",
+  readOnly: false,
+  autoSubmit: false,
+  autoFocus: false,
+  /* 没传时保持 undefined，Field 的 invalid / disabled / required 才接得进来 */
+  invalid: undefined,
+  disabled: undefined,
+  required: undefined,
+  slotLabel: (position, length) => `第 ${position} 位，共 ${length} 位`,
+});
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
@@ -102,12 +92,27 @@ const emit = defineEmits<{
 
 const attrs = useAttrs();
 const field = useFieldContext();
+
+/*
+ * 用 getter 把当前 props / attrs 交给 useFieldControl：内部 computed 每次求值
+ * 都重新读，挂载后切换 disabled / invalid / required / id 才会跟着变。
+ */
 const control = useFieldControl({
-  id: props.id,
-  disabled: props.disabled,
-  required: props.required,
-  invalid: props.invalid,
-  describedBy: attrs["aria-describedby"] as string | undefined,
+  get id() {
+    return props.id;
+  },
+  get disabled() {
+    return props.disabled;
+  },
+  get required() {
+    return props.required;
+  },
+  get invalid() {
+    return props.invalid;
+  },
+  get describedBy() {
+    return attrs["aria-describedby"] as string | undefined;
+  },
 });
 
 const [value, setValue] = useControllableState<string>({
@@ -116,10 +121,21 @@ const [value, setValue] = useControllableState<string>({
   onChange: (next) => emit("update:modelValue", next),
 });
 
-/* 第一格从 Field 拿标签；自己传 aria-label 时写成一段隐藏文字 */
+/*
+ * 第一格从 Field 拿标签；自己传 aria-label 时写成一段隐藏文字。
+ *
+ * 原生写作 aria-labelledby 的属性会被 Vue 驼峰成 ariaLabelledby，撞不上
+ * ariaLabelledBy 这个 prop，只能从 attrs 里兜底读；否则它会留在 $attrs 里，
+ * 又被模板上显式的 :aria-labelledby="undefined" 盖掉，整组就没了名字。
+ */
 const labelId = useId();
 const ariaLabel = computed(() => props.ariaLabel);
-const ariaLabelledBy = computed(() => props.ariaLabelledBy);
+const ariaLabelledBy = computed(
+  () =>
+    props.ariaLabelledBy ??
+    (attrs["aria-labelledby"] as string | undefined) ??
+    undefined,
+);
 const ownLabel = computed(
   () => ariaLabelledBy.value ?? (ariaLabel.value ? labelId : undefined),
 );
@@ -141,29 +157,40 @@ function sanitize(raw: string) {
   return Array.from(cased).slice(0, props.length).join("");
 }
 
-/* 外面塞进来的值也先过一遍字符过滤和长度，避免显示和值对不上 */
-watch(
-  value,
-  (next) => {
-    const normalized = sanitize(next);
-    if (normalized !== next) setValue(normalized);
-  },
-  { immediate: true },
-);
-
+/*
+ * 外面塞进来的脏值只在显示层过滤，不回写父级：参考的受控语义是
+ * 外部 value 更新不触发 onValueChange，挂载归一化也不发事件。
+ */
 const displayValue = computed(() => sanitize(value.value));
 const chars = computed(() => {
   const list = Array.from(displayValue.value);
   return Array.from({ length: props.length }, (_, index) => list[index] ?? "");
 });
 
+const rootEl = ref<HTMLDivElement | null>(null);
 const inputEls = ref<HTMLInputElement[]>([]);
-const activeIndex = ref(Math.min(displayValue.value.length, props.length - 1));
+
+/*
+ * Tab 停靠点：组里有焦点时跟着焦点格，离开后回到“已填到的下一格”。
+ * 做成派生值，外部改值或改 length 时自动收回，不会留在已经不存在的位置。
+ */
+const focused = ref(false);
+const focusedIndex = ref(0);
+const activeIndex = computed(() => {
+  const last = Math.max(props.length - 1, 0);
+  if (focused.value) return Math.min(focusedIndex.value, last);
+  return Math.min(displayValue.value.length, last);
+});
 
 const rootPattern = computed(() =>
   props.type === "numeric"
     ? `\\d{${props.length}}`
     : `[a-zA-Z0-9]{${props.length}}`,
+);
+
+/* 一格只收一位；比根 pattern 严格，和参考的 slotPattern 一致 */
+const slotPattern = computed(() =>
+  props.type === "numeric" ? "\\d{1}" : "[a-zA-Z0-9]{1}",
 );
 
 function focusSlot(index: number) {
@@ -172,55 +199,87 @@ function focusSlot(index: number) {
   const target = Math.max(0, Math.min(index, limit));
   const el = inputEls.value[target];
   if (!el) return;
-  activeIndex.value = target;
   el.focus();
   el.select();
 }
 
 function submitForm() {
+  /* 参考的顺序：显式 form 指定的表单优先，其次才是第一格所在的表单 */
+  const associated = props.form
+    ? (document.getElementById(props.form) as HTMLElement | null)
+    : null;
   const formElement =
-    inputEls.value[0]?.form ??
-    (props.form
-      ? (document.getElementById(props.form) as HTMLFormElement | null)
-      : null);
+    associated instanceof HTMLFormElement
+      ? associated
+      : (inputEls.value[0]?.form ?? null);
   formElement?.requestSubmit?.();
 }
-
-let wasComplete = displayValue.value.length === props.length;
 
 function announceComplete(next: string) {
   emit("complete", next);
   if (props.autoSubmit) submitForm();
 }
 
-/* 填满时通知一次；删掉一位再填满会再通知 */
-watch(
-  displayValue,
-  (next) => {
-    const complete = next.length === props.length;
-    if (complete && !wasComplete) announceComplete(next);
-    wasComplete = complete;
-  },
-  { flush: "post" },
-);
+type CommitReason = "input" | "paste" | "keyboard";
 
-function replaceAt(index: number, inserted: string) {
-  const clean = sanitize(inserted);
-  const next = `${displayValue.value.slice(0, index)}${clean}${displayValue.value.slice(index + clean.length)}`;
-  setValue(sanitize(next));
-  return clean;
+/*
+ * 统一的提交口，对齐参考的 setValue 语义：
+ * - 归一化后和当前值相同就早退，父级不会收到重复的 update:modelValue；
+ * - complete 只从用户输入 / 粘贴来，外部程序化赋值不触发，autoSubmit 也不会误提交；
+ * - 已填满时再粘贴同一串仍报一次 complete（参考按 reason=paste 单独放行）。
+ * 完不完整按“这次要提交的值”算，受控父级没及时回写也能正确通知。
+ */
+function commit(next: string, reason: CommitReason) {
+  const normalized = sanitize(next);
+  const current = displayValue.value;
+  const wasComplete = current.length === props.length;
+  const shouldComplete =
+    normalized.length === props.length && (!wasComplete || reason === "paste");
+  if (normalized !== current) {
+    setValue(normalized);
+    /*
+     * 受控父级可能不接受这次改动（校验失败时自己驳回）。等一拍，值真的
+     * 落到 normalized 才报完成，和参考的 pendingComplete 语义一致。
+     */
+    if (shouldComplete) {
+      nextTick(() => {
+        if (displayValue.value === normalized) announceComplete(normalized);
+      });
+    }
+  } else if (shouldComplete) {
+    /* 已填满时重贴同一串：值没变，但参考按 paste 放行一次完成 */
+    announceComplete(normalized);
+  }
+  return normalized;
 }
 
-function removeAt(index: number) {
+function replaceAt(index: number, inserted: string, reason: CommitReason) {
+  const clean = sanitize(inserted);
+  const next = `${displayValue.value.slice(0, index)}${clean}${displayValue.value.slice(index + clean.length)}`;
+  commit(next, reason);
+}
+
+function removeAt(index: number, reason: CommitReason = "keyboard") {
   if (index < 0 || index >= displayValue.value.length) return;
-  setValue(
+  commit(
     `${displayValue.value.slice(0, index)}${displayValue.value.slice(index + 1)}`,
+    reason,
   );
 }
 
 const composing = ref(false);
 
+/*
+ * Android 输入法常把整段输入都标成“正在组合”（always-composing），有些还不派发
+ * compositionend。参考在 Android 上不缓冲组合态、直接走 input；其余平台仍缓冲，
+ * 避免 Safari 把中间态（d、dd、ddd）当整串填进多格。
+ */
+function buffersComposition() {
+  return !/Android/i.test(navigator.userAgent);
+}
+
 function onCompositionStart() {
+  if (!buffersComposition()) return;
   composing.value = true;
 }
 
@@ -231,7 +290,7 @@ function processInput(event: Event, index: number) {
 
   if (raw === "") {
     // 用别的办法删掉（剪切、移动端退格）时，这一格清掉，后面的补上来
-    removeAt(index);
+    removeAt(index, "input");
     return;
   }
 
@@ -243,16 +302,19 @@ function processInput(event: Event, index: number) {
     return;
   }
 
-  replaceAt(index, clean);
+  replaceAt(index, clean, "input");
   nextTick(() => focusSlot(Math.min(index + clean.length, props.length - 1)));
 }
 
 function onInput(event: Event, index: number) {
-  if (composing.value || (event as InputEvent).isComposing) return;
+  /* Android 的 always-composing 事件也照常提交，别等一个不来的 compositionend */
+  if (composing.value) return;
+  if ((event as InputEvent).isComposing && buffersComposition()) return;
   processInput(event, index);
 }
 
 function onCompositionEnd(event: CompositionEvent, index: number) {
+  if (!composing.value) return;
   composing.value = false;
   processInput(event, index);
 }
@@ -260,32 +322,53 @@ function onCompositionEnd(event: CompositionEvent, index: number) {
 function onKeyDown(event: KeyboardEvent, index: number) {
   if (event.defaultPrevented || composing.value) return;
 
-  if (event.key === "ArrowLeft") {
+  const firstIndex = 0;
+  const lastIndex = Math.max(props.length - 1, firstIndex);
+  const endTargetIndex = Math.min(displayValue.value.length, lastIndex);
+  /* Ctrl / Cmd 是“跳到边界”的修饰键；Alt 组合留给系统，不当快捷键 */
+  const boundaryModifier = (event.ctrlKey || event.metaKey) && !event.altKey;
+  /* RTL 下视觉上往左其实是往后，左右键含义对调 */
+  const isRtl = rootEl.value
+    ? getComputedStyle(rootEl.value).direction === "rtl"
+    : false;
+  const previousKey = isRtl ? "ArrowRight" : "ArrowLeft";
+  const nextKey = isRtl ? "ArrowLeft" : "ArrowRight";
+
+  if (event.key === previousKey) {
     event.preventDefault();
-    focusSlot(Math.max(0, index - 1));
+    focusSlot(boundaryModifier ? firstIndex : Math.max(firstIndex, index - 1));
     return;
   }
-  if (event.key === "ArrowRight") {
+  if (event.key === nextKey) {
     event.preventDefault();
-    focusSlot(Math.min(props.length - 1, index + 1));
+    focusSlot(boundaryModifier ? endTargetIndex : Math.min(lastIndex, index + 1));
     return;
   }
   if (event.key === "Home" || event.key === "ArrowUp") {
     event.preventDefault();
-    focusSlot(0);
+    focusSlot(firstIndex);
     return;
   }
   if (event.key === "End" || event.key === "ArrowDown") {
     event.preventDefault();
-    focusSlot(Math.min(displayValue.value.length, props.length - 1));
+    focusSlot(endTargetIndex);
     return;
   }
 
   if (control.disabled.value || props.readOnly) return;
 
+  /* Ctrl/Cmd+Backspace 一次清空整串，焦点回第一格 */
+  if (event.key === "Backspace" && boundaryModifier) {
+    event.preventDefault();
+    const before = displayValue.value;
+    commit("", "keyboard");
+    if (before !== "") nextTick(() => focusSlot(firstIndex));
+    return;
+  }
+
   if (event.key === "Backspace") {
     event.preventDefault();
-    const target = Math.max(0, index - 1);
+    const target = Math.max(firstIndex, index - 1);
     const deleteIndex = chars.value[index] === "" ? target : index;
     removeAt(deleteIndex);
     nextTick(() => focusSlot(target));
@@ -309,43 +392,42 @@ function onKeyDown(event: KeyboardEvent, index: number) {
     chars.value[index] === event.key
   ) {
     event.preventDefault();
-    focusSlot(Math.min(index + 1, props.length - 1));
+    if (index < lastIndex) focusSlot(index + 1);
   }
 }
 
 function onPaste(event: ClipboardEvent, index: number) {
   if (control.disabled.value || props.readOnly) return;
+  /*
+   * 先挡住默认粘贴再判断内容：空串或全非法字符时组件不动，浏览器也不能
+   * 把原文塞进格子；否则格子里会留着和组件值、表单值都不一致的字符。
+   */
+  event.preventDefault();
   const pasted = event.clipboardData?.getData("text/plain") ?? "";
   const clean = sanitize(pasted);
   if (clean === "") return;
 
-  event.preventDefault();
-  const wasAlreadyComplete = displayValue.value.length === props.length;
-  const next = sanitize(
-    `${displayValue.value.slice(0, index)}${clean}${displayValue.value.slice(index + clean.length)}`,
-  );
-  replaceAt(index, clean);
-  nextTick(() => {
-    focusSlot(Math.min(index + clean.length, props.length - 1));
-    // 已填满时再粘贴完整码：值没变就不会触发 watch，这里补一次完成
-    if (wasAlreadyComplete && next.length === props.length) {
-      announceComplete(next);
-    }
-  });
+  const lastIndex = Math.max(props.length - 1, 0);
+  replaceAt(index, clean, "paste");
+  nextTick(() => focusSlot(Math.min(index + clean.length, lastIndex)));
 }
 
 function onFocus(event: FocusEvent, index: number) {
+  if (control.disabled.value) return;
   if (index > displayValue.value.length) {
     focusSlot(displayValue.value.length);
     return;
   }
-  activeIndex.value = index;
+  focused.value = true;
+  focusedIndex.value = index;
   (event.target as HTMLInputElement).select();
 }
 
-function onBlur() {
-  /* 不在组里时，Tab 停靠点回到已填到的下一格 */
-  activeIndex.value = Math.min(displayValue.value.length, props.length - 1);
+function onBlur(event: FocusEvent) {
+  /* 焦点在组内换格不算离开，停靠点别抖 */
+  const next = event.relatedTarget as Node | null;
+  if (next && rootEl.value?.contains(next)) return;
+  focused.value = false;
 }
 
 onMounted(() => {
@@ -353,10 +435,60 @@ onMounted(() => {
 });
 
 const describedBy = computed(() => control.describedBy.value);
+const complete = computed(() => displayValue.value.length === props.length);
+const inputMode = computed(() =>
+  props.type === "numeric" ? "numeric" : "text",
+);
+
+/*
+ * 控件 id：Field / 显式 id 优先；都没有时自己生成一个。
+ * 参考的 Base UI 总会生成 id，后续格 `${id}-2` 与隐藏字段 `${id}-hidden-input`
+ * 都靠它；没有 id 时这些钩子全部落空。
+ */
+const fallbackId = useId();
+const controlId = computed(() => control.id.value ?? fallbackId);
+
+function slotId(index: number) {
+  const id = controlId.value;
+  return index === 0 ? id : `${id}-${index + 1}`;
+}
+
+const hiddenInputId = computed(() =>
+  props.name == null ? `${controlId.value}-hidden-input` : undefined,
+);
+
+/*
+ * 浏览器 / 密码管理器更愿意把一次性验证码写进隐藏字段。写进来时要回填可见格，
+ * 否则用户看到的是空的、表单值却已经变了。只读和禁用时不收。
+ */
+function onHiddenInputChange(event: Event) {
+  if (control.disabled.value || props.readOnly) return;
+  const raw = (event.target as HTMLInputElement).value;
+  const next = commit(raw, "input");
+  if (next === "") return;
+  nextTick(() => focusSlot(Math.min(next.length - 1, props.length - 1)));
+}
+
+/* ref 给的是组件实例；把整排根节点和常用命令式接口一起露出，迁移代码不用改走 $el */
+defineExpose({
+  el: rootEl,
+  inputs: inputEls,
+  focus: (options?: FocusOptions) => {
+    inputEls.value[Math.max(activeIndex.value, 0)]?.focus(options);
+  },
+  blur: () => {
+    /* 只收起组里的焦点，别把页面上别的控件的焦点也弄丢 */
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && rootEl.value?.contains(active)) {
+      active.blur();
+    }
+  },
+});
 </script>
 
 <template>
   <div
+    ref="rootEl"
     v-bind="$attrs"
     role="group"
     class="ef-otp"
@@ -365,7 +497,11 @@ const describedBy = computed(() => control.describedBy.value);
     :data-variant="variant"
     :data-invalid="control.invalid.value ? '' : undefined"
     :data-disabled="control.disabled.value ? '' : undefined"
-    :data-readonly="readOnly && !control.disabled.value ? '' : undefined"
+    :data-readonly="readOnly ? '' : undefined"
+    :data-required="control.required.value ? '' : undefined"
+    :data-filled="displayValue ? '' : undefined"
+    :data-focused="focused ? '' : undefined"
+    :data-complete="complete ? '' : undefined"
     :aria-labelledby="groupLabel"
     :aria-describedby="describedBy"
   >
@@ -387,8 +523,13 @@ const describedBy = computed(() => control.describedBy.value);
           :type="mask ? 'password' : 'text'"
           :value="char"
           :data-filled="char ? '' : undefined"
-          :id="index === 0 ? control.id.value : undefined"
-          :inputmode="type === 'numeric' ? 'numeric' : 'text'"
+          :data-focused="focused ? '' : undefined"
+          :data-complete="complete ? '' : undefined"
+          :data-disabled="control.disabled.value ? '' : undefined"
+          :data-readonly="readOnly ? '' : undefined"
+          :data-required="control.required.value ? '' : undefined"
+          :id="slotId(index)"
+          :inputmode="inputMode"
           :autocomplete="index === 0 ? 'one-time-code' : 'off'"
           :autocapitalize="uppercase ? 'characters' : 'none'"
           autocorrect="off"
@@ -400,8 +541,10 @@ const describedBy = computed(() => control.describedBy.value);
           :readonly="readOnly"
           :required="control.required.value"
           :form="form"
-          :pattern="type === 'numeric' ? '\\d*' : '[A-Za-z0-9]*'"
-          :aria-invalid="control.invalid.value || undefined"
+          :pattern="slotPattern"
+          :aria-invalid="
+            !control.disabled.value && control.invalid.value ? true : undefined
+          "
           :aria-labelledby="index === 0 ? groupLabel : undefined"
           :aria-label="index === 0 ? undefined : slotLabel(index + 1, length)"
           :aria-describedby="index === 0 ? describedBy : undefined"
@@ -416,44 +559,50 @@ const describedBy = computed(() => control.describedBy.value);
         />
       </span>
     </template>
-
-    <!-- 表单真正读的是这一串；视觉上的格子只是它的分段 -->
-    <input
-      class="ef-otp__sr"
-      type="text"
-      :name="name"
-      :value="displayValue"
-      :form="form"
-      :minlength="length"
-      :maxlength="length"
-      :pattern="rootPattern"
-      :required="control.required.value"
-      :disabled="control.disabled.value"
-      autocomplete="one-time-code"
-      aria-hidden="true"
-      tabindex="-1"
-    />
   </div>
+
+  <!-- 表单真正读的是这一串；视觉上的格子只是它的分段。和参考一样放在组外面 -->
+  <input
+    class="ef-otp__sr"
+    type="text"
+    :id="hiddenInputId"
+    :name="name"
+    :value="displayValue"
+    :form="form"
+    :inputmode="inputMode"
+    :minlength="length"
+    :maxlength="length"
+    :pattern="rootPattern"
+    :required="control.required.value"
+    :disabled="control.disabled.value"
+    :readonly="readOnly"
+    autocomplete="one-time-code"
+    aria-hidden="true"
+    tabindex="-1"
+    @change="onHiddenInputChange"
+  />
 </template>
 
 <style scoped lang="scss">
 @use "../../styles/mixins" as *;
 
-/* 一排格子：不许比容器宽，窄了每格等比收窄，高度不变 */
-.ef-otp {
+/*
+ * 一排格子：不许比容器宽，窄了每格等比收窄，高度不变。
+ * 布局默认值放进 :where()：特异性降到 0，使用方按参考习惯写 gap-4 / items-end /
+ * justify-center 的普通 class 就能盖掉，不用改走内联 style。
+ */
+:where(.ef-otp) {
   display: flex;
   max-width: 100%;
   min-width: 0;
   align-items: center;
   gap: 0.5rem;
-
-  @media (forced-colors: active) {
-    border: 0;
-  }
 }
 
-.ef-otp--sm { gap: 0.375rem; }
-.ef-otp--lg { gap: 0.5rem; }
+/* 尺寸档的间距也一样放进 :where()，使用方的 gap-* 才能盖掉 */
+:where(.ef-otp--sm) { gap: 0.375rem; }
+:where(.ef-otp--md) { gap: 0.5rem; }
+:where(.ef-otp--lg) { gap: 0.5rem; }
 
 .ef-otp__slot {
   position: relative;
@@ -593,7 +742,13 @@ const describedBy = computed(() => control.describedBy.value);
 .ef-otp__sr { @include sr-only; }
 
 @media (forced-colors: active) {
-  .ef-otp__slot:focus-within::before { background: Highlight; }
+  /* 组本身不带框；系统给容器描边时也不让它抢走格子的线 */
+  :where(.ef-otp) { border: 0; }
+  /*
+   * 只有 sunken 的底边线换成 Highlight；outline 的 ::before 是 inset:-1px 的整框，
+   * 铺底色会变成实心方块盖住字符，它的聚焦线只用边框表达。
+   */
+  .ef-otp--sunken .ef-otp__slot:focus-within::before { background: Highlight; }
   .ef-otp[data-disabled] .ef-otp__slot {
     border-color: GrayText;
     color: GrayText;

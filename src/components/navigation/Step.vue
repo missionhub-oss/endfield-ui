@@ -1,14 +1,24 @@
 <script lang="ts">
 /*
  * 一个步骤的公开类型。
+ *
+ * 用法（完整示例见下方 <script setup> 的文件头）：
+ *   <Steps aria-label="建站流程" :current="1">
+ *     <Step title="建站" description="选址、供电、通信" />
+ *   </Steps>
+ *
+ * 按 Input / Field 的两层写法：defineProps 只吃本地的 StepOwnProps，
+ * 公开类型再把原生 <li> 属性拼上去。不要写成“interface 继承导入类型再补
+ * 自有字段”——那种写法会让编译器整段丢掉运行时 props。
  */
-import type { Component } from "vue";
+import type { Component, LiHTMLAttributes, VNodeChild } from "vue";
 
-export type StepProps = {
-  /** 步骤名。也可以用 #title 插槽。 */
-  title?: string;
-  /** 标题下的说明。 */
-  description?: string;
+/* 组件自己的 props；原生 li 属性不声明成 prop，避免被从 $attrs 里摘掉。 */
+type StepOwnProps = {
+  /** 步骤名。也可以是任意节点（图标、局部样式）；#title 插槽优先。 */
+  title?: VNodeChild;
+  /** 标题下的说明。也可以是任意节点；#description 插槽优先。 */
+  description?: VNodeChild;
   /** 这一步有东西没填对：节点换成警示图标，读屏多听到一句"有误"。 */
   invalid?: boolean;
   /** 传了就可以点（回到做过的步骤）：标题是链接，点击范围铺满这一步。 */
@@ -20,6 +30,34 @@ export type StepProps = {
   /** 不是链接、但要能点时用它：标题是按钮。 */
   onClick?: (event: MouseEvent) => void;
 };
+
+/** 原生 <li> 也接受任意 data-*；Vue 的 LiHTMLAttributes 默认不含它。 */
+type StepDataAttrs = {
+  [key: `data-${string}`]: unknown;
+};
+
+/*
+ * 公开类型：组件 props + 整张 li 原生属性面，id、data-*、aria-*、事件都有补全。
+ * 运行时仍只注册自有 props，原生属性继续经 $attrs 落到 <li>。
+ */
+export type StepProps = StepOwnProps &
+  Omit<LiHTMLAttributes, keyof StepOwnProps> &
+  StepDataAttrs;
+
+/*
+ * 这些名字归 <li>：原生全局 / li 属性。as 形态下它们留在 <li>，
+ * 其余名字（to、replace、prefetch 等）只交给 as 元素。
+ */
+const ROOT_ATTRS = new Set<string>([
+  "about", "accesskey", "autocapitalize", "autocorrect", "autofocus",
+  "autosave", "color", "contenteditable", "contextmenu", "datatype", "dir",
+  "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert",
+  "inputmode", "inlist", "is", "itemid", "itemprop", "itemref", "itemscope",
+  "itemtype", "lang", "nonce", "part", "placeholder", "popover", "prefix",
+  "property", "radiogroup", "resource", "results", "role", "security", "slot",
+  "spellcheck", "tabindex", "title", "translate", "typeof", "unselectable",
+  "value", "vocab", "writingsuggestions",
+]);
 </script>
 
 <script setup lang="ts">
@@ -34,15 +72,19 @@ export type StepProps = {
  * 槽位：
  *   #title / #description  对应两行字，插槽优先
  *
- * 属性：class / style 和其余透传属性落在整步的 <li> 上。
+ * 属性：class / style 和其余透传属性落在整步的 <li> 上；
+ * as 是组件（或带连字符的自定义元素）时，路由参数与事件只交给它。
  */
 import {
   computed,
+  defineComponent,
   inject,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
   useAttrs,
+  type PropType,
 } from "vue";
 import { Check } from "../../icons/Check";
 import { StatusDanger } from "../../icons/StatusDanger";
@@ -50,7 +92,7 @@ import { stepsContextKey, type StepStatus } from "./Steps.vue";
 
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<StepProps>(), {
+const props = withDefaults(defineProps<StepOwnProps>(), {
   invalid: false,
 });
 
@@ -58,6 +100,17 @@ const attrs = useAttrs();
 
 const ctx = inject(stepsContextKey, null);
 if (!ctx) throw new Error("<Step> 必须放在 <Steps> 里");
+
+/* 一层壳，把 VNodeChild 原样画出来；模板里插值会把节点变成字符串 */
+const StepContent = defineComponent({
+  name: "StepContent",
+  props: {
+    node: { type: null as unknown as PropType<VNodeChild>, required: true },
+  },
+  setup(contentProps) {
+    return () => contentProps.node;
+  },
+});
 
 /* 注册表先给首帧位置兜底；挂载后位置以 DOM 顺序为准，状态每次现算 */
 const token = {};
@@ -69,25 +122,50 @@ const registry = ctx.register(token);
  */
 const rootEl = ref<HTMLElement | null>(null);
 const index = ref(registry.index());
+/* 最后一步后面没有线。原生入口里 li 不是列表的 :last-child，得另给一个钩子 */
+const isLast = ref(false);
 
 let positionObserver: MutationObserver | undefined;
 
+/*
+ * 步骤列表容器：Vue 用法里 li 直接挂在 <ol> 下；原生入口里 <ef-step> 宿主
+ * 是 display:contents，li 的父级是宿主，真正的兄弟顺序在 <ol> 上。
+ * 往上找到承载整组步骤的那一层，位置才按列表顺序算得对。
+ */
+function stepsContainer(el: HTMLElement): HTMLElement | null {
+  const parent = el.parentElement;
+  if (!parent) return null;
+  if (parent.classList.contains("ef-steps__list") || parent.tagName === "OL") {
+    return parent;
+  }
+  return parent.parentElement ?? parent;
+}
+
 function syncIndex() {
   const el = rootEl.value;
-  const parent = el?.parentElement;
-  if (!el || !parent) return;
-  const at = Array.from(parent.children)
-    .filter((child) => child.classList.contains("ef-step"))
-    .indexOf(el);
-  if (at !== -1) index.value = at;
+  const container = el ? stepsContainer(el) : null;
+  if (!el || !container) return;
+  /* 只数属于同一个列表容器的步骤，嵌套步骤条不会混进来 */
+  const steps = Array.from(
+    container.querySelectorAll<HTMLElement>("li.ef-step"),
+  ).filter((step) => stepsContainer(step) === container);
+  const at = steps.indexOf(el);
+  if (at === -1) return;
+  index.value = at;
+  isLast.value = at === steps.length - 1;
 }
 
 onMounted(() => {
   syncIndex();
-  const parent = rootEl.value?.parentElement;
-  if (!parent || typeof MutationObserver === "undefined") return;
+  /*
+   * 首个步骤的 onMounted 早于后面的兄弟，这时列表还没数完，
+   * 最后一项会漏判。等本轮渲染收尾再补一次。
+   */
+  nextTick(syncIndex);
+  const container = rootEl.value ? stepsContainer(rootEl.value) : null;
+  if (!container || typeof MutationObserver === "undefined") return;
   positionObserver = new MutationObserver(syncIndex);
-  positionObserver.observe(parent, { childList: true });
+  positionObserver.observe(container, { childList: true, subtree: true });
 });
 
 onBeforeUnmount(() => {
@@ -117,41 +195,69 @@ const hitTag = computed(() =>
 );
 
 /*
- * class / style 和其余透传属性都留在 <li> 上，和参考一致。
- * 自定义 as 是路由组件，路由参数得作为 props 交给它；DOM 属性仍然留在 <li> 上。
+ * class / style 必须落在 <li> 上，和参考一致。
+ * as 是组件或自定义元素（"my-link"）时，路由参数与自定义事件只交给那个元素，
+ * 不再同时抄一份到 <li>；id、data-*、aria-*、role 这些元素身份留在 <li>。
  */
 const rootClass = computed(() => attrs.class);
 const rootStyle = computed(() => attrs.style);
-const otherAttrs = computed(() => {
-  const { class: _class, style: _style, ...rest } = attrs;
-  return rest;
-});
 
 const isComponentAs = computed(
   () => typeof props.as === "object" || typeof props.as === "function",
 );
+/* as="my-link" 这类带连字符的自定义元素名：额外属性也该交给它，而不是只留在 li 上 */
+const isCustomElementAs = computed(
+  () => typeof props.as === "string" && props.as.includes("-"),
+);
+const splitAttrs = computed(
+  () => isComponentAs.value || isCustomElementAs.value,
+);
 
-function isRootOwnedAttr(name: string) {
+/*
+ * id、data-*、aria-*、role、tabindex 这些“元素身份 / 无障碍钩子”只留在 <li>，
+ * 和参考把 Step 的其余属性全部展开到 li 上一致；as 元素只拿它自己的参数与事件。
+ */
+function isElementAttr(name: string) {
   return (
     name === "id" ||
     name === "role" ||
     name === "tabindex" ||
     name.startsWith("data-") ||
     name.startsWith("aria-") ||
-    name.startsWith("on")
+    ROOT_ATTRS.has(name)
   );
 }
 
-const hitAttrs = computed(() => {
-  if (!isComponentAs.value) return {};
+function restAttrs() {
+  const { class: _class, style: _style, ...rest } = attrs;
+  return rest;
+}
+
+/* 根节点：没有 as 时全部属性都留在 <li>；有 as 时只留元素身份与原生属性 */
+const rootAttrs = computed(() => {
+  const rest = restAttrs();
+  if (!splitAttrs.value) return rest;
   return Object.fromEntries(
-    Object.entries(otherAttrs.value).filter(
-      ([name]) => !isRootOwnedAttr(name),
-    ),
+    Object.entries(rest).filter(([name]) => isElementAttr(name)),
   );
 });
 
-/* 只绑当前形态用得上的属性，避免 undefined 覆盖自定义链接组件的 href */
+/*
+ * as 元素：拿链接组件自己的参数与事件（to、replace、@select 等）。
+ * 事件只挂这一处：DOM 事件会从链接冒泡到 li，两边都挂会触发两次。
+ */
+const hitAttrs = computed(() => {
+  if (!splitAttrs.value) return {};
+  return Object.fromEntries(
+    Object.entries(restAttrs()).filter(([name]) => !isElementAttr(name)),
+  );
+});
+
+/*
+ * 只绑当前形态用得上的属性，避免 undefined 覆盖自定义链接组件的 href。
+ * @click 是声明过的 prop，只挂这一个控件；DOM 事件会冒泡到 <li>，
+ * 不再往 li 上加第二份。
+ */
 const hitProps = computed(() => ({
   ...hitAttrs.value,
   ...(interactive.value && hitTag.value === "button" ? { type: "button" } : {}),
@@ -190,8 +296,12 @@ function handleClick(event: MouseEvent) {
 <template>
   <li
     ref="rootEl"
-    v-bind="otherAttrs"
-    :class="['ef-step', rootClass]"
+    v-bind="rootAttrs"
+    :class="[
+      'ef-step',
+      rootClass,
+      { 'is-last': isLast, 'is-interactive': interactive },
+    ]"
     :style="rootStyle"
     :data-status="status"
     :data-invalid="invalid ? '' : undefined"
@@ -233,7 +343,9 @@ function handleClick(event: MouseEvent) {
         <!-- 纯文字标题不套控件：标题插槽放块级内容时仍是合法结构 -->
         <template v-if="!interactive">
           <span v-if="spoken" class="ef-step__sr">{{ spoken }}：</span>
-          <slot name="title">{{ title }}</slot>
+          <slot name="title">
+            <StepContent v-if="title !== undefined" :node="title" />
+          </slot>
         </template>
         <component
           v-else
@@ -245,11 +357,17 @@ function handleClick(event: MouseEvent) {
           ]"
         >
           <span v-if="spoken" class="ef-step__sr">{{ spoken }}：</span>
-          <slot name="title">{{ title }}</slot>
+          <slot name="title">
+            <StepContent v-if="title !== undefined" :node="title" />
+          </slot>
         </component>
       </div>
 
-      <div class="ef-step__description"><slot name="description"><template v-if="description !== undefined">{{ description }}</template></slot></div>
+      <div class="ef-step__description">
+        <slot name="description">
+          <StepContent v-if="description !== undefined" :node="description" />
+        </slot>
+      </div>
     </div>
   </li>
 </template>
@@ -381,8 +499,10 @@ function handleClick(event: MouseEvent) {
   transform: scale(1);
 }
 
-/* 最后一步后面没有线 */
-.ef-step:last-child .ef-step__line {
+/* 最后一步后面没有线。列表里的 li 用 :last-child（含 SSR）；
+   原生入口的 li 被宿主包着、永远是自己宿主里的 :last-child，只能靠 is-last 钩子 */
+.ef-steps__list > .ef-step:last-child .ef-step__line,
+.ef-step.is-last .ef-step__line {
   display: none;
 }
 
@@ -403,7 +523,9 @@ function handleClick(event: MouseEvent) {
   padding-bottom: 1rem;
 }
 
-.ef-step:last-child .ef-step__body {
+/* 最后一步后面不留下边距。判据同连线：只有真的挂在列表下才算 last-child */
+.ef-steps__list > .ef-step:last-child .ef-step__body,
+.ef-step.is-last .ef-step__body {
   padding-bottom: 0;
 }
 
@@ -446,9 +568,12 @@ function handleClick(event: MouseEvent) {
   outline: none;
 }
 
-.ef-step__hit--interactive {
+/* 手型只给链接：<button> 保持 reset 的默认箭头，和参考一致 */
+a.ef-step__hit--interactive {
   cursor: pointer;
+}
 
+.ef-step__hit--interactive {
   &::after {
     position: absolute;
     inset: 0;
@@ -461,7 +586,9 @@ function handleClick(event: MouseEvent) {
   }
 }
 
-.ef-step:has(.ef-step__hit--interactive:focus-visible) {
+/* 焦点环跟 focus-visible 走，不管焦点落在标题控件还是 as 组件内部的链接上。
+   只有可交互的步骤才画环：纯文字步骤里若放了自带控件的插槽，不该整条亮框 */
+.ef-step.is-interactive:has(:focus-visible) {
   outline: 2px solid var(--ef-focus);
   outline-offset: 2px;
 }

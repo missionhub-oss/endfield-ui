@@ -22,16 +22,74 @@
         <ef-field label="代号" help="两到十二个字母。">
           <ef-input placeholder="例如 SEVENTH"></ef-input>
         </ef-field>
+        <ef-field label="发车日期" help="可选区间内的一天。" required>
+          <ef-date-picker></ef-date-picker>
+        </ef-field>
         <ef-checkbox>我已阅读条款</ef-checkbox>
+        <ef-spinner size="sm"></ef-spinner>
       </section>
 
       <section>
-        <h2>标签</h2>
+        <h2>标签与读屏</h2>
         <ef-tag variant="accent">NEW</ef-tag>
         <ef-tag variant="outline">限时活动</ef-tag>
         <ef-badge count="12" wrapped>
           <ef-icon-button aria-label="通知">●</ef-icon-button>
         </ef-badge>
+        <!-- 字符串形式的数字要按数值比较，不能走到字典序 -->
+        <ef-badge count="12" max="9"></ef-badge>
+        <ef-rec-indicator></ef-rec-indicator>
+      </section>
+
+      <section>
+        <h2>组合：折叠与页签</h2>
+        <ef-accordion>
+          <ef-accordion-item value="route" title="怎么改派路线">
+            在调度台里选中批次，再选新的目的站。
+          </ef-accordion-item>
+          <ef-accordion-item value="delay" title="延误了怎么办">
+            延误超过两小时的批次会自动上报。
+          </ef-accordion-item>
+        </ef-accordion>
+
+        <ef-tabs default-value="one">
+          <ef-tab-list aria-label="情报分类">
+            <ef-tab value="one">新闻</ef-tab>
+            <ef-tab value="two">公告</ef-tab>
+          </ef-tab-list>
+          <ef-tab-panel value="one">新闻正文</ef-tab-panel>
+          <ef-tab-panel value="two">公告正文</ef-tab-panel>
+        </ef-tabs>
+      </section>
+
+      <section>
+        <h2>组合：表格</h2>
+        <ef-table aria-label="采样记录">
+          <ef-table-head>
+            <ef-table-row>
+              <ef-table-header-cell>站点</ef-table-header-cell>
+              <ef-table-header-cell>深度</ef-table-header-cell>
+            </ef-table-row>
+          </ef-table-head>
+          <ef-table-body>
+            <ef-table-row>
+              <ef-table-cell>管廊北段</ef-table-cell>
+              <ef-table-cell>42.5 m</ef-table-cell>
+            </ef-table-row>
+          </ef-table-body>
+        </ef-table>
+      </section>
+
+      <section>
+        <h2>浮层</h2>
+        <ef-dialog title="确认改派">
+          <ef-button slot="trigger" variant="action">打开弹窗</ef-button>
+          <p>改派之后，原批次会从当前排期里移除。</p>
+        </ef-dialog>
+        <ef-tooltip>
+          <ef-button>悬停看提示</ef-button>
+          <template slot="content">改派会立刻生效。</template>
+        </ef-tooltip>
       </section>
     </main>
     <script type="module" src="./web-demo.ts"></script>

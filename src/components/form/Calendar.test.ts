@@ -6,6 +6,7 @@ import { enableAutoUnmount, mount, type VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { afterEach, describe, expect, it } from "vitest";
 import Calendar from "./Calendar.vue";
+import calendarSource from "./Calendar.vue?raw";
 
 enableAutoUnmount(afterEach);
 
@@ -237,6 +238,26 @@ describe("Calendar", () => {
     expect(title(wrapper).text()).toBe("October 2026");
     expect(day(wrapper, TODAY).attributes("aria-label")).toBe("Friday, October 9, 2026");
   });
+
+  it("翻月钮带参考 IconButton 的 data-variant / data-size 钩子", () => {
+    const wrapper = October();
+    for (const nav of [
+      wrapper.get('button[aria-label="上个月"]'),
+      wrapper.get('button[aria-label="下个月"]'),
+    ]) {
+      expect(nav.attributes("data-variant")).toBe("plain");
+      expect(nav.attributes("data-size")).toBe("sm");
+    }
+  });
+
+  it("翻月方向在 DOM 补丁后、绘制前写：onUpdated 里标 data-turn", () => {
+    // Vue 没有 layout effect；post watcher 可能排在同一批任务末尾。
+    // onUpdated 在补丁完成、浏览器绘制前同步调用，和参考 useLayoutEffect 同相位。
+    expect(calendarSource).toMatch(
+      /onUpdated\(\(\) => \{[\s\S]*?grid\.dataset\.turn = forward/,
+    );
+    expect(calendarSource).not.toMatch(/watch\(\s*month,/);
+  });
 });
 
 describe("Calendar · 选一段", () => {
@@ -414,6 +435,26 @@ describe("Calendar · 选一段", () => {
     await day(wrapper, "2026-11-05").trigger("click");
     expect(wrapper.emitted("change")?.at(-1)).toEqual([["2026-10-28", "2026-11-05"]]);
     expect(title(wrapper).text()).toBe("2026年11月");
+  });
+
+  it("已选端点后来变得不可选：仍是实心端点，不画删除线和禁止光标", () => {
+    // 受控值落在 min 之前，或选完后 min/max 收紧：端点分支优先于 disabled
+    const wrapper = range({ defaultValue: ["2026-10-01", "2026-10-05"], min: "2026-10-05" });
+    const start = day(wrapper, "2026-10-01");
+    expect(start.classes()).toContain("is-endpoint");
+    expect(start.classes()).toContain("is-disabled");
+    expect(start.attributes("aria-disabled")).toBe("true");
+    expect(start.attributes("data-range-start")).toBeDefined();
+  });
+
+  it("样式契约：端点压过 disabled，不划掉数字也不给禁止光标", () => {
+    expect(calendarSource).toMatch(
+      /\.ef-calendar__day\.is-endpoint\.is-disabled\s*\{[^}]*text-decoration:\s*none;[^}]*cursor:\s*default;/,
+    );
+    // 普通禁用格仍有删除线，参考只在非端点分支挂
+    expect(calendarSource).toMatch(
+      /\.ef-calendar__day\.is-disabled\s*\{[^}]*text-decoration:\s*line-through;/,
+    );
   });
 
   it("停靠点：有值时是起始日", () => {

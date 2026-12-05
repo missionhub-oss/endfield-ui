@@ -1,5 +1,15 @@
 <script lang="ts">
-import type { Component } from "vue";
+/*
+ * 侧轨里的一个栏目：图标 + 名称，可以是链接、路由链接或按钮。
+ *
+ * 用法：
+ *   <SideRailItem href="/overview" current>总览</SideRailItem>
+ *   <SideRailItem :as="RouterLink" to="/archive">档案</SideRailItem>
+ *   <SideRailItem @click="openSettings">设置</SideRailItem>
+ *
+ * 图标必填：收起成 64px 时只剩它，传 prop 或 #icon 插槽都行。
+ */
+import type { Component, LiHTMLAttributes } from "vue";
 
 /* 这些 DOM 属性属于列表项本身；to、replace 等路由参数交给可点的控件 */
 const ROOT_ATTRS = new Set<string>([
@@ -20,8 +30,8 @@ const isRootAttr = (name: string) =>
     name.startsWith("on") ||
     ROOT_ATTRS.has(name));
 
-/* 公开类型：一个栏目能是链接、按钮，也能交给路由库。 */
-export type SideRailItemProps = {
+/** 组件自己的 props；运行时只注册这些，其余原生属性继续走 $attrs。 */
+type SideRailItemOwnProps = {
   /** 图标；也可以用 #icon 插槽。收起时只剩它，所以每一项都要有。 */
   icon?: Component;
   /** 当前所在的栏目：墨色 + 左缘一条短竖条，输出 aria-current="page"。 */
@@ -36,6 +46,29 @@ export type SideRailItemProps = {
   /** 没有 href 和 as 时渲染成按钮。 */
   onClick?: (event: MouseEvent) => void;
 };
+
+/*
+ * 原生 li 属性只参与类型，不进运行时 props：@vue-ignore 让它们继续经
+ * $attrs 落到列表项，公开的 SideRailItemProps 因此也带上 id / aria-* /
+ * data-* / 事件。onClick 与组件自己的回调重名，已在 Omit 里排除。
+ */
+type SideRailItemNativeProps = Omit<
+  LiHTMLAttributes,
+  keyof SideRailItemOwnProps
+> & {
+  /** 原生 data-* 属性。 */
+  [key: `data-${string}`]: unknown;
+};
+
+/*
+ * 按 Input.vue 的两层写法：自有字段单独成对象，原生面被 @vue-ignore 跳过。
+ * 不要写成 interface extends 导入类型再补自有字段，编译器会丢掉整份运行时 props。
+ */
+type SideRailItemDefineProps = SideRailItemOwnProps &
+  /* @vue-ignore */ SideRailItemNativeProps;
+
+/** 公开类型：自有 props + 原生 li 属性，TSX / h() 里也能写 to、id、data-*。 */
+export type SideRailItemProps = SideRailItemDefineProps;
 </script>
 
 <script setup lang="ts">
@@ -52,20 +85,28 @@ export type SideRailItemProps = {
  *   <SideRailItem><template #icon><GridIcon /></template>总览</SideRailItem>
  *   <template #end><Badge :count="12" /></template>
  */
-import { computed, inject, onMounted, useAttrs } from "vue";
 import {
-  TooltipContent,
-  TooltipPortal,
-  TooltipProvider,
-  TooltipRoot,
-  TooltipTrigger,
+  computed,
+  defineComponent,
+  inject,
+  onMounted,
+  ref,
+  useAttrs,
+  type ComponentPublicInstance,
+} from "vue";
+import {
+  HoverCardContent,
+  HoverCardPortal,
+  HoverCardRoot,
+  HoverCardTrigger,
 } from "reka-ui";
+import { elementOf, useOverlayScope } from "../overlay/overlay-style";
 import { sideRailKey } from "./context";
 
 /* 外层 <li> 承接 id、data-*、aria-* 等根属性；to、replace 等路由参数交给真正的控件 */
 defineOptions({ inheritAttrs: false });
 
-const props = withDefaults(defineProps<SideRailItemProps>(), {
+const props = withDefaults(defineProps<SideRailItemDefineProps>(), {
   current: false,
   disabled: false,
 });
@@ -87,6 +128,12 @@ if (import.meta.env.DEV) {
         "[SideRailItem] 缺少图标：请传 icon 或 #icon 插槽，收起时这一项会是空白。",
       );
     }
+    /* 名称是收起浮层和读屏共同的来源：缺了只剩一个没有名字的图标 */
+    if (!slots.default) {
+      console.warn(
+        "[SideRailItem] 缺少名称：请把栏目名写进默认插槽，否则收起浮层和读屏都读不到它。",
+      );
+    }
   });
 }
 
@@ -105,7 +152,8 @@ const tag = computed(() => {
 const classes = computed(() => [
   "ef-rail-item",
   {
-    "ef-rail-item--current": props.current && !props.disabled,
+    /* 短竖条和墨色都跟着 current；禁用时由 --disabled 的规则压回灰字、常规字重 */
+    "ef-rail-item--current": props.current,
     "ef-rail-item--disabled": props.disabled,
   },
 ]);
@@ -164,6 +212,54 @@ function handleClick(event: MouseEvent) {
   }
   props.onClick?.(event);
 }
+
+/* 收起且可用才有浮层；展开态和禁用项按参考直接渲染控件，不套浮层根 */
+const showFlyout = computed(() => collapsed.value && !props.disabled);
+
+/*
+ * 浮层里的文字从行内那份名称现读，而不是再渲染一次默认插槽：
+ *   1. 浮层里不会出现第二份同名文本（参考的 textContent 断言）；
+ *   2. 原生自定义元素 Teleport 到 body 的 <slot> 永远填不上，现读行内文本
+ *      正好绕开这个限制。
+ */
+const labelEl = ref<HTMLElement | null>(null);
+const tipText = ref("");
+
+function captureLabel() {
+  tipText.value =
+    labelEl.value?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+}
+
+/* 浮层挂在 body 下，把触发处所在的 data-theme / data-choice 一起带过去 */
+const triggerRef = ref<ComponentPublicInstance | null>(null);
+const anchor = computed(() => elementOf(triggerRef.value));
+const { theme, choice, sync } = useOverlayScope(anchor);
+
+function handleOpenChange(next: boolean) {
+  if (!next) return;
+  /* 原生入口的插槽晚于挂载到达：打开时现读，别在 setup 里缓存 */
+  captureLabel();
+  sync(); // 每次打开前重新取主题，页面切换后不会残留旧值
+}
+
+/*
+ * 两种外壳：
+ *   HoverCardRoot / HoverCardTrigger —— 收起时负责悬停、聚焦和定位；
+ *   SlotShell —— 展开或禁用时把内容原样透传，DOM 上不留浮层钩子。
+ * 一个组件不能“有时是 Trigger 有时不是”，所以用 :is 切换。
+ */
+const SlotShell = defineComponent({
+  name: "EfSideRailItemShell",
+  inheritAttrs: false,
+  setup(_, { slots: shellSlots }) {
+    return () => shellSlots.default?.({});
+  },
+});
+
+const shell = computed(() => (showFlyout.value ? HoverCardRoot : SlotShell));
+const triggerShell = computed(() =>
+  showFlyout.value ? HoverCardTrigger : SlotShell,
+);
 </script>
 
 <template>
@@ -172,52 +268,55 @@ function handleClick(event: MouseEvent) {
     :class="['ef-side-rail-item', $attrs.class]"
     :style="$attrs.style"
   >
-    <TooltipProvider>
-      <TooltipRoot
-        v-slot="{ open: popupOpen }"
-        :delay-duration="0"
-        :disabled="!collapsed || disabled"
-      >
-        <TooltipTrigger as-child>
-          <component
-            :is="tag"
-            v-bind="controlProps(popupOpen)"
-            :class="classes"
-            @click="handleClick"
-          >
-            <span class="ef-side-rail-item__icon" aria-hidden="true">
-              <slot name="icon">
-                <component :is="icon" v-if="icon" />
-              </slot>
-            </span>
+    <component
+      :is="shell"
+      v-slot="state"
+      :open-delay="0"
+      :close-delay="0"
+      @update:open="handleOpenChange"
+    >
+      <component :is="triggerShell" ref="triggerRef" as-child>
+        <component
+          :is="tag"
+          v-bind="controlProps(Boolean(state && state.open))"
+          :class="classes"
+          @click="handleClick"
+        >
+          <span class="ef-side-rail-item__icon" aria-hidden="true">
+            <slot name="icon">
+              <component :is="icon" v-if="icon" />
+            </slot>
+          </span>
 
-            <!-- 收起时文字只留给读屏；浮出来的那块只给眼睛看 -->
-            <span
-              class="ef-side-rail-item__label"
-              :class="{ 'ef-side-rail-item__label--hidden': collapsed }"
-            >
-              <slot />
-            </span>
-
-            <span v-if="!collapsed" class="ef-side-rail-item__end">
-              <slot name="end" />
-            </span>
-          </component>
-        </TooltipTrigger>
-
-        <TooltipPortal v-if="collapsed && !disabled">
-          <TooltipContent
-            side="right"
-            align="center"
-            :side-offset="0"
-            class="ef-side-rail-item__tip"
-            aria-hidden="true"
+          <!-- 收起时文字只留给读屏；浮出来的那块只给眼睛看 -->
+          <span
+            ref="labelEl"
+            class="ef-side-rail-item__label"
+            :class="{ 'ef-side-rail-item__label--hidden': collapsed }"
           >
             <slot />
-          </TooltipContent>
-        </TooltipPortal>
-      </TooltipRoot>
-    </TooltipProvider>
+          </span>
+
+          <span v-if="!collapsed" class="ef-side-rail-item__end">
+            <slot name="end" />
+          </span>
+        </component>
+      </component>
+
+      <HoverCardPortal v-if="showFlyout">
+        <HoverCardContent
+          side="right"
+          align="center"
+          :side-offset="0"
+          class="ef-side-rail-item__tip"
+          aria-hidden="true"
+          :data-theme="theme"
+          :data-choice="choice"
+        >
+          {{ tipText }}
+        </HoverCardContent>
+      </HoverCardPortal>
+    </component>
   </li>
 </template>
 
@@ -258,6 +357,7 @@ function handleClick(event: MouseEvent) {
   color: var(--ef-ink);
 }
 
+/* 当前项：墨色 + 加粗；短竖条单独画，禁用时也留着标位置 */
 .ef-rail-item--current {
   color: var(--ef-ink);
   font-weight: 700;
@@ -274,8 +374,16 @@ function handleClick(event: MouseEvent) {
   translate: 0 -50%;
 }
 
-.ef-rail-item--disabled {
+/*
+ * 禁用压过当前：参考的 railItemClass 在禁用分支里只写颜色和 cursor，
+ * 但 current 的竖条在分支之外，所以位置提示保留、文字退回禁用色。
+ * font-weight 必须显式改回 500：--current 的 700 在它之后声明也一样会
+ * 被这条盖住，但两条规则同特异性，顺序一变就反转，写清楚更稳。
+ */
+.ef-rail-item--disabled,
+.ef-rail-item--current.ef-rail-item--disabled {
   color: var(--ef-ink-disabled);
+  font-weight: 500;
   cursor: not-allowed;
 }
 
@@ -312,8 +420,14 @@ function handleClick(event: MouseEvent) {
 }
 .ef-side-rail-item__end:empty { display: none; }
 
-/* 收起时从侧轨一侧拉开的一块底，高度跟着触发它的那一项 */
-.ef-side-rail-item__tip {
+/*
+ * 收起时从侧轨一侧拉开的一块底，高度跟着触发它的那一项。
+ *
+ * 这块内容由 reka 的 HoverCardContent 渲染、Teleport 到 body，
+ * 元素本身不带本组件的 scope 标记（只有外层的 popper wrapper 继承到了），
+ * 所以整组规则必须用 :global，否则在真实浏览器里一条都不生效。
+ */
+:global(.ef-side-rail-item__tip) {
   z-index: var(--ef-z-overlay);
   display: flex;
   align-items: center;
@@ -323,42 +437,40 @@ function handleClick(event: MouseEvent) {
   background: var(--ef-surface-muted);
   color: var(--ef-ink);
   font-size: var(--ef-text-sm);
+  /* 参考的 text-sm 自带 1.4 行高，不跟随全局 1.5 */
+  line-height: var(--ef-text-sm--line-height, 1.4);
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
   clip-path: inset(0);
-  animation: ef-rail-tip-in var(--ef-duration-fast) var(--ef-ease-exit);
+  /* 用 transition 做视觉：退场途中再聚焦，裁切宽度能从当前位置折返 */
+  transition: clip-path var(--ef-duration-fast) var(--ef-ease-exit);
 }
 
-/* 退场用 animation 而不是 transition：reka-ui 的 Presence 只认 animation-name，
- * transition 会被当作没有退场动画而立即卸载节点 */
-.ef-side-rail-item__tip[data-state="closed"] {
+/* 进场起点：从侧轨一侧拉开。不支持 @starting-style 时直接出现在终态 */
+@starting-style {
+  :global(.ef-side-rail-item__tip[data-state="open"]) {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
+:global(.ef-side-rail-item__tip[data-state="closed"]) {
   clip-path: inset(0 100% 0 0);
-  animation: ef-rail-tip-out var(--ef-duration-fast) var(--ef-ease-exit) forwards;
+  /* reka 的 Presence 只按 animation-name 等退场结束；这一支不可见，仅用来计时 */
+  animation: ef-rail-tip-presence var(--ef-duration-fast) linear;
 }
 
-@keyframes ef-rail-tip-in {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    clip-path: inset(0);
-  }
+@keyframes ef-rail-tip-presence {
+  from { outline-color: transparent; }
+  to { outline-color: transparent; }
 }
 
-@keyframes ef-rail-tip-out {
-  from {
-    clip-path: inset(0);
-  }
-  to {
-    clip-path: inset(0 100% 0 0);
-  }
-}
-
-/* reka 在浮层内容外包了一层透明矩形；只对本组件的浮层关掉命中，点击穿过去 */
-:global(
-  [data-reka-popper-content-wrapper]:has(> .ef-side-rail-item__tip)
-) {
+/*
+ * reka 在浮层内容外包了一层透明矩形，它会挡住右侧页面的点击。
+ * 这层 wrapper 是本组件渲染的 HoverCardContent 的根，带本组件的 scope 标记，
+ * 直接按 scope 关掉命中：不用 :has()，旧 WebView 也不会漏。
+ */
+[data-reka-popper-content-wrapper] {
   pointer-events: none;
 }
 
@@ -371,7 +483,8 @@ function handleClick(event: MouseEvent) {
     color: GrayText;
   }
 
-  .ef-side-rail-item__tip {
+  /* 浮层在 body 下、不带 scope 标记，同样走 :global */
+  :global(.ef-side-rail-item__tip) {
     border: 1px solid ButtonText;
   }
 }

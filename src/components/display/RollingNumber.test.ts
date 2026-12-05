@@ -7,7 +7,46 @@ import { renderToString } from "@vue/server-renderer";
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSSRApp, nextTick } from "vue";
+import { compileStyle } from "vue/compiler-sfc";
 import RollingNumber from "./RollingNumber.vue";
+/* css: false 时样式不进 DOM，直接锁滚动状态规则的特异性 */
+import source from "./RollingNumber.vue?raw";
+import demoSource from "./RollingNumber.demo.vue?raw";
+import type { RollingNumberProps } from "../../types/props";
+
+const styleSource = source.slice(
+  source.indexOf("<style"),
+  source.lastIndexOf("</style>"),
+);
+
+/* 从样式块取一条规则按 scoped 编译，验证状态类不会压过使用方 class */
+function compiledRule(pattern: RegExp) {
+  const match = styleSource.match(pattern);
+  expect(match, `样式缺少规则 ${pattern}`).not.toBeNull();
+  const { code, errors } = compileStyle({
+    source: match![0],
+    filename: "RollingNumber.vue",
+    id: "data-v-rolling-test",
+    scoped: true,
+  });
+  expect(errors).toEqual([]);
+  const rule = code.trim();
+  return {
+    selector: rule.slice(0, rule.indexOf("{")).trim(),
+    body: rule.slice(rule.indexOf("{") + 1, rule.lastIndexOf("}")).trim(),
+  };
+}
+
+/* 公开 Props 必须覆盖原生 span 属性；字段缺失时 vue-tsc 会在这里报错 */
+const publicProps: RollingNumberProps = {
+  value: 1,
+  id: "count",
+  "aria-label": "总数",
+  "data-testid": "count",
+};
+
+/* 运行时 props 真的注册了；编译器丢掉整份声明时这里会是空对象 */
+const runtimeProps = (RollingNumber as { props?: Record<string, unknown> }).props;
 
 type Frame = FrameRequestCallback;
 
@@ -325,5 +364,60 @@ describe("RollingNumber", () => {
     expect(vm.$el).toBe(wrapper.element);
     expect(wrapper.classes()).toContain("text-danger");
     expect(wrapper.attributes("data-testid")).toBe("count");
+  });
+
+  it("滚动状态类是 0,0,1，使用方 class 能像参考一样覆盖 display/position", () => {
+    const { selector, body } = compiledRule(
+      /:global\(span:where\(\.ef-rolling-number--rolling\)\)\s*\{[^}]*\}/,
+    );
+    /*
+     * 编译后不带 data-v：span 是 0,0,1，:where(.ef-rolling-number--rolling) 计 0。
+     * 使用方单个 class（0,1,0）永远能覆盖，不像 scoped 0,2,0 那样把 .hidden 压死；
+     * 同时 0,0,1 仍高于 reset 的 `*`（0,0,0）。
+     */
+    expect(selector).toBe("span:where(.ef-rolling-number--rolling)");
+    expect(selector).not.toContain("data-v-");
+    expect(selector.startsWith(":where(")).toBe(false);
+    expect(body.replace(/\s+/g, " ").trim()).toBe(
+      "position: relative; display: inline-block;",
+    );
+    /* 公开类型能接受 span 的原生属性 */
+    expect(publicProps.value).toBe(1);
+  });
+
+  it("演示 Formats 的换行行距与参考一致，说明文字不额外限宽", () => {
+    /* 参考是 flex-wrap gap-x-12 gap-y-8，且 Formats 没有 items-end */
+    expect(demoSource).toMatch(/\.row\s*\{[^}]*gap:\s*2rem 3rem;/);
+    expect(demoSource).not.toContain("row--baseline");
+    /* 参考说明段落只继承 text-sm / text-ink-secondary，没有 max-width */
+    expect(demoSource).not.toMatch(/\.note\s*\{[^}]*max-width/);
+  });
+
+  it("滚动层绝对定位、终值留在流内，宽度由终值占着", () => {
+    /* 参考用 absolute inset-0：滚动层不参与盒模型，外层宽度等于终值宽度 */
+    const moving = compiledRule(
+      /\.ef-rolling-number__moving\s*\{[^}]*\}/,
+    );
+    expect(moving.body.replace(/\s+/g, " ").trim()).toBe(
+      "position: absolute; inset: 0;",
+    );
+    /* 滚动期间终值只是透明，不脱离文档流，所以宽度一直由它占着 */
+    const hidden = compiledRule(
+      /\.ef-rolling-number \.is-hidden\s*\{[^}]*\}/,
+    );
+    expect(hidden.body.replace(/\s+/g, " ").trim()).toBe("opacity: 0;");
+    /* 打印时恢复终值、移除滚动层 */
+    expect(styleSource).toMatch(
+      /@media print\s*\{[\s\S]*?opacity:\s*1;[\s\S]*?display:\s*none;/,
+    );
+  });
+
+  it("自有 props 注册成运行时 props，原生属性只留在类型层", () => {
+    /* 编译器的忽略写法一旦让整份声明被丢掉，value/format/animate 会全部消失 */
+    expect(Object.keys(runtimeProps ?? {})).toEqual(
+      expect.arrayContaining(["value", "format", "animate"]),
+    );
+    expect(runtimeProps).not.toHaveProperty("id");
+    expect(runtimeProps).not.toHaveProperty("aria-label");
   });
 });

@@ -5,8 +5,10 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import FlyoutBar from "./FlyoutBar.vue";
-import FlyoutBarItem from "./FlyoutBarItem.vue";
+import FlyoutBarItem, { type FlyoutBarItemProps } from "./FlyoutBarItem.vue";
 import IconButton from "../action/IconButton.vue";
+/* css: false 时样式不进 jsdom；图标规则要直接读 SFC 源码核对选择器 */
+import itemSource from "./FlyoutBarItem.vue?raw";
 
 const mounted: ReturnType<typeof mount>[] = [];
 
@@ -20,13 +22,21 @@ function bar() {
   return document.querySelector<HTMLElement>(".ef-flyout");
 }
 
+function menu() {
+  return document.querySelector<HTMLElement>('[role="menu"]');
+}
+
 function items() {
   return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 }
 
-function press(element: HTMLElement | undefined, key: string) {
+function press(
+  element: HTMLElement | undefined,
+  key: string,
+  init: KeyboardEventInit = {},
+) {
   element?.dispatchEvent(
-    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
   );
 }
 
@@ -51,15 +61,166 @@ describe("FlyoutBar", () => {
 
     await flushPromises();
 
-    expect(bar()?.getAttribute("role")).toBe("menu");
-    expect(bar()?.getAttribute("aria-orientation")).toBe("horizontal");
-    expect(bar()?.getAttribute("aria-label")).toBe("分享");
+    expect(menu()?.getAttribute("role")).toBe("menu");
+    expect(menu()?.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(menu()?.getAttribute("aria-label")).toBe("分享");
     expect(wrapper.find("button").attributes("aria-haspopup")).toBe("menu");
     expect(items()).toHaveLength(2);
     expect(items()[0]?.getAttribute("aria-label")).toBe("复制链接");
     expect(items()[1]?.getAttribute("aria-disabled")).toBe("true");
     /* 禁用项仍要能被方向键和初始焦点到达，不能落原生 disabled */
     expect(items()[1]?.hasAttribute("disabled")).toBe(false);
+
+    /* 菜单语义在横条上，直接子节点只能是 menuitem（axe aria-required-children） */
+    expect(menu()?.querySelector("h2")).toBeNull();
+    expect([...(menu()?.children ?? [])].map((child) => child.getAttribute("role"))).toEqual([
+      "menuitem",
+      "menuitem",
+    ]);
+    expect(bar()?.getAttribute("role")).toBe("none");
+    expect(bar()?.hasAttribute("aria-labelledby")).toBe(false);
+    expect(bar()?.hasAttribute("tabindex")).toBe(false);
+
+    const trigger = wrapper.find("button");
+    expect(trigger.attributes("aria-expanded")).toBe("true");
+    expect(trigger.attributes("data-popup-open")).toBe("");
+    expect(trigger.attributes("aria-controls")).toBe(bar()?.id);
+  });
+
+  it.each(["ArrowDown", "ArrowUp"])("%s 从触发按钮打开并聚焦第一项", async (key) => {
+    const wrapper = mountAttached(FlyoutBar, {
+      props: { label: "分享" },
+      slots: {
+        trigger: () => h(IconButton, { "aria-label": "分享" }, () => "S"),
+        default: () => [
+          h(FlyoutBarItem, { "aria-label": "复制链接" }, () => "L"),
+          h(FlyoutBarItem, { "aria-label": "发邮件" }, () => "M"),
+        ],
+      },
+    });
+
+    const trigger = wrapper.find("button").element as HTMLElement;
+    trigger.focus();
+    press(trigger, key);
+    await flushPromises();
+    await flushPromises();
+
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(items()[0]);
+  });
+
+  it("Tab / Shift+Tab 关闭菜单并把焦点还给触发按钮", async () => {
+    for (const shiftKey of [false, true]) {
+      const wrapper = mountAttached(FlyoutBar, {
+        props: { label: "分享" },
+        slots: {
+          trigger: () => h(IconButton, { "aria-label": "分享" }, () => "S"),
+          default: () => h(FlyoutBarItem, { "aria-label": "复制链接" }, () => "L"),
+        },
+      });
+
+      const trigger = wrapper.find("button").element as HTMLElement;
+      trigger.focus();
+      await wrapper.find("button").trigger("click");
+      await flushPromises();
+
+      const first = items()[0]!;
+      first.focus();
+      press(first, "Tab", { shiftKey });
+      await flushPromises();
+      await flushPromises();
+
+      expect(menu()).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+
+      wrapper.unmount();
+      mounted.splice(mounted.indexOf(wrapper), 1);
+    }
+  });
+
+  it("同首字连按会在匹配项之间循环", async () => {
+    mountAttached(FlyoutBar, {
+      props: { label: "分享", open: true },
+      slots: {
+        trigger: () => h(IconButton, { "aria-label": "分享" }, () => "S"),
+        default: () => [
+          h(FlyoutBarItem, { "aria-label": "打印" }, () => "P"),
+          h(FlyoutBarItem, { "aria-label": "打包" }, () => "D"),
+          h(FlyoutBarItem, { "aria-label": "复制链接" }, () => "L"),
+        ],
+      },
+    });
+
+    await flushPromises();
+    const [print, pack, copy] = items();
+    copy?.focus();
+    press(copy, "打");
+    await flushPromises();
+    expect(document.activeElement).toBe(print);
+
+    press(print, "打");
+    await flushPromises();
+    expect(document.activeElement).toBe(pack);
+  });
+
+  it("触发器尺寸变化时重新贴合", async () => {
+    let callback: ResizeObserverCallback | undefined;
+    const Original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(next: ResizeObserverCallback) {
+        callback = next;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      const wrapper = mountAttached(FlyoutBar, {
+        props: { label: "分享" },
+        slots: {
+          trigger: () => h(IconButton, { "aria-label": "分享" }, () => "S"),
+          default: () => h(FlyoutBarItem, { "aria-label": "复制链接" }, () => "L"),
+        },
+      });
+
+      const anchor = wrapper.get(".ef-flyout__anchor").element as HTMLElement;
+      const rect = vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue({
+        top: 100,
+        right: 200,
+        left: 150,
+        bottom: 140,
+        width: 50,
+        height: 40,
+        x: 150,
+        y: 100,
+        toJSON: () => ({}),
+      });
+
+      await wrapper.find("button").trigger("click");
+      await flushPromises();
+      await flushPromises();
+
+      expect(bar()?.style.top).toBe("120px");
+
+      rect.mockReturnValue({
+        top: 200,
+        right: 200,
+        left: 150,
+        bottom: 240,
+        width: 50,
+        height: 40,
+        x: 150,
+        y: 200,
+        toJSON: () => ({}),
+      });
+      callback?.([], {} as ResizeObserver);
+      await flushPromises();
+
+      expect(bar()?.style.top).toBe("220px");
+    } finally {
+      globalThis.ResizeObserver = Original;
+    }
   });
 
   it("打开时第一项禁用也先聚焦它", async () => {
@@ -325,5 +486,140 @@ describe("FlyoutBar", () => {
     expect(bar()?.style.top).toBe("120px");
     expect(bar()?.style.left).toBe("200px");
     expect(bar()?.style.height).toBe("40px");
+  });
+
+  it("图标尺寸用 :deep(svg) 落到插槽里的图标上", () => {
+    const style = itemSource.slice(
+      itemSource.indexOf("<style"),
+      itemSource.lastIndexOf("</style>"),
+    );
+    const deep = style.match(/:deep\(svg\)\s*\{([^}]*)\}/)?.[1] ?? "";
+
+    expect(deep, "缺少 :deep(svg) 覆盖").not.toBe("");
+    expect(deep).toMatch(/width:\s*1\.25rem;/);
+    expect(deep).toMatch(/height:\s*1\.25rem;/);
+    expect(deep).toMatch(/flex-shrink:\s*0;/);
+  });
+
+  it("悬停另一项时焦点项让出高亮，指针移开后恢复", async () => {
+    mountAttached(FlyoutBar, {
+      props: { label: "分享", open: true },
+      slots: {
+        trigger: () => h(IconButton, { "aria-label": "分享" }, () => "S"),
+        default: () => [
+          h(FlyoutBarItem, { "aria-label": "复制链接" }, () => "L"),
+          h(FlyoutBarItem, { "aria-label": "显示二维码" }, () => "Q"),
+        ],
+      },
+    });
+
+    await flushPromises();
+    const [first, second] = items();
+    first?.focus();
+    await flushPromises();
+    expect(first?.hasAttribute("data-highlighted")).toBe(true);
+
+    second?.dispatchEvent(new Event("pointerenter"));
+    await flushPromises();
+    expect(second?.hasAttribute("data-highlighted")).toBe(true);
+    expect(first?.hasAttribute("data-highlighted")).toBe(false);
+
+    second?.dispatchEvent(new Event("pointerleave"));
+    await flushPromises();
+    expect(second?.hasAttribute("data-highlighted")).toBe(false);
+    expect(first?.hasAttribute("data-highlighted")).toBe(true);
+  });
+
+  it("链接项按空格在 keyup 激活一次，禁用链接不激活", async () => {
+    const onSelect = vi.fn();
+    const onDisabledSelect = vi.fn();
+    mountAttached(FlyoutBar, {
+      props: { label: "分享", open: true },
+      slots: {
+        trigger: () => h(IconButton, { "aria-label": "分享" }, () => "S"),
+        default: () => [
+          h(
+            FlyoutBarItem,
+            { "aria-label": "发邮件", href: "#email", onSelect },
+            () => "M",
+          ),
+          h(
+            FlyoutBarItem,
+            {
+              "aria-label": "打印",
+              href: "#print",
+              disabled: true,
+              onSelect: onDisabledSelect,
+            },
+            () => "P",
+          ),
+        ],
+      },
+    });
+
+    await flushPromises();
+    const [link, disabled] = items();
+
+    const down = new KeyboardEvent("keydown", {
+      key: " ",
+      bubbles: true,
+      cancelable: true,
+    });
+    link?.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+
+    const up = new KeyboardEvent("keyup", {
+      key: " ",
+      bubbles: true,
+      cancelable: true,
+    });
+    link?.dispatchEvent(up);
+    await flushPromises();
+
+    expect(up.defaultPrevented).toBe(true);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    disabled?.dispatchEvent(
+      new KeyboardEvent("keyup", { key: " ", bubbles: true, cancelable: true }),
+    );
+    await flushPromises();
+
+    expect(onDisabledSelect).not.toHaveBeenCalled();
+  });
+
+  it("公开类型接受 id、data-* 与原生事件，运行时仍落到根节点", async () => {
+    mountAttached(FlyoutBar, {
+      props: { label: "分享", open: true },
+      slots: {
+        trigger: () => h(IconButton, { "aria-label": "分享" }, () => "S"),
+        default: () =>
+          h(
+            FlyoutBarItem,
+            {
+              "aria-label": "复制链接",
+              id: "copy-link",
+              "data-testid": "copy-link",
+              title: "复制当前页面链接",
+            },
+            () => "L",
+          ),
+      },
+    });
+
+    await flushPromises();
+    const item = items()[0]!;
+    expect(item.id).toBe("copy-link");
+    expect(item.getAttribute("data-testid")).toBe("copy-link");
+    expect(item.getAttribute("title")).toBe("复制当前页面链接");
+
+    const props: FlyoutBarItemProps = {
+      "aria-label": "复制链接",
+      id: "copy-link",
+      "data-testid": "copy-link",
+      onClick: () => undefined,
+    };
+
+    expect(props.id).toBe("copy-link");
+    expect(props["data-testid"]).toBe("copy-link");
   });
 });

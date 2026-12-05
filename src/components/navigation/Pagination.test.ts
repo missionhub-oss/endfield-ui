@@ -1,9 +1,37 @@
 /*
- * Pagination 的行为测试：补零、边界禁用、受控/非受控、跳页输入。
+ * Pagination 的行为测试：补零、边界禁用、受控/非受控、跳页输入、原生入口。
  */
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
+import { defineCustomElement, nextTick } from "vue";
 import { describe, expect, it } from "vitest";
 import Pagination from "./Pagination.vue";
+import paginationSource from "./Pagination.vue?raw";
+import { withHostBridge } from "../../web-host";
+
+const NATIVE_TAG = "test-pagination";
+
+function defineNative() {
+  if (customElements.get(NATIVE_TAG)) return;
+  customElements.define(
+    NATIVE_TAG,
+    withHostBridge(
+      defineCustomElement(Pagination as never, { shadowRoot: false }),
+    ),
+  );
+}
+
+async function settle() {
+  for (let i = 0; i < 10; i++) {
+    await nextTick();
+    await Promise.resolve();
+  }
+  await flushPromises();
+}
+
+/** scoped 样式在 jsdom 里不注入，源文件检查直接看规则文本。 */
+function styleSource() {
+  return paginationSource.slice(paginationSource.indexOf("<style"));
+}
 
 const prev = (wrapper: ReturnType<typeof mount>) =>
   wrapper.get(".ef-pagination__prev");
@@ -197,11 +225,35 @@ describe("Pagination", () => {
       },
     });
     expect(wrapper.get("nav").attributes("aria-label")).toBe("Pagination");
-    expect(prev(wrapper).text()).toContain("Previous");
+    expect(prev(wrapper).attributes("aria-label")).toBe("Previous");
     expect(prev(wrapper).attributes("disabled")).toBeDefined();
-    expect(next(wrapper).text()).toContain("Next");
+    expect(next(wrapper).attributes("aria-label")).toBe("Next");
     expect(next(wrapper).attributes("disabled")).toBeUndefined();
     expect(wrapper.text()).toContain("Page 1 of 5");
+  });
+
+  it("两个方钮里不再重复放名称文本，名称只由 aria-label 提供", () => {
+    const wrapper = mount(Pagination, { props: { pageCount: 12 } });
+    /* 参考的按钮里只有 chevron，DOM 文本不该出现“上一页/下一页” */
+    expect(prev(wrapper).text()).toBe("");
+    expect(next(wrapper).text()).toBe("");
+    expect(prev(wrapper).find(".ef-pagination__sr").exists()).toBe(false);
+    expect(next(wrapper).find(".ef-pagination__sr").exists()).toBe(false);
+  });
+
+  it("pageLabel 不是函数时回退默认文案，不会把整条分页打没", () => {
+    /* 原生 page-label 只能写成字符串属性，到运行时就是 string 而不是函数 */
+    const wrapper = mount(Pagination, {
+      props: {
+        pageCount: 5,
+        pageLabel: "Page" as unknown as (
+          page: number,
+          pageCount: number,
+        ) => string,
+      },
+    });
+    const nav = wrapper.get("nav");
+    expect(nav.text()).toContain("第 1 页，共 5 页");
   });
 
   it("尺寸写进 data-size", () => {
@@ -220,5 +272,63 @@ describe("Pagination", () => {
     expect(nav.classes()).toContain("ef-pagination");
     expect(nav.classes()).toContain("custom-bar");
     expect(nav.attributes("id")).toBe("pager");
+  });
+
+  it("宽度轴与斜纹读主题令牌，不再是写死的值", () => {
+    const css = styleSource();
+    /* 换 display 字体时页码和输入框的宽度要跟着走 */
+    expect(css).toContain(
+      "--ef-font-display--font-variation-settings",
+    );
+    expect(css).not.toContain('font-variation-settings: "wdth" 125');
+    /* 斜纹走全局 .hatch，--hatch-color / --hatch-width 覆盖钩子才生效 */
+    const wrapper = mount(Pagination, { props: { pageCount: 12 } });
+    expect(wrapper.get("nav").classes()).toContain("hatch");
+    expect(css).not.toContain("@include hatch");
+  });
+
+  it("输入框的 hover 只在支持悬停的设备上生效，方钮在触屏上不粘住", () => {
+    const css = styleSource().replace(/\s+/g, " ");
+    expect(css).toMatch(
+      /@media \(hover: hover\) \{ [^@]*?&:hover:not\(:focus\)/,
+    );
+    /* 触摸设备点按后 :hover 会留在方钮上，参考那边根本不会应用 hover */
+    expect(css).toContain("@media (hover: none)");
+    expect(css).toMatch(
+      /@media \(hover: none\) \{ \.ef-pagination__square:not\(\.is-disabled\):hover:not\(:active\)/,
+    );
+  });
+
+  it("高对比度只给条补外框，不再给输入框补整圈边框", () => {
+    const css = styleSource().replace(/\s+/g, " ");
+    expect(css).toContain("outline: 1px solid ButtonText");
+    expect(css).toContain("outline-offset: -1px");
+    /* 参考只有一条 2px 下划线；四边框会把底线盖成 1px */
+    expect(css).not.toContain("border: 1px solid ButtonText");
+  });
+});
+
+describe("Pagination 原生自定义元素", () => {
+  it("aria-label 能改内层 nav 的名称，驼峰化的 ariaLabel 不会写成非法属性", async () => {
+    defineNative();
+    document.body.innerHTML = `<test-pagination page-count="12" aria-label="Pager"></test-pagination>`;
+    await settle();
+
+    const host = document.querySelector(NATIVE_TAG) as HTMLElement;
+    const nav = host.querySelector("nav") as HTMLElement;
+    expect(nav).not.toBeNull();
+    expect(nav.getAttribute("aria-label")).toBe("Pager");
+    expect(nav.hasAttribute("arialabel")).toBe(false);
+  });
+
+  it("page-label 写成字符串时回退默认文案，组件不会消失", async () => {
+    defineNative();
+    document.body.innerHTML = `<test-pagination page-count="5" page-label="Page"></test-pagination>`;
+    await settle();
+
+    const host = document.querySelector(NATIVE_TAG) as HTMLElement;
+    const nav = host.querySelector("nav");
+    expect(nav).not.toBeNull();
+    expect(nav!.textContent).toContain("第 1 页，共 5 页");
   });
 });
