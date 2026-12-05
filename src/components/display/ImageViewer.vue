@@ -723,7 +723,7 @@ function onKeyDown(event: KeyboardEvent) {
   gap: 0.5rem;
 }
 
-/* 翻页钮：白圆钮，压在深色大图层上；40px 满点击区 */
+/* 翻页钮：白圆钮，压在深色大图层上；40px 满点击区。指针用默认箭头，同 IconButton */
 .ef-image-viewer__nav-button {
   display: inline-flex;
   width: 2.5rem;
@@ -736,7 +736,7 @@ function onKeyDown(event: KeyboardEvent) {
   background: var(--ef-neutral-50);
   color: var(--ef-neutral-900);
   box-shadow: var(--ef-shadow-sm);
-  cursor: pointer;
+  cursor: default;
   transition:
     background-color var(--ef-duration-fast) var(--ef-ease-standard),
     color var(--ef-duration-fast) var(--ef-ease-standard);

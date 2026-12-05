@@ -66,7 +66,7 @@ const index = ref(2);
       </ImageViewer>
     </section>
 
-    <section>
+    <section class="ratios">
       <h3>缩略图的宽高比</h3>
       <ImageViewer aria-label="方形的缩略图" ratio="1/1" class="viewer">
         <ImageViewerItem
@@ -108,10 +108,10 @@ const index = ref(2);
           v-for="seed in 3"
           :key="seed"
           :src="photo(seed, 'wide')"
-          alt=""
+          :alt="`测绘图第 ${seed} 幅`"
         >
           <template #thumbnail>
-            <img :src="photo(seed, 'landscape')" alt="" />
+            <img :src="photo(seed, 'landscape')" :alt="`测绘图第 ${seed} 幅，缩略`" />
           </template>
         </ImageViewerItem>
       </ImageViewer>
@@ -119,7 +119,7 @@ const index = ref(2);
 
     <section>
       <h3>首尾相接</h3>
-      <ImageViewer aria-label="现场照片" loop class="viewer">
+      <ImageViewer aria-label="现场照片" loop class="loop">
         <ImageViewerItem
           v-for="(shot, position) in shots.slice(0, 3)"
           :key="shot.title"
@@ -140,13 +140,13 @@ const index = ref(2);
         >
           直接看第三张
         </button>
-        <p class="note">// {{ open ? "开着" : "关着" }}，第 {{ index + 1 }} 张</p>
+        <p class="note" role="status">// {{ open ? "开着" : "关着" }}，第 {{ index + 1 }} 张</p>
       </div>
       <ImageViewer
         v-model:open="open"
         v-model:index="index"
         aria-label="受控的现场照片"
-        class="viewer"
+        class="controlled-viewer"
       >
         <ImageViewerItem
           v-for="(shot, position) in shots.slice(0, 4)"
@@ -188,8 +188,14 @@ h3 {
 .viewer { max-width: 36rem; }
 .single { max-width: 12rem; }
 .narrow { max-width: 24rem; }
+/* 参考的 Ratios 组内间距 24px，别和 section 的 12px 混在一起 */
+.ratios { gap: 1.5rem; }
+/* Loop / Controlled 参考是 28rem，比 Playground 窄一档 */
+.loop,
+.controlled-viewer { max-width: 28rem; }
 .own { display: flex; max-width: 28rem; gap: 0.25rem; }
-.own :deep(li) { width: 4rem; flex: 0 0 auto; }
+/* 4rem 只是基准宽度；窄容器里要能收缩，不然 5 张会溢出（G4） */
+.own :deep(li) { width: 4rem; }
 .controlled { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .plain-button {
   height: 2rem;

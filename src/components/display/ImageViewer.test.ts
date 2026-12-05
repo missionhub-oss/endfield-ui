@@ -361,6 +361,84 @@ describe("ImageViewer", () => {
     expect(wrapper.emitted("update:index")?.at(-1)).toEqual([2]);
   });
 
+  it("大图层只给当前这张和左右各一张挂内容；其余 inert、不取图", async () => {
+    mountViewer();
+    const layer = await openAt("信标 B-12");
+    const slides = [...layer.querySelectorAll<HTMLElement>('[role="group"]')];
+    expect(slides).toHaveLength(4);
+    const withImage = slides.map((slide) => slide.querySelectorAll("img").length);
+    // 当前第 2 张：只有 1/2/3 挂载，第 4 张空着
+    expect(withImage).toEqual([1, 1, 1, 0]);
+    expect(slides[0]!.hasAttribute("inert")).toBe(true);
+    expect(slides[1]!.hasAttribute("inert")).toBe(false);
+    expect(slides[3]!.hasAttribute("inert")).toBe(true);
+  });
+
+  it("点大图层空白处关闭", async () => {
+    mountViewer();
+    const layer = await openAt("三号管廊入口");
+    const slide = layer.querySelector<HTMLElement>('[role="group"]')!;
+    slide.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+  });
+
+  it("标题 0、说明 null 都归一成没有内容，按钮名称退回第几张", async () => {
+    mount(
+      defineComponent({
+        render() {
+          return h(
+            ImageViewer,
+            { "aria-label": "现场照片" },
+            {
+              default: () => [
+                h(ImageViewerItem, {
+                  title: 0,
+                  // 模板里写 :description="null" 在运行时就是 null；类型上只收 string | number
+                  description: null as unknown as undefined,
+                  src: photo(0),
+                }),
+              ],
+            },
+          );
+        },
+      }),
+      { attachTo: document.body },
+    );
+    const button = document.body.querySelector("button")!;
+    expect(button.getAttribute("aria-label")).toBe(
+      "查看大图：第 1 张，共 1 张",
+    );
+
+    const layer = await openAt("第 1 张，共 1 张");
+    expect(layer.querySelector(".ef-image-viewer__title")).toBeNull();
+    expect(layer.querySelector(".ef-image-viewer__description")).toBeNull();
+    expect(layer.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("SSR 时按钮名称报的是插槽里的总张数", async () => {
+    const { createSSRApp } = await import("vue");
+    const { renderToString } = await import("@vue/server-renderer");
+    const html = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(
+            ImageViewer,
+            { "aria-label": "现场照片" },
+            {
+              /* 都没标题：名称只能靠位置，正好检验“共 N 张”从插槽数来 */
+              default: () => [
+                h(ImageViewerItem, { src: photo(0) }),
+                h(ImageViewerItem, { src: photo(1) }),
+                h(ImageViewerItem, { src: photo(2) }),
+              ],
+            },
+          ),
+      }),
+    );
+    expect(html).toContain("查看大图：第 1 张，共 3 张");
+    expect(html).toContain("查看大图：第 3 张，共 3 张");
+  });
+
   it("ratio 写在列表和每张缩略图上；className 和其余属性给列表", () => {
     mountViewer({ ratio: "1/1", id: "photos", class: "grid-cols-4" });
     const list = document.body.querySelector("ul")!;
