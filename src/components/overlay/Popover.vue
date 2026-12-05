@@ -48,6 +48,7 @@ import {
   PopoverTrigger,
 } from "reka-ui";
 import { useControllableState } from "../../composables/useControllableState";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 import { elementOf, useOverlayScope } from "./overlay-style";
 
 defineOptions({ inheritAttrs: false });
@@ -61,6 +62,23 @@ const props = withDefaults(defineProps<PopoverProps>(), {
 const emit = defineEmits<{
   "update:open": [value: boolean];
 }>();
+
+/* 原生入口的触发壳：isCE 时 Trigger 的 click 到不了真实按钮 */
+const isCustomElement = useIsCustomElement();
+const triggerShellRef = ref<HTMLSpanElement | null>(null);
+
+function toggleFromTrigger() {
+  setOpen(!open.value);
+}
+
+/*
+ * 原生入口里 ef-popover-close 是独立 CE，面板被 Teleport 到 body 后
+ * provide 链接不回 PopoverRoot；关闭请求改走 DOM：close 壳在面板根上
+ * 冒泡一个 ef-close 事件，这里接住统一关。
+ */
+function onPanelCloseRequest() {
+  setOpen(false);
+}
 
 const slots = useSlots();
 const attrs = useAttrs();
@@ -117,7 +135,16 @@ watch(
 
 /* 面板挂在 body 下，把触发处的主题一起带过去 */
 const triggerRef = ref<ComponentPublicInstance | null>(null);
-const anchor = computed(() => elementOf(triggerRef.value));
+/*
+ * 原生入口的锚点：壳是 display:contents，定位取壳里的真实触发元素；
+ * Vue 入口照旧从 Trigger 实例上取。
+ */
+const anchor = computed(() => {
+  const direct = elementOf(triggerRef.value);
+  if (direct) return direct;
+  const inner = triggerShellRef.value?.firstElementChild;
+  return inner instanceof HTMLElement ? inner : null;
+});
 const { theme, choice, sync } = useOverlayScope(anchor);
 
 /*
@@ -275,7 +302,19 @@ function onOpenAutoFocus(event: Event) {
 
 <template>
   <PopoverRoot :open="open" @update:open="setOpen">
-    <PopoverTrigger ref="triggerRef" as-child>
+    <!--
+      原生入口：Trigger 的 click 只能合并到 <slot> 出口（真实按钮运行时
+      后填，收不到），用一层不参与布局的壳接点击，再调 onOpenToggle。
+    -->
+    <span
+      v-if="isCustomElement"
+      ref="triggerShellRef"
+      class="ef-popover__trigger"
+      @click="toggleFromTrigger"
+    >
+      <slot name="trigger" />
+    </span>
+    <PopoverTrigger v-else ref="triggerRef" as-child>
       <slot name="trigger" />
     </PopoverTrigger>
 
@@ -295,6 +334,7 @@ function onOpenAutoFocus(event: Event) {
         @open-auto-focus="onOpenAutoFocus"
         @close-auto-focus="onCloseAutoFocus"
         @keydown.capture="releaseTab"
+        @ef-close="onPanelCloseRequest"
       >
         <!--
           容器常驻：原生自定义元素升级时插槽可能晚到，用 v-if="$slots.x" 包住布局会整段不渲染。
@@ -315,6 +355,11 @@ function onOpenAutoFocus(event: Event) {
 </template>
 
 <style scoped lang="scss">
+/* 原生入口的触发壳：不参与布局，只把点击接住 */
+.ef-popover__trigger {
+  display: contents;
+}
+
 /*
  * 面板根是 Teleport 出来的，拿不到本组件的 scoped 标记，所有外壳规则走 :global。
  * 每个选择器都整条写进 :global()：Vue 只给 :global 的顶层声明去掉作用域标记，

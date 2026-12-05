@@ -16,14 +16,17 @@
 import {
   Comment,
   Fragment,
+  computed,
   isVNode,
   nextTick,
   onMounted,
   onUpdated,
+  useAttrs,
   useSlots,
   type VNode,
 } from "vue";
 import { PopoverClose as RekaPopoverClose } from "reka-ui";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 
 /*
  * 参考的 children 是必填的单个 ReactElement；Vue 插槽没有节点数类型，
@@ -33,6 +36,30 @@ import { PopoverClose as RekaPopoverClose } from "reka-ui";
 defineSlots<{
   default: () => unknown;
 }>();
+
+/*
+ * 原生自定义元素里，as-child 只会把关闭处理器合并到 <slot> 出口上，
+ * 真正的按钮运行时后填、收不到 click。而且面板被 Teleport 到 body 后
+ * provide 链接不回 PopoverRoot（inject 拿不到上下文），改走 DOM：
+ * 在面板根上冒泡一个 ef-close 事件，Popover 的面板接住统一关。
+ */
+const isCustomElement = useIsCustomElement();
+const attrs = useAttrs();
+
+/* 原生元素上的 slot 分组标记已经由 CE 解析过，复制进内层会错位 */
+const innerAttrs = computed(() => {
+  const { slot: _slot, ...rest } = attrs;
+  return rest;
+});
+
+function requestClose(event: MouseEvent) {
+  const panel = (event.currentTarget as HTMLElement | null)?.closest(
+    ".ef-popover",
+  );
+  panel?.dispatchEvent(
+    new CustomEvent("ef-close", { bubbles: false }),
+  );
+}
 
 const slots = useSlots();
 
@@ -77,7 +104,22 @@ onUpdated(checkSingleChild);
 </script>
 
 <template>
-  <RekaPopoverClose as-child>
+  <span
+    v-if="isCustomElement"
+    v-bind="innerAttrs"
+    class="ef-popover-close"
+    @click="requestClose"
+  >
+    <slot />
+  </span>
+  <RekaPopoverClose v-else v-bind="attrs" as-child>
     <slot />
   </RekaPopoverClose>
 </template>
+
+<style scoped>
+/* display: contents 不生成盒模型：子按钮仍直接参与面板的布局 */
+.ef-popover-close {
+  display: contents;
+}
+</style>

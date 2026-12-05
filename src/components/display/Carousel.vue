@@ -102,6 +102,7 @@ import { ChevronLeft } from "../../icons/ChevronLeft";
 import { ChevronRight } from "../../icons/ChevronRight";
 import { useControllableState } from "../../composables/useControllableState";
 import { useReducedMotion } from "../../composables/useReducedMotion";
+import { useHostCarouselSlides } from "../../web-carousel-bridge";
 import IconButton from "../action/IconButton.vue";
 import DashIndicator from "../navigation/DashIndicator.vue";
 
@@ -134,6 +135,10 @@ let slideVNodes: VNode[] = [];
 let mounted = false;
 let countChanged = false;
 
+/* 原生入口的幻灯片：宿主 _slots 里的 ef-carousel-slide 元素（无 vnode 可读） */
+const hostSlides = useHostCarouselSlides();
+const isCustomElement = computed(() => hostSlides.value !== null);
+
 /* 空白文本、注释和 v-if/v-for 产生的 Fragment 都不是一张，先拆平 */
 function flattenSlides(nodes: VNode[]): VNode[] {
   const result: VNode[] = [];
@@ -151,16 +156,22 @@ function flattenSlides(nodes: VNode[]): VNode[] {
 /**
  * 在渲染函数里取插槽，才能让插槽内容的响应式依赖被正确收集。
  * 插槽只取这一遍，返回的 vnode 原样交给轨道渲染，组件身份和 key 都不丢。
+ * 原生入口没有 vnode：返回空数组，轨道由 DOM 桥分支渲染。
  */
 function renderSlides(): VNode[] {
-  const next = flattenSlides(slots.default?.() ?? []);
+  const next = isCustomElement.value
+    ? []
+    : flattenSlides(slots.default?.() ?? []);
   if (mounted && next.length !== slideVNodes.length) countChanged = true;
   slideVNodes = next;
   return next;
 }
 
 function slideCount(): number {
-  return slideVNodes.length;
+  /* 原生入口数宿主里的元素，Vue 入口数本帧的 vnode */
+  return isCustomElement.value
+    ? (hostSlides.value?.length ?? 0)
+    : slideVNodes.length;
 }
 
 function lastIndex(): number {
@@ -364,12 +375,19 @@ function descriptionSlot(): (() => VNode[]) | undefined {
   return slotRenderer(currentVNode(), "description");
 }
 
-/* 槽位优先，其次才是 title / description 属性；两边都可能是文本或节点 */
+/* 槽位优先，其次才是 title / description 属性；两边都可能是文本或节点。
+ * 原生入口没有 vnode：文字直接从宿主桥的元素属性上读。 */
 function titleContent(): VNodeChild | undefined {
+  if (isCustomElement.value) {
+    return hostSlides.value?.[currentIndex()]?.title || undefined;
+  }
   return titleSlot()?.() ?? titleNode();
 }
 
 function descriptionContent(): VNodeChild | undefined {
+  if (isCustomElement.value) {
+    return hostSlides.value?.[currentIndex()]?.description || undefined;
+  }
   return descriptionSlot()?.() ?? descriptionNode();
 }
 
@@ -446,6 +464,16 @@ function observeTrack() {
 onMounted(() => {
   mounted = true;
   countChanged = false;
+
+  /* 原生入口：宿主桥的元素直接搬进轨道（没有 vnode 可渲染） */
+  if (isCustomElement.value) {
+    const track = trackRef.value;
+    for (const slide of hostSlides.value ?? []) {
+      if (track && !track.contains(slide.element)) {
+        track.appendChild(slide.element);
+      }
+    }
+  }
 
   observeTrack();
 

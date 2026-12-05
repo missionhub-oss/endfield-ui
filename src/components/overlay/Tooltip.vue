@@ -43,6 +43,7 @@ import {
   cloneVNode,
   computed,
   defineComponent,
+  getCurrentInstance,
   inject,
   mergeProps,
   nextTick,
@@ -64,6 +65,7 @@ import {
   injectTooltipProviderContext,
 } from "reka-ui";
 import { useControllableState } from "../../composables/useControllableState";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 import {
   TOOLTIP_DELAY_KEY,
   elementOf,
@@ -223,6 +225,104 @@ const shell = inProvider ? SlotOnly : RekaTooltipProvider;
 const shellProps = inProvider ? {} : { delayDuration: 300, skipDelayDuration: 0 };
 
 /*
+ * 原生入口的触发壳：as-child 只会把悬停/焦点监听合并到 <slot> 出口上，
+ * 真正的按钮是运行时后填的，事件收不到。改为在宿主元素上委托监听
+ * （宿主是 light DOM 元素，子元素事件冒泡必经），aria-describedby 仍由
+ * TooltipTriggerChild 合并到真实子元素上。
+ */
+const isCustomElement = useIsCustomElement();
+
+/* 宿主委托：pointermove / pointerout / focusin / focusout / click 都冒泡 */
+let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+
+/* Reka 的 delayDuration 语义：指针进入后等 delay 再开；provider 的相邻免延迟由
+ * TooltipProvider 的组桥继续生效（它们改的是 DOM 上的 data-* 标记）。 */
+function clearHoverTimer() {
+  if (hoverTimer !== undefined) {
+    clearTimeout(hoverTimer);
+    hoverTimer = undefined;
+  }
+}
+
+function onHostPointerMove(event: PointerEvent) {
+  if (event.pointerType === "touch") return;
+  if (props.disabled || renderedOpen.value) return;
+  clearHoverTimer();
+  hoverTimer = setTimeout(() => {
+    hoverTimer = undefined;
+    setOpen(true);
+  }, delayDuration.value);
+}
+
+function onHostPointerOut(event: PointerEvent) {
+  clearHoverTimer();
+  /* 相关目标还在宿主里时不算离开（在子元素之间移动） */
+  if (
+    event.relatedTarget instanceof Node &&
+    shellHost()?.contains(event.relatedTarget)
+  ) {
+    return;
+  }
+  setOpen(false);
+}
+
+function onHostFocusIn(event: FocusEvent) {
+  if (props.disabled) return;
+  if (!(event.target instanceof Element)) return;
+  if (!event.target.matches?.(":focus-visible")) return;
+  setOpen(true);
+}
+
+function onHostFocusOut(event: FocusEvent) {
+  if (
+    event.relatedTarget instanceof Node &&
+    shellHost()?.contains(event.relatedTarget)
+  ) {
+    return;
+  }
+  setOpen(false);
+}
+
+function onHostClick() {
+  setOpen(false);
+}
+
+/* CE 宿主元素；onBeforeUnmount 时摘监听 */
+function shellHost(): HTMLElement | null {
+  const host = (getCurrentInstance() as unknown as { ce?: Element | null })
+    ?.ce;
+  return host instanceof HTMLElement ? host : null;
+}
+
+const hostListeners: Array<[string, EventListener]> = [];
+
+onMounted(() => {
+  if (!isCustomElement) return;
+  const host = shellHost();
+  if (!host) return;
+  for (const [name, handler] of [
+    ["pointermove", onHostPointerMove],
+    ["pointerout", onHostPointerOut],
+    ["focusin", onHostFocusIn],
+    ["focusout", onHostFocusOut],
+    ["click", onHostClick],
+  ] as const) {
+    const listener = handler as EventListener;
+    host.addEventListener(name, listener);
+    hostListeners.push([name, listener]);
+  }
+});
+
+onBeforeUnmount(() => {
+  clearHoverTimer();
+  const host = shellHost();
+  for (const [name, handler] of hostListeners) {
+    host?.removeEventListener(name, handler);
+  }
+  hostListeners.length = 0;
+});
+
+/*
  * 提示是一块和页面相反的颜色：把触发处的主题取反后带到 body 下
  */
 const triggerRef = ref<ComponentPublicInstance | null>(null);
@@ -271,6 +371,8 @@ function onDocumentKeydown(event: KeyboardEvent) {
   if (event.key !== "Escape" || !renderedOpen.value) return;
   armInstant();
 }
+
+/* --- 原生入口的触发壳事件：把悬停/焦点/点击折算成开合 ------------------- */
 
 watch(
   renderedOpen,
@@ -462,7 +564,21 @@ onBeforeUnmount(() => {
       :disabled="disabled"
       @update:open="setOpen"
     >
-      <TooltipTrigger ref="triggerRef" as-child>
+      <!--
+        原生入口：TooltipTrigger 的监听只能合并到 <slot> 出口（真实按钮
+        是运行时后填的，收不到事件）。这里让 Trigger 只渲染一个注释占位
+        （不参与布局、不生成盒子），事件由宿主层委托接住。
+      -->
+      <TooltipTrigger v-if="isCustomElement" as-child>
+        <TooltipTriggerChild
+          :description-id="descriptionId"
+          :content-text="hasContentSlot ? undefined : content"
+          :disabled="disabled"
+        >
+          <slot />
+        </TooltipTriggerChild>
+      </TooltipTrigger>
+      <TooltipTrigger v-else ref="triggerRef" as-child>
         <TooltipTriggerChild
           :description-id="descriptionId"
           :content-text="hasContentSlot ? undefined : content"

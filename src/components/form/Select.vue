@@ -89,6 +89,8 @@ import { StatusDanger } from "../../icons/StatusDanger";
 import { TriangleRight } from "../../icons/TriangleRight";
 import { useFieldControl } from "../../composables/useField";
 import { useControllableState } from "../../composables/useControllableState";
+import { useCustomElementHost } from "../../composables/useSlotTextFallback";
+import { useHostSelectItems } from "../../web-select-bridge";
 import { elementOf, useOverlayScope } from "../overlay/overlay-style";
 import SelectItem, {
   SELECT_MULTIPLE_KEY,
@@ -143,11 +145,36 @@ const control = useFieldControl({
   describedBy: attrs["aria-describedby"] as string | undefined,
 });
 
+/*
+ * 原生自定义元素的选项回退：宿主里写 <ef-select-item value="x">文字</ef-select-item>
+ * 时（items prop 没传、运行时为 undefined），从宿主插槽里折算一份选项。
+ * Vue 入口宿主为 null，items prop 的必填语义不变。
+ */
+const hostItems = useHostSelectItems();
+
+/* 渲染统一读这一份：prop 传了以 prop 为准，原生子元素只作兜底 */
+const renderItems = computed<readonly SelectOption[]>(
+  () => props.items ?? hostItems.value ?? [],
+);
+
 /* 受控 / 非受控共用；单选空值是 null，多选空值是 [] */
+/*
+ * 原生入口的初值回退：<ef-select value="ridge"> 是原生 <select> 的习惯
+ * 写法；组件的 model prop 是 modelValue，CE 下没传时用宿主 value 起点。
+ * 起点固定：受控回写（web-host）仍按 modelValue 走，这里只补首值。
+ */
+const host = useCustomElementHost();
+const initialModel =
+  props.defaultValue ??
+  props.modelValue ??
+  host?.getAttribute("value") ??
+  null;
+
 const [model, setModel] = useControllableState<string | string[] | null>({
   value: () => props.modelValue,
-  defaultValue:
-    props.defaultValue ?? (props.multiple ? ([] as string[]) : null),
+  defaultValue: props.multiple
+    ? (Array.isArray(initialModel) ? initialModel : ([] as string[]))
+    : initialModel,
   onChange: (next) => emit("update:modelValue", next),
 });
 
@@ -171,7 +198,7 @@ const selectedValues = computed<string[]>(() => {
 
 /* 触发器按 items 的顺序显示，和后端返回的顺序无关 */
 const selectedOptions = computed(() =>
-  props.items.filter((item) => selectedValues.value.includes(item.value)),
+  renderItems.value.filter((item) => selectedValues.value.includes(item.value)),
 );
 
 const singleOption = computed(() =>
@@ -502,7 +529,7 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
           <!-- 默认内容：slot 没给时才用 items 自动生成；给了就用调用方的分组结构 -->
           <slot>
             <SelectItem
-              v-for="item in items"
+              v-for="item in renderItems"
               :key="item.value"
               :value="item.value"
               :disabled="item.disabled"

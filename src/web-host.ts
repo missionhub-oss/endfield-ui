@@ -100,6 +100,11 @@ const HOST_DISPLAY: Record<string, string> = {
   SelectSeparator: "contents",
   Radio: "contents",
   Checkbox: "contents",
+  /*
+   * 轮播的一张：原生入口由桥把宿主元素放进轨道，轨道的 flex 子项是宿主；
+   * contents 让内层真正带样式的 .ef-carousel__slide 参与 flex。
+   */
+  CarouselSlide: "contents",
 };
 
 /** 装饰层：宿主本身不该接鼠标，否则会挡住父级工具条 / 卡片的空白区。 */
@@ -361,16 +366,16 @@ const OVERLAY_ROOT_SELECTOR = [
 /**
  * 找出这次渲染里属于本组件、尚未填充的 `<slot>` 出口。
  *
- * 为什么要全局扫：面板被 Teleport 到 body 后，Vue 的 `_getSlots()` 只查宿主
- * 和 `_teleportTargets`；而 Reka 的 Portal 是普通组件包了一层 `<Teleport>`，
- * 目标登记不进宿主。于是面板里的 `<slot>` 就留在原地、内容永远不填。
+ * 两类出口都要管：
+ *   1. Teleport 到 body 的浮层面板（Dialog / 菜单 / 提示）；
+ *   2. 宿主自己子树里晚出现的出口（Accordion 展开的内容、lazy slot）。
+ *      这类出口在首帧 _renderSlots 之后才挂上，Vue 不会再跑重投。
  *
- * 归属判断必须严，否则会把表格/列表结构里的 `<slot>` 或别的组件的面板当成
- * 自己的，轻则内容错位、重则抛 HierarchyRequestError：
- *   - 只处理 DIALOG/菜单类面板根里的出口；
- *   - 出口元素必须带本组件的 scope 标记。`<slot>` 由组件模板渲染，一定有
- *     `data-v-xxxx`；别的组件的面板带的是它自己的 scope。
- *   - 宿主自己的 `<slot>` 交给 Vue 的 `_renderSlots`，这里不重复处理。
+ * 归属判断必须严，否则会把别的组件的出口当成自己的：
+ *   - 出口元素必须带本组件的 scope 标记（data-v-xxxx）；
+ *   - 只认浮层面板根或本宿主子树里的出口；
+ *   - 宿主自己的 `<slot>` 交给 Vue 的 `_renderSlots`，这里不重复处理
+ *     （_renderSlots 在先，留下的就是没填上的）。
  */
 function pendingOverlaySlots(
   host: Element,
@@ -387,6 +392,10 @@ function pendingOverlaySlots(
       /* 只认本组件模板渲染出来的出口 */
       if (slot.hasAttribute(scopeId)) found.add(slot);
     }
+  }
+  /* 宿主子树内晚出现的出口：展开面板、条件渲染的容器 */
+  for (const slot of host.querySelectorAll("slot")) {
+    if (slot.hasAttribute(scopeId)) found.add(slot);
   }
   return Array.from(found);
 }
@@ -425,6 +434,39 @@ const HOST_ONLY_ATTRS = new Set([
 /** 和 Vue 的 camelize 一致：只用于跟声明的 prop 名比对。 */
 function camelize(name: string): string {
   return name.replace(/-(\w)/g, (_, char: string) => char.toUpperCase());
+}
+
+/**
+ * 被搬进浮层面板的节点记下源宿主：Teleport 到 body 后，子自定义元素的
+ * connectedCallback 沿 DOM 找不到本组件（父链断在 body 上），provide 链
+ * 会丢。连接前把源宿主写在节点上，由 connectedCallback 读回。
+ */
+const OWNER_MARK = "__efOverlayOwner";
+
+/** VueElement 的连接流程里，_parent 之外再认一份 DOM 搬运前记的宿主。 */
+function overlayOwner(node: Node): unknown {
+  return (node as { [OWNER_MARK]?: unknown })[OWNER_MARK];
+}
+
+/*
+ * 受控更新事件：原生页面上写 open / model-value 属性就算受控。
+ * Vue 的 CE emit 会同时派发 camelCase 和 kebab-case 两份，这里两份都接。
+ */
+const CONTROLLED_EVENT_NAMES = [
+  "update:open",
+  "update:modelValue",
+  "update:model-value",
+] as const;
+
+const CONTROLLED_EMIT_EVENT = /^update:(open|modelValue|model-value)$/;
+
+/** 从 update:* 事件名里解出受控 prop 键（camelCase）。 */
+function controlledKeyOf(event: string): "open" | "modelValue" | undefined {
+  if (event === "update:open") return "open";
+  if (event === "update:modelValue" || event === "update:model-value") {
+    return "modelValue";
+  }
+  return undefined;
 }
 
 /** Vue 的 VueElement 内部接口；这里只列出要补的几项。 */
@@ -472,20 +514,102 @@ export function withHostBridge<T extends CustomElementConstructor>(
     _efBridgingSlots = false;
     /** 盯 body 下浮层面板的观察器；没有浮层时为空。 */
     _efOverlayObserver?: MutationObserver;
+    /** 受控回写的监听器；connected 时挂、disconnected 时摘。 */
+    _efControlledListener?: (event: Event) => void;
 
     constructor(initialProps?: Record<string, unknown>) {
       super(initialProps);
     }
 
+    /** Vue CE 内部：DOM 父链上的父元素；搬运节点由 OWNER_MARK 补。 */
+    _parent?: unknown;
+
     override connectedCallback() {
+      /*
+       * 搬进浮层面板的节点（_efFillOverlaySlots）连不上 DOM 父链上的
+       * VueElement；连接前看一眼自己身上记的源宿主，provide 链才不断。
+       */
+      if (this._parent === undefined) {
+        const owner = overlayOwner(this);
+        if (owner) this._parent = owner;
+      }
       super.connectedCallback?.();
+      this._efBindControlledSync();
       /* 面板可能在首帧之后才 Teleport 到 body */
       queueMicrotask(() => this._efWatchOverlays());
     }
 
     override disconnectedCallback() {
       this._efDisconnectOverlayObserver();
+      this._efUnbindControlledSync();
       super.disconnectedCallback?.();
+    }
+
+    /**
+     * 受控状态回写：原生页面没有 v-model，使用者写 open / modelValue 属性
+     * 就是想让组件保持这个状态。组件 emit update:open / update:modelValue 后，
+     * 如果宿主上还带着同名属性，就把新值写回 _props——否则 Reka 的受控逻辑
+     * 会一直拿旧值，面板关不掉（Dialog 实测卡死）。
+     *
+     * Vue CE 的 emit 走闭包 dispatchEvent，不经过任何可 override 的方法，
+     * 所以在 connectedCallback 里挂监听。同一事件既派发 camelCase 也派发
+     * kebab-case，两个都接，各自命中各自的受控键。
+     */
+    _efBindControlledSync() {
+      if (this._efControlledListener || typeof CustomEvent === "undefined") {
+        return;
+      }
+      const listener = (event: Event) => {
+        if (!(event instanceof CustomEvent)) return;
+        const name = event.type;
+        if (!CONTROLLED_EMIT_EVENT.test(name)) return;
+        /* Vue 派发的 detail 是参数数组；受控值取第一个参数 */
+        const args = Array.isArray(event.detail)
+          ? (event.detail as unknown[])
+          : [event.detail];
+        const key = controlledKeyOf(name);
+        if (key === undefined) return;
+        const next = args[0];
+        if (next === undefined || next === null) return;
+        /* 只在宿主带着同名受控属性时回写；纯 JS 状态不碰 */
+        if (!this._efControlledKeys().has(key)) return;
+        /*
+         * shouldUpdate=true：emit 可能发生在渲染流程之外（用户 JS 调 close），
+         * 必须立刻重渲染。渲染中的 emit 由 _patching 标记合并到本帧末尾，
+         * 不会撕裂当前 patch。
+         */
+        this._setProp(key, next, true, true);
+      };
+      this._efControlledListener = listener;
+      for (const name of CONTROLLED_EVENT_NAMES) {
+        this.addEventListener(name, listener);
+      }
+    }
+
+    _efUnbindControlledSync() {
+      const listener = this._efControlledListener;
+      if (!listener) return;
+      for (const name of CONTROLLED_EVENT_NAMES) {
+        this.removeEventListener(name, listener);
+      }
+      this._efControlledListener = undefined;
+    }
+
+    /** 本元素当前以 attribute 形式受控的 prop 键（camelCase）。 */
+    _efControlledKeys(): Set<string> {
+      const declared = this._def?.props;
+      const names =
+        declared && !Array.isArray(declared)
+          ? Object.keys(declared as Record<string, unknown>)
+          : [];
+      const keys = new Set<string>();
+      if (!(this instanceof Element)) return keys;
+      for (const attr of this.attributes) {
+        const camel = camelize(attr.name);
+        /* 只认组件声明的 prop：data-* / 原生属性不算受控 */
+        if (names.includes(camel)) keys.add(camel);
+      }
+      return keys;
     }
 
     /**
@@ -532,14 +656,71 @@ export function withHostBridge<T extends CustomElementConstructor>(
     }
 
     /**
-     * Vue 的 _renderSlots 只查宿主和 `_teleportTargets`。Teleport 到 body 的
-     * 浮层面板根不是 VueElement，目标登记不进来，面板里的 <slot> 就一直空着。
+     * Vue 的 _renderSlots 用 querySelectorAll('slot') 扫宿主与 teleport
+     * 目标，会把嵌套自定义元素（ef-tab-panel 等）的出口也当成自己的，
+     * 内容整批错投（Tabs 的 tab-list 被塞进 panel 容器就是这条路径）。
      *
-     * 面板是异步挂载的（Reka 的 Presence + 动态 import），首帧时还不存在，
-     * 所以这里只做“宿主自身”的常规重投；面板由面板根自己的观察器补。
+     * 这里替换掉 Vue 的实现：出口必须同时满足——
+     *   1. 带本组件的 scope 标记（data-v-xxx，模板渲染的 slot 一定有）；
+     *   2. 不在嵌套的自定义元素宿主里（那是别的组件自己的出口）。
+     * 满足才投 _slots；其余出口留给它们自己的宿主处理。
+     * teleport 目标的出口（Reka Portal 登记不进来）交给 _efFillOverlaySlots。
      */
     override _renderSlots() {
-      super._renderSlots();
+      const slots = this._slots;
+      const scopeId =
+        (this._instance?.type as { __scopeId?: string } | undefined)
+          ?.__scopeId ?? this._def?.__scopeId;
+      if (!slots || !scopeId) {
+        super._renderSlots();
+        return;
+      }
+
+      const roots: ParentNode[] = [this];
+      if (this._teleportTargets) roots.push(...this._teleportTargets);
+
+      const skip = (slot: Element): boolean => {
+        if (!slot.hasAttribute(scopeId)) return true;
+        /* 出口在嵌套自定义元素里：那是子元素自己的出口，不归本组件投。
+         * jsdom 不认 "*-*" 选择器，沿父链找最近的自定义元素宿主。 */
+        let node: Element | null = slot.parentElement;
+        while (node && node !== this) {
+          if (node.tagName.includes("-")) return true;
+          node = node.parentElement;
+        }
+        return false;
+      };
+
+      for (const root of roots) {
+        for (const outlet of Array.from(root.querySelectorAll("slot"))) {
+          if (skip(outlet)) continue;
+          const name = outlet.getAttribute("name") || "default";
+          const content = slots[name];
+          const parent = outlet.parentNode;
+          if (!parent) continue;
+          if (content && content.length > 0) {
+            for (const node of content) {
+              if (node.parentNode && node.parentNode !== parent) {
+                node.parentNode.removeChild(node);
+              }
+              if (node.nodeType === 1) {
+                const element = node as Element;
+                element.setAttribute(`${scopeId}-s`, "");
+                for (const child of element.querySelectorAll("*")) {
+                  child.setAttribute(`${scopeId}-s`, "");
+                }
+              }
+              parent.insertBefore(node, outlet);
+            }
+          } else {
+            while (outlet.firstChild) {
+              parent.insertBefore(outlet.firstChild, outlet);
+            }
+          }
+          parent.removeChild(outlet);
+        }
+      }
+
       if (this._efBridgingSlots) return;
       this._efBridgingSlots = true;
       try {
@@ -572,10 +753,12 @@ export function withHostBridge<T extends CustomElementConstructor>(
           this._efBridgingSlots = false;
         }
       });
+      /* body：Teleport 出去的浮层面板；自身子树：展开后才出现的出口 */
       this._efOverlayObserver.observe(doc.body, {
         childList: true,
         subtree: true,
       });
+      this._efOverlayObserver.observe(this, { childList: true, subtree: true });
       /* 首帧已经渲染好的面板（defaultOpen / 强制 open）也补一次 */
       this._efFillOverlaySlots();
     }
@@ -611,14 +794,28 @@ export function withHostBridge<T extends CustomElementConstructor>(
         /*
          * 节点可能已被 Vue 挂到别处：搬之前先摘下来，否则会抛
          * HierarchyRequestError（同一节点不能同时出现在两处）。
+         * 目标是自己的祖先时（内容把出口包住了）同样跳过。
          */
-        if (content.some((node) => node.isConnected && node.parentNode !== slot)) {
+        if (
+          content.some(
+            (node) =>
+              (node.isConnected && node.parentNode !== slot) ||
+              (node instanceof Element && node.contains(parent)),
+          )
+        ) {
           continue;
         }
 
         for (const node of content) {
           if (node.parentNode && node.parentNode !== parent) {
             node.parentNode.removeChild(node);
+          }
+          /* 连接前记下源宿主：DOM 父链断在 body 上时仍能续上 provide 链 */
+          (node as { [OWNER_MARK]?: unknown })[OWNER_MARK] = this;
+          if (node instanceof Element) {
+            for (const descendant of node.querySelectorAll("*")) {
+              (descendant as { [OWNER_MARK]?: unknown })[OWNER_MARK] = this;
+            }
           }
           if (scopeId && node.nodeType === 1) {
             const element = node as Element;

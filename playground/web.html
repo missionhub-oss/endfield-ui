@@ -86,10 +86,42 @@
           <ef-button slot="trigger" variant="action">打开弹窗</ef-button>
           <p>改派之后，原批次会从当前排期里移除。</p>
         </ef-dialog>
-        <ef-tooltip>
-          <ef-button>悬停看提示</ef-button>
-          <template slot="content">改派会立刻生效。</template>
-        </ef-tooltip>
+        <ef-tooltip-provider>
+          <ef-tooltip content="改派会立刻生效。">
+            <ef-button>悬停看提示（provider 组）</ef-button>
+          </ef-tooltip>
+        </ef-tooltip-provider>
+        <ef-popover title="显示设置">
+          <ef-button slot="trigger">气泡卡片</ef-button>
+          <p>面板正文。</p>
+          <ef-popover-close><ef-button size="sm">完成</ef-button></ef-popover-close>
+        </ef-popover>
+        <ef-dropdown-menu>
+          <ef-button slot="trigger">操作菜单</ef-button>
+          <ef-dropdown-menu-item>复制一份</ef-dropdown-menu-item>
+          <ef-dropdown-menu-item disabled>删除</ef-dropdown-menu-item>
+        </ef-dropdown-menu>
+      </section>
+
+      <section>
+        <h2>组合：轮播</h2>
+        <ef-carousel aria-label="场景" indicator>
+          <ef-carousel-slide title="线路测绘">
+            <div style="height: 100%; background: #333; color: #fff">第一张</div>
+          </ef-carousel-slide>
+          <ef-carousel-slide title="补给站">
+            <div style="height: 100%; background: #555; color: #fff">第二张</div>
+          </ef-carousel-slide>
+        </ef-carousel>
+      </section>
+
+      <section>
+        <h2>组合：下拉选择</h2>
+        <ef-select aria-label="地区" value="ridge">
+          <ef-select-item value="valley">四号谷地</ef-select-item>
+          <ef-select-item value="ridge">北岭</ef-select-item>
+          <ef-select-item value="delta">三角洲</ef-select-item>
+        </ef-select>
       </section>
     </main>
     <script type="module" src="./web-demo.ts"></script>

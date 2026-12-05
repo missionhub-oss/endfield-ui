@@ -52,6 +52,7 @@ import {
   DropdownMenuTrigger,
 } from "reka-ui";
 import { useControllableState } from "../../composables/useControllableState";
+import { useIsCustomElement } from "../../composables/useIsCustomElement";
 import {
   MENU_VARIANT_KEY,
   elementOf,
@@ -81,8 +82,18 @@ const [open, setOpen] = useControllableState({
 /* 子项要知道自己在哪种面板里，才知道“当前项”怎么画 */
 provide(MENU_VARIANT_KEY, computed(() => props.variant));
 
+/* 原生入口的触发壳：isCE 时 Trigger 的 click 到不了真实按钮 */
+const isCustomElement = useIsCustomElement();
+const triggerShellRef = ref<HTMLSpanElement | null>(null);
+
 const triggerRef = ref<ComponentPublicInstance | null>(null);
-const anchor = computed(() => elementOf(triggerRef.value));
+/* 原生入口的锚点：壳是 contents，定位取壳里的真实触发元素 */
+const anchor = computed(() => {
+  const direct = elementOf(triggerRef.value);
+  if (direct) return direct;
+  const inner = triggerShellRef.value?.firstElementChild;
+  return inner instanceof HTMLElement ? inner : null;
+});
 const { theme, sync } = useOverlayScope(anchor);
 
 /*
@@ -180,6 +191,12 @@ function onOpenChange(next: boolean) {
   setOpen(next);
 }
 
+function openFromTrigger(event: MouseEvent) {
+  if (event.defaultPrevented) return;
+  if (!open.value) syncScope();
+  onOpenChange(!open.value);
+}
+
 const contentRef = ref<ComponentPublicInstance | null>(null);
 let contentEl: HTMLElement | null = null;
 
@@ -271,7 +288,20 @@ onBeforeUnmount(() => {
 
 <template>
   <DropdownMenuRoot :open="open" @update:open="onOpenChange">
+    <!--
+      原生入口：Trigger 的 click 只能合并到 <slot> 出口（真实按钮运行时
+      后填，收不到），用一层不参与布局的壳接点击，再调 onOpenChange。
+    -->
+    <span
+      v-if="isCustomElement"
+      ref="triggerShellRef"
+      class="ef-dropdown-menu__trigger"
+      @click="openFromTrigger"
+    >
+      <slot name="trigger" />
+    </span>
     <DropdownMenuTrigger
+      v-else
       ref="triggerRef"
       as-child
       :data-popup-open="open ? '' : undefined"
@@ -305,6 +335,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
+/* 原生入口的触发壳：不参与布局，只把点击接住 */
+.ef-dropdown-menu__trigger {
+  display: contents;
+}
 /*
  * 面板根是 Teleport 出来的，scoped 的 data-v 落在 Reka 的定位 wrapper 上；
  * 这里用 :global 加专属类名，只让 DropdownMenu 的动效生效，不影响 ContextMenu / 子菜单。

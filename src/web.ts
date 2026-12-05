@@ -22,7 +22,9 @@ import { defineCustomElement } from "vue";
 import * as components from "./components";
 import * as game from "./game/index";
 import { isVueComponent } from "./lib/component";
+import { registerCarouselSlideTag } from "./web-carousel-bridge";
 import { installFieldBridge, registerFieldTag } from "./web-field";
+import { registerSelectItemTag } from "./web-select-bridge";
 import { withHostBridge, installHostStyles, registrationOrder } from "./web-host";
 
 /** 组件名 -> 自定义元素名：Button -> ef-button，TableRow -> ef-table-row。 */
@@ -43,6 +45,10 @@ export function defineEndfieldElements(prefix = "ef"): string[] {
 
   /* Light DOM 下 Field 的 provide 跨不过 app 边界；先让 DOM 桥认得这个前缀 */
   registerFieldTag(toElementName("Field", prefix));
+  /* Select 的选项桥同样要认得当前前缀的 <*-select-item> */
+  registerSelectItemTag(toElementName("SelectItem", prefix));
+  /* Carousel 的幻灯片桥同样要认得当前前缀的 <*-carousel-slide> */
+  registerCarouselSlideTag(toElementName("CarouselSlide", prefix));
   /* 宿主盒规则只插一份；元素选择器特异性最低，使用方 class 永远盖得住 */
   installHostStyles(prefix);
 

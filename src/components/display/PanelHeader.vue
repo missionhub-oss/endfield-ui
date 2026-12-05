@@ -51,6 +51,7 @@ interface PanelHeaderProps
  * 焦点环都按这条带子的底色取值，使用方不用另做反色处理。
  */
 import { computed } from "vue";
+import { useSlotTextFallback } from "../../composables/useSlotTextFallback";
 
 const props = withDefaults(defineProps<PanelHeaderProps>(), {
   variant: "band",
@@ -60,6 +61,12 @@ const props = withDefaults(defineProps<PanelHeaderProps>(), {
 /* 标题带和页面相反：只有 band 需要整条反转，line 留在页面主题里 */
 const isBand = computed(() => props.variant === "band");
 const heading = computed(() => `h${props.level}`);
+
+/*
+ * 原生入口的标题回退：<ef-panel-header title="x"></ef-panel-header> 没有
+ * 默认插槽内容时，用 title 属性当标题文字（Vue 入口插槽优先，不受影响）。
+ */
+const titleFallback = useSlotTextFallback();
 
 /* 没有插槽时才用 extra；空字符串和 false 不占位 */
 const hasExtra = computed(
@@ -88,7 +95,10 @@ const ExtraContent = () => props.extra;
     />
 
     <component :is="heading" class="ef-panel-header__title">
-      <slot />
+      <slot>
+        <!-- 原生属性回退：插槽空时用 title 文字；Vue 入口插槽优先，不走到这 -->
+        <template v-if="titleFallback">{{ titleFallback }}</template>
+      </slot>
     </component>
 
     <div class="ef-panel-header__extra">
