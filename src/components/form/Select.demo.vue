@@ -9,6 +9,8 @@ import SelectGroup from "./SelectGroup.vue";
 import SelectItem from "./SelectItem.vue";
 import SelectSeparator from "./SelectSeparator.vue";
 import Field from "./Field.vue";
+import Dialog from "../overlay/Dialog.vue";
+import Button from "../action/Button.vue";
 
 /* 标签也可以是组件：图标、双语名都按原样进触发器 */
 const RidgeLabel = () =>
@@ -171,6 +173,27 @@ function openPreview(kind: PreviewKind) {
           />
         </div>
       </div>
+    </section>
+    <section>
+      <h3>弹窗里的下拉</h3>
+      <p class="open-note">
+        面板盖在弹窗上；第一次 Esc 只关下拉，第二次才关弹窗。
+      </p>
+      <Dialog title="重命名补给站">
+        <template #trigger><Button variant="light">重命名</Button></template>
+        <div class="stack">
+          <Field label="名称" required>
+            <Select :items="regions" placeholder="请选择" />
+          </Field>
+          <Field label="第二地区" help="弹窗里可以继续放字段。">
+            <Select :items="regions" default-value="ridge" variant="outline" />
+          </Field>
+        </div>
+        <template #footer>
+          <Button variant="light">取消</Button>
+          <Button>保存</Button>
+        </template>
+      </Dialog>
     </section>
     <section>
       <h3>打开的样子（逐个查看）</h3>

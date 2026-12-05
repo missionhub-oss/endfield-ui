@@ -46,15 +46,16 @@ export type ImageViewerItemProps = ImageViewerItemOwnProps &
  */
 import {
   computed,
-  createTextVNode,
   defineComponent,
   getCurrentInstance,
   h,
   inject,
   markRaw,
   onBeforeUnmount,
+  onMounted,
   onUpdated,
   reactive,
+  ref,
   shallowRef,
   useSlots,
   type ComponentInternalInstance,
@@ -78,36 +79,24 @@ const slots = useSlots();
 const isCustomElement = useIsCustomElement();
 
 /*
- * 原生入口的 light DOM 插槽在 setup 时读不到（Vue 把它们收进宿主的 _slots），
- * 这里只为了判断缩略图是不是另给了小图：有 #thumbnail 时不再铺默认内容，
- * 否则两张图会在按钮里叠在一起。
+ * 原生入口的 light DOM 插槽在 setup 时读不到（Vue 把它们收进宿主的 _slots）。
+ * 缩略图出口不按 $slots 删，常驻 DOM 交给 :empty / :has 收口；这里只读 _slots，
+ * 判断有没有另给小图、默认内容要不要铺进缩略图。
  *
  * `_slots` 是 Vue CE 运行时挂在实例 `ce` 上的内部字段，类型定义里没有，
  * 所以按 Dialog 的写法显式收窄，不做整块强转。
  */
 const self = getCurrentInstance() as
   | (ComponentInternalInstance & {
-      ce?: { _slots?: Record<string, unknown[]> } | null;
+      ce?: { _slots?: Record<string, Node[]> } | null;
     })
   | null;
 const nativeSlots = self?.ce?._slots;
 const nativeThumbnail = Boolean(nativeSlots?.thumbnail?.length);
-const nativeDefault = Boolean(nativeSlots?.default?.length);
-const hasThumbnailSlot = computed(
-  () => nativeThumbnail || slots.thumbnail !== undefined,
+/* 默认 light DOM 里有元素节点：缩略图用匿名出口投影它，不再铺一份 src/Content */
+const nativeDefault = (nativeSlots?.default ?? []).some(
+  (node) => node.nodeType === 1,
 );
-
-/*
- * 大图层里的内容：原生入口的默认插槽节点不在 Vue 的 vnode 树里，
- * 由父级 Stage 通过 render.content 直接索取。节点只能出现在一个位置，
- * 所以缩略图已经投影了默认内容时，大图层就复用同一个节点（由父级传入 clone 结果）。
- */
-let nativeContent: Node | undefined;
-function adoptNativeContent(node: Node) {
-  nativeContent = node;
-  return node;
-}
-defineExpose({ adoptNativeContent });
 
 /*
  * 挂载后才加的富文本槽也要跟上：记住最新的槽函数，只在“有/没有”翻转时通知父级。
