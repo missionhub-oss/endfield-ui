@@ -6,6 +6,40 @@ body {
   font-family: var(--ef-font-sans);
 }
 
+/*
+ * 全站溢出滚动条套用 ScrollArea 的画法：1px 线的轨（--ef-line）、
+ * 3px 细滑块（--ef-ink-secondary，hover 变 --ef-ink），亮暗主题随令牌走。
+ * Firefox 走 scrollbar-width/scrollbar-color；Chromium 走 ::-webkit-scrollbar，
+ * 用透明边框把滑块缩到 3px（background-clip 只填内容区）。
+ */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ef-ink-secondary) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--ef-ink-secondary);
+  border: 4.5px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ef-ink);
+  border: 4.5px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+}
+
 main {
   max-width: 48rem;
   margin: 0 auto;
