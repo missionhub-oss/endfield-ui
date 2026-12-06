@@ -1,3 +1,15 @@
+## [0.1.3](https://github.com/missionhub-oss/endfield-ui/compare/v0.1.2...v0.1.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **image-viewer:** keep native slot nodes typed and cover select item states ([0111423](https://github.com/missionhub-oss/endfield-ui/commit/01114231206220ab0e29da44ea1417c9805028e7))
+* **image-viewer:** match navigation cursor and cover controlled regressions ([53b56f3](https://github.com/missionhub-oss/endfield-ui/commit/53b56f38e4e27e61efccba2cf6e0cc2976d9f4d6))
+* **image-viewer:** project native default content into both thumbnail and stage ([3dc7530](https://github.com/missionhub-oss/endfield-ui/commit/3dc7530547c348d85466618d9050e22f89c9537b))
+* **parity:** close R3 audit gaps across 160 components ([3f3b635](https://github.com/missionhub-oss/endfield-ui/commit/3f3b6351bcdce02381b7a49f0df1b94b33623c2f))
+* **select:** isolate typeahead buffer per instance and finish popover focus model ([c6c401e](https://github.com/missionhub-oss/endfield-ui/commit/c6c401e263b6ebee2599a7f84984212a51849696))
+* **web:** bridge native compound components across custom element boundaries ([7afed65](https://github.com/missionhub-oss/endfield-ui/commit/7afed653c31a4be97c4015d01f29724a63152118))
+
 ## [0.1.2](https://github.com/kernel4632/endfield-ui/compare/v0.1.1...v0.1.2) (2026-12-04)
 
 
