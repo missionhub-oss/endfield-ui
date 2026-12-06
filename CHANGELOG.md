@@ -1,3 +1,10 @@
+# [0.2.0](https://github.com/missionhub-oss/endfield-ui/compare/v0.1.3...v0.2.0) (2026-12-06)
+
+
+### Features
+
+* **playground:** style global scrollbars after ScrollArea across demo pages ([99e3621](https://github.com/missionhub-oss/endfield-ui/commit/99e36216f0d3f211ce4fe69bbb811bd83abb08f2))
+
 ## [0.1.3](https://github.com/missionhub-oss/endfield-ui/compare/v0.1.2...v0.1.3) (2026-12-06)
 
 
