@@ -14,13 +14,13 @@
   ],
   "license": "MIT",
   "author": "主核Kernyr <130420649+kernel4632@users.noreply.github.com>",
-  "homepage": "https://github.com/kernel4632/endfield-ui#readme",
+  "homepage": "https://github.com/missionhub-oss/endfield-ui#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kernel4632/endfield-ui.git"
+    "url": "git+https://github.com/missionhub-oss/endfield-ui.git"
   },
   "bugs": {
-    "url": "https://github.com/kernel4632/endfield-ui/issues"
+    "url": "https://github.com/missionhub-oss/endfield-ui/issues"
   },
   "type": "module",
   "main": "./dist/index.js",
