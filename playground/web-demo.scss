@@ -7,10 +7,10 @@ body {
 }
 
 /*
- * 全站溢出滚动条套用 ScrollArea 的画法：1px 线的轨（--ef-line）、
- * 3px 细滑块（--ef-ink-secondary，hover 变 --ef-ink），亮暗主题随令牌走。
- * Firefox 走 scrollbar-width/scrollbar-color；Chromium 走 ::-webkit-scrollbar，
- * 用透明边框把滑块缩到 3px（background-clip 只填内容区）。
+ * 全站溢出滚动条套用 ScrollArea 的画法：1px 居中轨线（--ef-line）常显、
+ * 3px 直角滑块（--ef-ink-secondary，hover 变 --ef-ink），亮暗主题随令牌走。
+ * Firefox 走 scrollbar-width/scrollbar-color（画不出轨线，给透明轨）；
+ * Chromium 走 ::-webkit-scrollbar，轨线用渐变画、滑块用透明边框缩到 3px。
  */
 * {
   scrollbar-width: thin;
@@ -22,21 +22,35 @@ body {
   height: 12px;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+::-webkit-scrollbar-track:vertical {
+  background: linear-gradient(
+    to right,
+    transparent calc(50% - 0.5px),
+    var(--ef-line) calc(50% - 0.5px),
+    var(--ef-line) calc(50% + 0.5px),
+    transparent calc(50% + 0.5px)
+  );
+}
+
+::-webkit-scrollbar-track:horizontal {
+  background: linear-gradient(
+    to bottom,
+    transparent calc(50% - 0.5px),
+    var(--ef-line) calc(50% - 0.5px),
+    var(--ef-line) calc(50% + 0.5px),
+    transparent calc(50% + 0.5px)
+  );
 }
 
 ::-webkit-scrollbar-thumb {
   background: var(--ef-ink-secondary);
   border: 4.5px solid transparent;
-  border-radius: 9999px;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--ef-ink);
   border: 4.5px solid transparent;
-  border-radius: 9999px;
   background-clip: padding-box;
 }
 
