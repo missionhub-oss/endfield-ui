@@ -99,10 +99,10 @@ function pick(name: string) {
           <input v-model="accent" type="color" />
         </label>
 
-        <a class="web-link" href="/playground/all.html">
+        <a class="web-link" href="./playground/all.html">
           全部组件
         </a>
-        <a class="web-link" href="/playground/web.html" target="_blank">
+        <a class="web-link" href="./playground/web.html" target="_blank">
           原生 Web Components ↗
         </a>
 

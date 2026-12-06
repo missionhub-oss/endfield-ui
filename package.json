@@ -64,6 +64,7 @@
     "build": "vue-tsc --noEmit && vite build && vite build --config vite.web.config.ts && node scripts/build-css.mjs && npm run build:registry && node scripts/fix-dts.mjs",
     "build:lib": "vite build && node scripts/build-css.mjs",
     "build:web": "vite build --config vite.web.config.ts",
+    "build:site": "vite build --config vite.site.config.ts",
     "build:registry": "node scripts/build-registry.mjs && node scripts/build-proptypes.mjs",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
