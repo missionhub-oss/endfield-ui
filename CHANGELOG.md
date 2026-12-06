@@ -1,3 +1,10 @@
+## [0.2.1](https://github.com/missionhub-oss/endfield-ui/compare/v0.2.0...v0.2.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **playground:** square scrollbar thumbs and rail line to match ScrollArea ([c59871b](https://github.com/missionhub-oss/endfield-ui/commit/c59871b4c76f751314f646e72040dff8acff6c87))
+
 # [0.2.0](https://github.com/missionhub-oss/endfield-ui/compare/v0.1.3...v0.2.0) (2026-12-06)
 
 
