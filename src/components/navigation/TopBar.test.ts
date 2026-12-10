@@ -45,6 +45,13 @@ describe("TopBar", () => {
   it("56px 高，贴在顶上，在常驻导航那一层", () => {
     const wrapper = mount(TopBar);
     expect(wrapper.classes()).toContain("ef-top-bar");
+    expect(wrapper.attributes("data-surface")).toBe("solid");
+  });
+
+  it("支持 frosted 毛玻璃无阴影变体", () => {
+    const wrapper = mount(TopBar, { props: { surface: "frosted" } });
+    expect(wrapper.classes()).toContain("ef-top-bar--frosted");
+    expect(wrapper.attributes("data-surface")).toBe("frosted");
   });
 
   it("子元素放在标志和工具之间", () => {

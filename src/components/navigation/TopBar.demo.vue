@@ -107,6 +107,16 @@ const currentLabel = computed(
         <span class="page-title">档案</span>
       </TopBar>
     </div>
+
+    <div class="block">
+      <h3>毛玻璃无阴影顶栏</h3>
+      <TopBar surface="frosted">
+        <template #brand>
+          <span class="brand__mark" aria-hidden="true">▛</span>
+        </template>
+        <span class="page-title">总览</span>
+      </TopBar>
+    </div>
   </div>
 </template>
 
