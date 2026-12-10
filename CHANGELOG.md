@@ -1,3 +1,10 @@
+# [0.3.0](https://github.com/missionhub-oss/endfield-ui/compare/v0.2.1...v0.3.0) (2026-12-10)
+
+
+### Features
+
+* **components:** add Prose, ThemeSwitch, HeroBackdrop, PerspectiveStage and frosted TopBar ([c159006](https://github.com/missionhub-oss/endfield-ui/commit/c1590067e8d449f9ee65357963675820e7e145fb)), closes [#656565](https://github.com/missionhub-oss/endfield-ui/issues/656565)
+
 ## [0.2.1](https://github.com/missionhub-oss/endfield-ui/compare/v0.2.0...v0.2.1) (2026-12-06)
 
 
