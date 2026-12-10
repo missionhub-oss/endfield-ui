@@ -73,6 +73,10 @@ const HOST_DISPLAY: Record<string, string> = {
   Spinner: "inline-flex",
   Table: "block",
   DataRowList: "block",
+  Prose: "block",
+  ThemeSwitch: "inline-flex",
+  HeroBackdrop: "block",
+  PerspectiveStage: "block",
 
   /*
    * 结构件：宿主不能参与盒模型，否则 tbody > ef-table-row > tr、
@@ -108,7 +112,7 @@ const HOST_DISPLAY: Record<string, string> = {
 };
 
 /** 装饰层：宿主本身不该接鼠标，否则会挡住父级工具条 / 卡片的空白区。 */
-const HOST_POINTER_NONE = new Set(["Hatch"]);
+const HOST_POINTER_NONE = new Set(["Hatch", "HeroBackdrop"]);
 
 /*
  * 注册深度：数字小的先注册。

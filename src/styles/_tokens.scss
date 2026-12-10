@@ -31,7 +31,8 @@
   /* 墨：正文、次要、三级、禁用、反色带上的字 */
   --ef-ink: #191919;
   --ef-ink-secondary: #626262;
-  --ef-ink-tertiary: #8a8a8a;
+  /* 亮色三级墨在 12px 下需保持 AA 对比度（约 5.9:1） */
+  --ef-ink-tertiary: #656565;
   --ef-ink-disabled: #b3b3b3;
   --ef-ink-inverse: #ffffff;
 

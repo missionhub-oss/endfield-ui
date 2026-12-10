@@ -93,6 +93,14 @@ a {
   button:disabled {
     cursor: default;
   }
+
+  /* 裸链接、折叠摘要和可聚焦容器默认带可见焦点环，组件自定义焦点环可覆盖 */
+  a:focus-visible,
+  summary:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline: 2px solid var(--ef-focus);
+    outline-offset: 2px;
+  }
 }
 
 img,

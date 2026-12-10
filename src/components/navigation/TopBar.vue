@@ -1,3 +1,8 @@
+<script lang="ts">
+/* 公开类型：顶栏表面风格。 */
+export type TopBarSurface = "solid" | "frosted";
+</script>
+
 <script setup lang="ts">
 /*
  * 顶栏：窄屏上的主导航。
@@ -9,12 +14,21 @@
  *     <template #action><NavAction href="/console">控制台</NavAction></template>
  *     <template #menu><NavMenu title="菜单">…</NavMenu></template>
  *   </TopBar>
+ *   <TopBar surface="frosted">…</TopBar>
  *
  * 从左到右是标志、空白、工具图标钮、主行动、菜单钮；它只管排版。
  * 栏目本身不排在这一条里，收进全屏菜单。
  */
 import { defineComponent, provide } from "vue";
 import { navActionLayoutKey } from "./NavAction.vue";
+
+withDefaults(
+  defineProps<{
+    /** solid 实底 + 环境阴影；frosted 半透明毛玻璃 + 1px 底线、无阴影。 */
+    surface?: TopBarSurface;
+  }>(),
+  { surface: "solid" },
+);
 
 /*
  * 主行动在顶栏里是 40px 的横块；即使顶栏被放进菜单、侧轨这类
@@ -37,7 +51,7 @@ const TopBarActionLayout = defineComponent({
 </script>
 
 <template>
-  <header class="ef-top-bar">
+  <header class="ef-top-bar" :class="`ef-top-bar--${surface}`" :data-surface="surface">
     <div class="ef-top-bar__brand"><slot name="brand" /></div>
 
     <div class="ef-top-bar__main">
@@ -68,12 +82,18 @@ const TopBarActionLayout = defineComponent({
   padding-inline: 1rem;
 }
 
-/* 设计规范的顶栏是实底 + 环境阴影 + 底边线，不带毛玻璃 */
+/* 默认顶栏是实底 + 环境阴影 + 底边线；frosted 为毛玻璃无阴影变体 */
 .ef-top-bar {
   border-bottom: 1px solid var(--ef-line);
   background: var(--ef-surface);
   color: var(--ef-ink);
   box-shadow: var(--ef-shadow-lg);
+}
+
+.ef-top-bar--frosted {
+  background: color-mix(in srgb, var(--ef-surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: none;
 }
 
 .ef-top-bar__brand {

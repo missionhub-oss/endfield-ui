@@ -5,7 +5,7 @@ Game 组件在 `src/components/game/`，从 `endfield-ui/game` 独立入口导�
 
 ## 操作
 
-Button、ButtonGroup、IconButton、Spinner
+Button、ButtonGroup、IconButton、Spinner、ThemeSwitch
 
 ## 表单
 
@@ -35,7 +35,7 @@ ImageViewer、ImageViewerItem、ItemSlot、ItemGrid、Avatar、AvatarSwitcher、
 AvatarSwitcherItem、Timeline、TimelineItem、Schedule、ScheduleItem、ScheduleTrack、
 Term、Marquee、ScrollHint、Panel、PanelHeader、PanelBody、PanelRow、PanelRows、
 Toolbar、ToolbarButton、ToolbarGroup、ToolbarSeparator、ToolbarToggle、ToolbarToggleGroup、
-Tabs、Tab、TabList、TabPanel、Kbd、Tag、TagPair
+Tabs、Tab、TabList、TabPanel、Kbd、Tag、TagPair、Prose
 
 ## 导航
 
@@ -46,7 +46,7 @@ Navigator、DashIndicator、Steps、Step、Toc、TocItem、BackToTop
 ## 母题
 
 CornerBrackets、Viewfinder、GhostText、Hatch、HazardStripe、Texture、RegistrationStrip、
-TickRing、SectionTitle、BracketTitle
+TickRing、SectionTitle、BracketTitle、HeroBackdrop、PerspectiveStage
 
 ## Game
 
