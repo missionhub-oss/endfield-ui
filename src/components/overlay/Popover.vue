@@ -139,12 +139,9 @@ const triggerRef = ref<ComponentPublicInstance | null>(null);
  * 原生入口的锚点：壳是 display:contents，定位取壳里的真实触发元素；
  * Vue 入口照旧从 Trigger 实例上取。
  */
-const anchor = computed(() => {
-  const direct = elementOf(triggerRef.value);
-  if (direct) return direct;
-  const inner = triggerShellRef.value?.firstElementChild;
-  return inner instanceof HTMLElement ? inner : null;
-});
+const anchor = computed(
+  () => elementOf(triggerRef.value) ?? elementOf(triggerShellRef.value?.firstElementChild),
+);
 const { theme, choice, sync } = useOverlayScope(anchor);
 
 /*
