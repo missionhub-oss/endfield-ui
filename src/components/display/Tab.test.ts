@@ -260,6 +260,24 @@ describe("Tab", () => {
     expect(capsule).not.toMatch(/position:\s*(relative|absolute|fixed)/);
   });
 
+  it("三种变体都能显示数量，0 也显示", () => {
+    for (const variant of ["block", "capsule", "wedge"] as const) {
+      const wrapper = mount(Tabs, {
+        props: { defaultValue: "news", variant },
+        slots: {
+          default: () =>
+            h(TabList, null, () => [
+              h(Tab, { value: "news", count: 0 }, () => "新闻"),
+              h(Tab, { value: "notice" }, () => "公告"),
+            ]),
+        },
+      });
+      const [news, notice] = wrapper.findAll('[role="tab"]');
+      expect(news?.get(".ef-tab__count").text()).toBe("0");
+      expect(notice?.find(".ef-tab__count").exists()).toBe(false);
+    }
+  });
+
   it("高对比模式不再给 block 整块高亮", () => {
     const forced =
       source.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/)?.[1] ??

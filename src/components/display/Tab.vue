@@ -16,6 +16,8 @@ export type TabOwnProps = {
   value: string;
   /** 禁用的页签仍可被读屏读到，但不参与点击与键盘激活。 */
   disabled?: boolean;
+  /** 这一类有多少条，跟在文字后面；0 也会显示。 */
+  count?: number;
 };
 
 /** 公开类型：自有 props + 原生 button 属性，包含 data-* 索引。 */
@@ -29,6 +31,7 @@ export type TabProps = TabOwnProps & TabNativeProps;
  * 用法：
  *   <Tab value="news">新闻</Tab>
  *   <Tab value="sealed" disabled>封存</Tab>
+ *   <Tab value="open" :count="12">待领取</Tab>
  *
  * 必须放在 Tabs 里。选中只发生在 click：指针点击、Enter 在 keydown、Space 在 keyup
  * 都汇到同一条 click 路径（和原生 button 的激活时机一致），使用方在 @click 里
@@ -111,18 +114,18 @@ const classes = computed(() => [
   >
     <!-- 胶囊：文字单独一层，压在页签栏滑动的墨底之上 -->
     <span v-if="variant === 'capsule'" class="ef-tab__capsule-label">
-      <slot />
+      <slot /><span v-if="count !== undefined" class="ef-tab__count">{{ count }}</span>
     </span>
 
     <!-- 楔形：斜切底画在伪元素上，按钮本身不裁切，焦点环才完整 -->
     <template v-else-if="variant === 'wedge'">
-      <slot />
+      <slot /><span v-if="count !== undefined" class="ef-tab__count">{{ count }}</span>
     </template>
 
     <!-- 格子：激活时文字左移，右侧箭头块淡入 -->
     <template v-else>
       <span class="ef-tab__label">
-        <slot />
+        <slot /><span v-if="count !== undefined" class="ef-tab__count">{{ count }}</span>
       </span>
       <span class="ef-tab__arrow" aria-hidden="true">
         <TriangleRight :size="size === 'sm' ? 10 : 12" />
@@ -158,6 +161,16 @@ const classes = computed(() => [
 .ef-tab:disabled:not([data-selected]) {
   cursor: not-allowed;
   color: var(--ef-ink-disabled);
+}
+
+/* 数量比文字小一档；用透明度退后，选中后底色反转或变黄时仍跟着字色走 */
+.ef-tab__count {
+  margin-left: 0.375rem;
+  font-family: var(--ef-font-tech);
+  font-size: 0.8125em;
+  font-weight: 400;
+  opacity: 0.75;
+  @include tabular;
 }
 
 /* --- block 格子 ---------------------------------------------------- */

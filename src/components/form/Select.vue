@@ -22,6 +22,8 @@ type SelectBaseProps = {
   items: readonly SelectOption[];
   /** 什么都没选时显示的文字、节点或组件。 */
   placeholder?: VNodeChild | Component;
+  /** 写在当前值前面的字段名，工具条里省掉单独的一行标签；同时是缺省的可访问名称。 */
+  inlineLabel?: string;
   /** 表单字段名：选中的值随表单提交。 */
   name?: string;
   variant?: SelectVariant;
@@ -59,6 +61,7 @@ export type SelectProps = SelectSingleProps | SelectMultipleProps;
  * 用法：
  *   <Select v-model="region" :items="regions" placeholder="请选择" aria-label="地区" />
  *   <Field label="地区"><Select v-model="region" :items="regions" /></Field>
+ *   <Select v-model="region" inline-label="地区" :items="regions" />
  *   <Select v-model="picked" multiple :items="channels">
  *     <template #value="{ selected }">已选 {{ selected.length }} 项</template>
  *   </Select>
@@ -103,6 +106,7 @@ const props = withDefaults(
   defineProps<{
     items: readonly SelectOption[];
     placeholder?: VNodeChild | Component;
+    inlineLabel?: string;
     name?: string;
     variant?: SelectVariant;
     size?: SelectSize;
@@ -239,7 +243,8 @@ const triggerAttrs = computed(() => {
     "aria-describedby": _describedBy,
     ...rest
   } = attrs;
-  return rest;
+  /* combobox 不从内容取名字；行内标签顶上，使用方写的 aria-label 优先 */
+  return props.inlineLabel ? { "aria-label": props.inlineLabel, ...rest } : rest;
 });
 
 const boxRef = ref<HTMLElement | null>(null);
@@ -459,6 +464,7 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
         @click="onTriggerClick"
       >
         <span class="ef-select__value">
+          <span v-if="inlineLabel" class="ef-select__inline-label">{{ inlineLabel }}</span>
           <!--
             自定义值只在有选中项时顶替默认内容：空态统一走 placeholder，
             和参考只在 selected.length > 0 时调用 renderValue 一致。
@@ -658,6 +664,11 @@ provide(SELECT_PANEL_KEY, computed(() => props.panelVariant));
   align-items: center;
   gap: 0.5rem;
   overflow: hidden;
+}
+
+.ef-select__inline-label {
+  flex-shrink: 0;
+  color: var(--ef-ink-secondary);
 }
 
 .ef-select__joined {
