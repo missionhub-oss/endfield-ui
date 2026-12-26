@@ -88,12 +88,9 @@ const triggerShellRef = ref<HTMLSpanElement | null>(null);
 
 const triggerRef = ref<ComponentPublicInstance | null>(null);
 /* 原生入口的锚点：壳是 contents，定位取壳里的真实触发元素 */
-const anchor = computed(() => {
-  const direct = elementOf(triggerRef.value);
-  if (direct) return direct;
-  const inner = triggerShellRef.value?.firstElementChild;
-  return inner instanceof HTMLElement ? inner : null;
-});
+const anchor = computed(
+  () => elementOf(triggerRef.value) ?? elementOf(triggerShellRef.value?.firstElementChild),
+);
 const { theme, sync } = useOverlayScope(anchor);
 
 /*
