@@ -1,3 +1,15 @@
+# [0.4.0](https://github.com/missionhub-oss/endfield-ui/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Bug Fixes
+
+* **overlay:** keep Popover and DropdownMenu renderable on the server ([5dc9408](https://github.com/missionhub-oss/endfield-ui/commit/5dc940817b415eac7df4f555a9773eb729ceeb0f))
+
+
+### Features
+
+* **components:** add FilterBar and EntryCard, tab counts, inline select labels and xl drawer ([7fbe54c](https://github.com/missionhub-oss/endfield-ui/commit/7fbe54c248b8a8e2a6ba3bfb23755739c8838e29))
+
 # [0.3.0](https://github.com/missionhub-oss/endfield-ui/compare/v0.2.1...v0.3.0) (2026-12-10)
 
 
