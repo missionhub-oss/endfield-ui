@@ -12,7 +12,7 @@ Button、ButtonGroup、IconButton、Spinner、ThemeSwitch
 Field、Input、Textarea、Checkbox、Radio、RadioGroup、Switch、SegmentedControl、Segment、
 Select、SelectItem、SelectGroup、SelectSeparator、Combobox、TagInput、OtpInput、
 DatePicker、DateRangePicker、Calendar、FileUpload、FileItem、Stepper、Slider、
-FilterChip、ResourceChip
+FilterChip、FilterBar、ResourceChip
 
 ## 反馈
 
@@ -30,7 +30,7 @@ ContextMenu、FlyoutBar、FlyoutBarItem
 
 Table、TableHead、TableBody、TableRow、TableHeaderCell、TableCell、TableExpander、
 Stat、RollingNumber、Sparkline、DataRow、DataRowList、List、ListRow、Accordion、
-AccordionItem、ScrollArea、MediaCard、PlayButton、PlayMark、Carousel、CarouselSlide、
+AccordionItem、ScrollArea、MediaCard、EntryCard、PlayButton、PlayMark、Carousel、CarouselSlide、
 ImageViewer、ImageViewerItem、ItemSlot、ItemGrid、Avatar、AvatarSwitcher、
 AvatarSwitcherItem、Timeline、TimelineItem、Schedule、ScheduleItem、ScheduleTrack、
 Term、Marquee、ScrollHint、Panel、PanelHeader、PanelBody、PanelRow、PanelRows、

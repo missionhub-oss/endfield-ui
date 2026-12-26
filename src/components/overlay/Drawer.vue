@@ -16,7 +16,7 @@
  * 焦点与背景的处理和弹窗相同；initialFocus / finalFocus 可指定打开与关闭后的落点。
  */
 export type DrawerSide = "right" | "left" | "bottom";
-export type DrawerSize = "sm" | "md" | "lg";
+export type DrawerSize = "sm" | "md" | "lg" | "xl";
 
 export type DrawerProps = {
   /** 标题，在深色标题带里左对齐。它也是抽屉的可访问名称 */
@@ -27,7 +27,7 @@ export type DrawerProps = {
   footer?: string;
   /** 从哪一边滑入。默认 right */
   side?: DrawerSide;
-  /** 侧边抽屉的宽度 320 / 400 / 480px。默认 md。底部抽屉不用 */
+  /** 侧边抽屉的宽度 320 / 400 / 480 / 720px。默认 md；xl 放长文。底部抽屉不用 */
   size?: DrawerSize;
   /** 靠页面内容的一侧加一条行动色的细条 */
   accent?: boolean;
@@ -336,6 +336,11 @@ function onOpenAutoFocus(event: Event) {
   &[data-side="right"][data-size="lg"],
   &[data-side="left"][data-size="lg"] {
     max-width: 30rem;
+  }
+
+  &[data-side="right"][data-size="xl"],
+  &[data-side="left"][data-size="xl"] {
+    max-width: 45rem;
   }
 
   /* 靠页面内容的一侧加一条行动色粗边 */

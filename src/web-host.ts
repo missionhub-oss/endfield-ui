@@ -36,6 +36,8 @@ const HOST_DISPLAY: Record<string, string> = {
   GhostText: "block",
   SectionTitle: "block",
   MediaCard: "block",
+  EntryCard: "block",
+  FilterBar: "block",
   AvatarSwitcher: "block",
   ProgressRing: "inline-flex",
   RecIndicator: "inline-flex",

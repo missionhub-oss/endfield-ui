@@ -105,6 +105,25 @@ const controlled = ref("notice");
     </section>
 
     <section>
+      <h3>带数量</h3>
+      <div class="stack">
+        <Tabs
+          v-for="variant in ['block', 'capsule', 'wedge'] as const"
+          :key="variant"
+          default-value="open"
+          size="sm"
+          :variant="variant"
+        >
+          <TabList :aria-label="`${variant} 带数量`">
+            <Tab value="open" :count="102">待领取</Tab>
+            <Tab value="active" :count="36">进行中</Tab>
+            <Tab value="review" :count="0">待复核</Tab>
+          </TabList>
+        </Tabs>
+      </div>
+    </section>
+
+    <section>
       <h3>选中且禁用</h3>
       <div class="stack">
         <Tabs default-value="locked">

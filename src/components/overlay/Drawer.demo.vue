@@ -37,6 +37,20 @@ const detail = [
     </section>
 
     <section>
+      <h3>右侧 xl：读一篇长文</h3>
+      <div class="row">
+        <Drawer size="xl" title="第七勘探区测绘报告">
+          <template #trigger><Button variant="light">阅读报告</Button></template>
+          <div class="stack">
+            <p v-for="index in 8" :key="index">
+              第 {{ index }} 段：沿补给线逐段量测，记录信标读数与地形变化，缺测的路段单独标出，留给下一班复核。
+            </p>
+          </div>
+        </Drawer>
+      </div>
+    </section>
+
+    <section>
       <h3>筛选面板（带行动区与行动色细条）</h3>
       <div class="row">
         <Drawer

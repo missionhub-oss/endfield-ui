@@ -526,6 +526,21 @@ describe("Select", () => {
     expect(wrapper.get('[role="combobox"]').text()).not.toContain("已选");
   });
 
+  it("行内标签写在当前值前面，并补上缺省的可访问名称", () => {
+    const labelled = mount(Select, {
+      props: { items: regions, defaultValue: "ridge", inlineLabel: "地区" },
+    });
+    const trigger = labelled.get('[role="combobox"]');
+    expect(trigger.text()).toBe("地区北岭");
+    expect(trigger.attributes("aria-label")).toBe("地区");
+
+    const named = mount(Select, {
+      props: { items: regions, defaultValue: "ridge", inlineLabel: "地区" },
+      attrs: { "aria-label": "按地区筛选" },
+    });
+    expect(named.get('[role="combobox"]').attributes("aria-label")).toBe("按地区筛选");
+  });
+
   it("面板宽内容不裁横向溢出，长列表仍能纵向滚动", async () => {
     const wrapper = mount(Select, {
       props: { items: regions },

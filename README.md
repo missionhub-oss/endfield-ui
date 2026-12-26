@@ -149,10 +149,10 @@ import "endfield-ui/fonts.css"; // Archivo / Outfit / Space Grotesk
 | 类别 | 组件 |
 | --- | --- |
 | 操作 | Button / ButtonGroup、IconButton、Spinner |
-| 表单 | Field、Input、Textarea、Checkbox、Radio / RadioGroup、Switch、SegmentedControl、Stepper、Slider、Select、Combobox、TagInput、OtpInput、DatePicker / DateRangePicker / Calendar、FileUpload / FileItem、FilterChip |
+| 表单 | Field、Input、Textarea、Checkbox、Radio / RadioGroup、Switch、SegmentedControl、Stepper、Slider、Select、Combobox、TagInput、OtpInput、DatePicker / DateRangePicker / Calendar、FileUpload / FileItem、FilterChip、FilterBar |
 | 反馈 | Alert、Toast、Badge、Progress / ProgressRing、Skeleton、EmptyState、Loader、SplashScreen、CompletionBanner、RecIndicator、Countdown |
 | 浮层 | Tooltip、Popover、HoverCard、Dialog、Drawer、DropdownMenu、ContextMenu、FlyoutBar |
-| 展示 | Table、Stat、RollingNumber、Sparkline、DataRowList、List、Accordion、ScrollArea、MediaCard、PlayButton、Carousel、ImageViewer、ItemSlot / ItemGrid、Avatar / AvatarSwitcher、Timeline、Schedule、Term、ResourceChip、Marquee、ScrollHint、Panel、Toolbar、Tabs、Kbd、Tag / TagPair |
+| 展示 | Table、Stat、RollingNumber、Sparkline、DataRowList、List、Accordion、ScrollArea、MediaCard、EntryCard、PlayButton、Carousel、ImageViewer、ItemSlot / ItemGrid、Avatar / AvatarSwitcher、Timeline、Schedule、Term、ResourceChip、Marquee、ScrollHint、Panel、Toolbar、Tabs、Kbd、Tag / TagPair |
 | 导航 | SideRail、TopBar、NavMenu、NavAction、PageHeader、Breadcrumb、Pagination、Navigator、DashIndicator、Steps、Toc、BackToTop |
 | 母题 | CornerBrackets、Viewfinder、GhostText、Hatch、HazardStripe、Texture、RegistrationStrip、TickRing、SectionTitle、BracketTitle |
 | Game | 独立入口 `endfield-ui/game`，固定游戏灰黄，不含官方素材 |

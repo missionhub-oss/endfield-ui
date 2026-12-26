@@ -80,6 +80,7 @@ function openPreview(kind: PreviewKind) {
           <Select :items="regions" variant="outline" aria-label="描边" placeholder="outline" />
         </div>
         <Select :items="richRegions" aria-label="富标签" default-value="ridge" />
+        <Select :items="regions" inline-label="地区" default-value="ridge" />
       </div>
     </section>
 
